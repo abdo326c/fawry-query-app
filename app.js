@@ -604,9 +604,14 @@ class App {
             badgeEl.style.borderColor = meta.border;
         }
 
+        const isAdminUser = this.hasRole('admin');
+        const navSystemSection = document.getElementById('nav-section-system');
+        if (navSystemSection) {
+            navSystemSection.style.display = isAdminUser ? '' : 'none';
+        }
         const navUsers = document.getElementById('nav-link-users');
         if (navUsers) {
-            navUsers.style.display = this.hasRole('admin') ? 'flex' : 'none';
+            navUsers.style.display = isAdminUser ? 'flex' : 'none';
         }
 
         const hasArAccess = Boolean(this.userArRole && this.userArRole !== 'none' && this.userArRole !== 'deactivated');

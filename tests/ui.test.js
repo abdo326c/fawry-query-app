@@ -211,6 +211,7 @@ test('App initializes and wires interactive buttons, modals, and pivot export lo
     expect(document.getElementById('btn-show-import').style.display).toBe('none');
     expect(document.getElementById('btn-add-fix').style.display).toBe('none');
     expect(document.getElementById('btn-detect-duplicates').style.display).toBe('none');
+    expect(document.getElementById('nav-section-system').style.display).toBe('none');
     expect(document.getElementById('nav-link-users').style.display).toBe('none');
     // Viewer can still export to Excel across pages
     expect(document.getElementById('btn-export').style.display).not.toBe('none');
@@ -242,6 +243,7 @@ test('App initializes and wires interactive buttons, modals, and pivot export lo
     expect(document.getElementById('btn-record-erp').style.display).toBe('');
     expect(document.getElementById('btn-detect-duplicates').style.display).toBe('none');
     expect(document.getElementById('btn-dedup-mappings').style.display).toBe('none');
+    expect(document.getElementById('nav-section-system').style.display).toBe('none');
     expect(document.getElementById('nav-link-users').style.display).toBe('none');
 
     // 4. Primary Admin (Ammahmoud@nu.edu.eg -> Level 4 Admin): Full access including deletes, reverts & Users/Audit Log view
@@ -252,6 +254,7 @@ test('App initializes and wires interactive buttons, modals, and pivot export lo
     expect(document.getElementById('user-role-badge').textContent).toBe('Admin');
     expect(document.getElementById('btn-detect-duplicates').style.display).toBe('');
     expect(document.getElementById('btn-dedup-mappings').style.display).toBe('');
+    expect(document.getElementById('nav-section-system').style.display).toBe('');
     expect(document.getElementById('nav-link-users').style.display).toBe('flex');
 
     // 5. Automated Hygiene & Deduplication Report modal and admin-only controls
