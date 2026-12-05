@@ -68,7 +68,8 @@ export const BACKUP_TABLES = [
 /** Tables of turso/schema.sql deliberately NOT backed up. */
 export const EXCLUDED_TABLES = {
     period_lock_bypass: 'transient one-row switch, set and cleared inside a single write batch; always empty between requests',
-    login_attempts: 'transient sign-in throttling counters (15-minute windows); restoring them would only re-lock accounts'
+    login_attempts: 'transient sign-in throttling counters (15-minute windows); restoring them would only re-lock accounts',
+    sso_tickets: 'transient one-time SSO handoff tickets (120-second TTL); expired or consumed immediately'
 };
 
 /** True when a Buffer or file starts with the FAWRYENC1 encrypted backup header. */

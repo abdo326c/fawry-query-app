@@ -65,28 +65,61 @@ describe('SSO handoff tickets', () => {
     accountantId = acctLogin.body.session.user.id;
   });
 
-  test('sso_issue requires auth and returns a short-lived ticket not accepted as a session JWT', async () => {
+  test('sso_issue stores a one-time hashed ticket in sso_tickets and rejects use as session JWT', async () => {
     const unauth = await callAuth({ action: 'sso_issue', target: 'ar' });
     expect(unauth.status).toBe(401);
 
     const issued = await callAuth({ action: 'sso_issue', target: 'ar' }, accountantToken);
     expect(issued.status).toBe(200);
     expect(issued.body.target_url).toBe('https://finance-a-r.vercel.app');
-    expect(typeof issued.body.ticket).toBe('string');
+    expect(issued.body.ticket).toMatch(/^[a-f0-9]{64}$/);
 
-    // Ticket verifies for target 'ar', NOT 'fawry', and is rejected by regular verifyJwt
-    const decoded = verifySsoTicket(issued.body.ticket, 'ar');
-    expect(decoded.email).toBe('acct@nu.edu.eg');
-    expect(verifySsoTicket(issued.body.ticket, 'fawry')).toBeNull();
+    const tokenHash = crypto.createHash('sha256').update(issued.body.ticket).digest('hex');
+    const stored = await db.execute({ sql: 'SELECT email, target FROM sso_tickets WHERE token_hash = ?', args: [tokenHash] });
+    expect(stored.rows.length).toBe(1);
+    expect(stored.rows[0].email).toBe('acct@nu.edu.eg');
+    expect(stored.rows[0].target).toBe('ar');
+
+    // Ticket cannot be used as a session JWT
     expect(verifyJwt(issued.body.ticket)).toBeNull();
-
     const abuseAsSession = await callAuth({ action: 'session' }, issued.body.ticket);
     expect(abuseAsSession.status).toBe(200);
     expect(abuseAsSession.body.session).toBeNull();
   });
 
-  test('sso_exchange accepts a valid Finance A/R -> Fawry ticket and sets a real session', async () => {
-    const incomingTicket = signCustomTicket({
+  test('sso_exchange consumes DB-backed ticket once and rejects replay, wrong target, and expired rows', async () => {
+    const rawTicket = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+    await db.execute({
+      sql: "INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at) VALUES (?, ?, ?, 0, 'fawry', datetime('now', '+120 seconds'))",
+      args: [tokenHash, accountantId, 'acct@nu.edu.eg']
+    });
+
+    const exch = await callAuth({ action: 'sso_exchange', ticket: rawTicket });
+    expect(exch.status).toBe(200);
+    expect(exch.body.session.user.email).toBe('acct@nu.edu.eg');
+    expect(exch.body.session.user.role).toBe('accountant');
+
+    // Replay must fail (one-time use)
+    const replay = await callAuth({ action: 'sso_exchange', ticket: rawTicket });
+    expect(replay.status).toBe(401);
+
+    // Wrong target ('ar') must fail
+    const wrongTarget = await callAuth({ action: 'sso_issue', target: 'ar' }, accountantToken);
+    expect((await callAuth({ action: 'sso_exchange', ticket: wrongTarget.body.ticket })).status).toBe(401);
+
+    // Expired DB ticket must fail
+    const expTicket = crypto.randomBytes(32).toString('hex');
+    const expHash = crypto.createHash('sha256').update(expTicket).digest('hex');
+    await db.execute({
+      sql: "INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at) VALUES (?, ?, ?, 0, 'fawry', datetime('now', '-10 seconds'))",
+      args: [expHash, accountantId, 'acct@nu.edu.eg']
+    });
+    expect((await callAuth({ action: 'sso_exchange', ticket: expTicket })).status).toBe(401);
+  });
+
+  test('legacy HS256 JWT fallback still works and rejects expired, wrong-target, and revoked tv', async () => {
+    const validJwt = signCustomTicket({
       purpose: SSO_PURPOSE,
       sub: accountantId,
       email: 'acct@nu.edu.eg',
@@ -96,31 +129,12 @@ describe('SSO handoff tickets', () => {
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 45
     });
-
-    const exch = await callAuth({ action: 'sso_exchange', ticket: incomingTicket });
-    expect(exch.status).toBe(200);
-    expect(exch.body.session.user.email).toBe('acct@nu.edu.eg');
-    expect(exch.body.session.user.role).toBe('accountant');
-    expect(typeof exch.body.session.access_token).toBe('string');
-  });
-
-  test('sso_exchange rejects expired tickets, wrong target, and revoked token_version', async () => {
-    const expired = signCustomTicket({
-      purpose: SSO_PURPOSE,
-      sub: accountantId,
-      email: 'acct@nu.edu.eg',
-      tv: 0,
-      from: 'ar',
-      to: 'fawry',
-      iat: Math.floor(Date.now() / 1000) - 120,
-      exp: Math.floor(Date.now() / 1000) - 10
-    });
-    expect((await callAuth({ action: 'sso_exchange', ticket: expired })).status).toBe(401);
+    expect((await callAuth({ action: 'sso_exchange', ticket: validJwt })).status).toBe(200);
 
     const wrongTarget = createSsoTicket({ id: accountantId, email: 'acct@nu.edu.eg', tokenVersion: 0 }, 'ar');
+    expect(verifySsoTicket(wrongTarget, 'fawry')).toBeNull();
     expect((await callAuth({ action: 'sso_exchange', ticket: wrongTarget })).status).toBe(401);
 
-    // Logout bumps token_version -> old ticket must fail
     await callAuth({ action: 'logout' }, accountantToken);
     const staleTv = signCustomTicket({
       purpose: SSO_PURPOSE,

@@ -26,6 +26,16 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   locked_until TEXT
 );
 
+-- Short-lived one-time SSO handoff tickets shared with Finance A/R
+CREATE TABLE IF NOT EXISTS sso_tickets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  email      TEXT NOT NULL,
+  tv         INTEGER NOT NULL DEFAULT 0,
+  target     TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
 -- 1. Role-Based Access Control (4-tier RBAC: viewer < operator < accountant < admin)
 CREATE TABLE IF NOT EXISTS user_roles (
   email       TEXT PRIMARY KEY,

@@ -4,7 +4,6 @@ import {
   buildSessionCookie,
   bumpTokenVersion,
   createJwt,
-  createSsoTicket,
   getAuthUser,
   getLoginAndRoleState,
   getTokenVersion,
@@ -19,6 +18,23 @@ import {
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES_PER_EMAIL = 5;
 export const LOGIN_MAX_FAILURES_PER_IP = 20;
+
+const ssoTableEnsuredDbs = new WeakSet();
+
+async function ensureSsoTicketsTable(db) {
+  if (ssoTableEnsuredDbs.has(db)) return;
+  await withDbRetry(() => db.execute(`
+    CREATE TABLE IF NOT EXISTS sso_tickets (
+      token_hash TEXT PRIMARY KEY,
+      user_id    TEXT NOT NULL,
+      email      TEXT NOT NULL,
+      tv         INTEGER NOT NULL DEFAULT 0,
+      target     TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    )
+  `));
+  ssoTableEnsuredDbs.add(db);
+}
 
 // Only the primary admin may set the primary admin's password. Any other admin doing it
 // (reset, or "create" over the existing login) could take over the owner account, which the
@@ -225,18 +241,57 @@ export default async function handler(req, res) {
         return sendJson(res, 401, { error: 'Authentication required.' });
       }
       const target = String(body.target || 'ar').trim().toLowerCase() || 'ar';
-      const ticket = createSsoTicket(
-        { id: user.id, email: user.email, tokenVersion: user.tokenVersion },
-        target
-      );
+      await ensureSsoTicketsTable(db);
+      const rawTicket = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+      await withDbRetry(() => db.batch([
+        { sql: "DELETE FROM sso_tickets WHERE expires_at < datetime('now')", args: [] },
+        {
+          sql: `INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at)
+                VALUES (?, ?, ?, ?, ?, datetime('now', '+120 seconds'))`,
+          args: [tokenHash, String(user.id), user.email, Number(user.tokenVersion || 0), target]
+        }
+      ], 'write'));
       const targetUrl = String(process.env.AR_APP_URL || 'https://finance-a-r.vercel.app')
         .trim()
         .replace(/\/+$/, '');
-      return sendJson(res, 200, { ticket, target_url: targetUrl });
+      return sendJson(res, 200, { ticket: rawTicket, target_url: targetUrl });
     }
 
     if (action === 'sso_exchange') {
-      const payload = verifySsoTicket(String(body.ticket || ''), 'fawry');
+      const rawTicket = String(body.ticket || '').trim();
+      if (!rawTicket) {
+        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+      }
+
+      let payload = null;
+      await ensureSsoTicketsTable(db);
+      const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+      const ticketRes = await withDbRetry(() => db.execute({
+        sql: `SELECT user_id, email, tv, target
+              FROM sso_tickets
+              WHERE token_hash = ? AND target = 'fawry' AND expires_at >= datetime('now')
+              LIMIT 1`,
+        args: [tokenHash]
+      }));
+      if (ticketRes.rows.length > 0) {
+        const delRes = await withDbRetry(() => db.execute({
+          sql: 'DELETE FROM sso_tickets WHERE token_hash = ?',
+          args: [tokenHash]
+        }));
+        if ((delRes.rowsAffected ?? 1) > 0) {
+          const row = ticketRes.rows[0];
+          payload = {
+            sub: String(row.user_id),
+            email: String(row.email).trim().toLowerCase(),
+            tv: Number(row.tv || 0)
+          };
+        }
+      } else if (rawTicket.split('.').length === 3) {
+        // Backward-compatible HS256 JWT fallback during rolling deploys
+        payload = verifySsoTicket(rawTicket, 'fawry');
+      }
+
       if (!payload) {
         return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
       }
