@@ -753,7 +753,7 @@ class App {
             const normalizedPath = arPath.startsWith('/') ? arPath : `/${arPath}`;
             window.location.href = `${targetUrl}${normalizedPath}#sso=${encodeURIComponent(ticket)}`;
         } catch (err) {
-            Toast.show(err?.message || 'Unable to switch to Accounts Receivable.', 'error');
+            Toast.show(err?.message || 'Unable to switch to Student Accounts.', 'error');
             if (btn) btn.disabled = false;
         }
     }
