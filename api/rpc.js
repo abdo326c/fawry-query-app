@@ -2,6 +2,7 @@ import { getDb, readJsonBody, sendJson, sendServerError, withDbRetry, withDbWrit
 import {
   bumpTokenVersion,
   clearRoleCache,
+  ensureAppRoleColumns,
   getAuthUser,
   PRIMARY_ADMIN_EMAIL,
   verifyServerPayload
@@ -650,6 +651,7 @@ export default async function handler(req, res) {
 
       case 'sync_auth_users': {
         requireRole(user, 'admin', 'sync users');
+        await ensureAppRoleColumns(db);
         const authRes = await withDbRetry(() => db.execute({
           sql: "SELECT email FROM app_users WHERE email IS NOT NULL AND TRIM(email) != ''"
         }));
@@ -660,14 +662,15 @@ export default async function handler(req, res) {
           const role = email === PRIMARY_ADMIN_EMAIL ? 'admin' : 'viewer';
           const isActive = (email === PRIMARY_ADMIN_EMAIL || email.endsWith('@nu.edu.eg')) ? 1 : 0;
           stmts.push({
-            sql: `INSERT INTO user_roles (email, role, is_active, updated_by, updated_at)
-                  VALUES (?, ?, ?, 'auth.users sync', datetime('now'))
+            sql: `INSERT INTO user_roles (email, role, payments_role, ar_role, is_active, updated_by, updated_at)
+                  VALUES (?, ?, ?, ?, ?, 'auth.users sync', datetime('now'))
                   ON CONFLICT(email) DO NOTHING`,
-            args: [email, role, isActive]
+            args: [email, role, role, role, isActive]
           });
         }
         stmts.push({
-          sql: `UPDATE user_roles SET role = 'admin', is_active = 1, updated_at = datetime('now')
+          sql: `UPDATE user_roles
+                SET role = 'admin', payments_role = 'admin', ar_role = 'admin', is_active = 1, updated_at = datetime('now')
                 WHERE LOWER(TRIM(email)) = ?`,
           args: [PRIMARY_ADMIN_EMAIL]
         });
@@ -698,15 +701,16 @@ export default async function handler(req, res) {
           return sendJson(res, 400, { error: 'You cannot deactivate your own active Admin account' });
         }
 
+        await ensureAppRoleColumns(db);
         const roleForInsert = targetEmail === PRIMARY_ADMIN_EMAIL ? 'admin' : 'viewer';
         await withDbWriteRetry(() => db.execute({
-          sql: `INSERT INTO user_roles (email, role, is_active, updated_by, updated_at)
-                VALUES (?, ?, ?, ?, datetime('now'))
+          sql: `INSERT INTO user_roles (email, role, payments_role, ar_role, is_active, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
                 ON CONFLICT(email) DO UPDATE SET
                   is_active = excluded.is_active,
                   updated_by = excluded.updated_by,
                   updated_at = datetime('now')`,
-          args: [targetEmail, roleForInsert, active, user.email]
+          args: [targetEmail, roleForInsert, roleForInsert, roleForInsert, active, user.email]
         }));
         // A deactivated user's outstanding tokens die now, not when they expire.
         if (active === 0) await bumpTokenVersion(db, targetEmail);

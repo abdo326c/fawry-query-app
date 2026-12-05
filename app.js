@@ -216,6 +216,7 @@ class App {
                 }
             } else if (event === 'SIGNED_OUT') {
                 this.currentUser = null;
+                this.userArRole = null;
                 document.getElementById('auth-overlay').classList.remove('hidden');
                 document.getElementById('user-profile-section').style.display = 'none';
                 const switchBtn = document.getElementById('btn-switch-to-ar');
@@ -355,10 +356,13 @@ class App {
         if (email === 'ammahmoud@nu.edu.eg') {
             this.userIsActive = true;
             this.userRole = 'admin';
+            this.userArRole = 'admin';
             try {
                 await supabase.from('user_roles').upsert({
                     email: 'ammahmoud@nu.edu.eg',
                     role: 'admin',
+                    payments_role: 'admin',
+                    ar_role: 'admin',
                     updated_by: user.email,
                     updated_at: new Date().toISOString()
                 }, { onConflict: 'email' });
@@ -368,36 +372,48 @@ class App {
             return 'admin';
         }
         this.userIsActive = true;
+        this.userArRole = 'viewer';
         try {
             let { data, error } = await supabase
                 .from('user_roles')
-                .select('role, is_active')
+                .select('role, payments_role, ar_role, is_active')
                 .ilike('email', email)
                 .maybeSingle();
 
-            // Backwards compatibility if migration 2.6.0 (is_active) has not been run yet
-            if (error && /is_active/i.test(error.message || '')) {
+            // Backwards compatibility if per-app columns or is_active are not migrated yet
+            if (error && /(is_active|payments_role|ar_role)/i.test(error.message || '')) {
                 const fallback = await supabase
                     .from('user_roles')
-                    .select('role')
+                    .select('role, is_active')
                     .ilike('email', email)
                     .maybeSingle();
                 data = fallback.data;
                 error = fallback.error;
+                if (error && /is_active/i.test(error.message || '')) {
+                    const fallback2 = await supabase
+                        .from('user_roles')
+                        .select('role')
+                        .ilike('email', email)
+                        .maybeSingle();
+                    data = fallback2.data;
+                    error = fallback2.error;
+                }
             }
 
             if (!error && data) {
                 if (data.is_active === false) {
                     this.userIsActive = false;
                     this.userRole = 'deactivated';
+                    this.userArRole = 'deactivated';
                     return 'deactivated';
                 }
-                if (data.role) {
-                    const r = String(data.role).trim().toLowerCase();
-                    if (['viewer', 'operator', 'accountant', 'admin'].includes(r)) {
-                        this.userRole = r;
-                        return r;
-                    }
+                const baseRole = String(data.role || 'viewer').trim().toLowerCase();
+                const effPay = String(data.payments_role || baseRole || 'viewer').trim().toLowerCase();
+                const effAr = String(data.ar_role || baseRole || 'viewer').trim().toLowerCase();
+                this.userArRole = ['none', 'viewer', 'operator', 'accountant', 'admin'].includes(effAr) ? effAr : 'viewer';
+                if (['none', 'viewer', 'operator', 'accountant', 'admin'].includes(effPay)) {
+                    this.userRole = effPay;
+                    return effPay;
                 }
             } else if (!error && !data) {
                 // User signed in but has no user_roles entry yet: add as viewer so Admin sees them
@@ -439,6 +455,16 @@ class App {
         const navUsers = document.getElementById('nav-link-users');
         if (navUsers) {
             navUsers.style.display = this.hasRole('admin') ? 'flex' : 'none';
+        }
+
+        const hasArAccess = Boolean(this.userArRole && this.userArRole !== 'none' && this.userArRole !== 'deactivated');
+        const switchBtn = document.getElementById('btn-switch-to-ar');
+        if (switchBtn) {
+            switchBtn.style.display = (this.currentUser && hasArAccess) ? 'inline-flex' : 'none';
+        }
+        const openArBtn = document.getElementById('btn-open-ar-statement');
+        if (openArBtn) {
+            openArBtn.style.display = hasArAccess ? '' : 'none';
         }
 
         const setElVisible = (id, visible) => {
@@ -508,16 +534,22 @@ class App {
     async setupUser(user) {
         let resolvedRole = 'viewer';
         const preResolved = typeof user?.role === 'string' ? user.role.trim().toLowerCase() : '';
-        if (supabase.isTurso && ['viewer', 'operator', 'accountant', 'admin'].includes(preResolved)) {
+        const prePay = typeof user?.paymentsRole === 'string' ? user.paymentsRole.trim().toLowerCase() : preResolved;
+        const preAr = typeof user?.arRole === 'string' ? user.arRole.trim().toLowerCase() : preResolved;
+        if (supabase.isTurso && ['viewer', 'operator', 'accountant', 'admin'].includes(prePay)) {
             this.userIsActive = true;
-            this.userRole = preResolved;
-            resolvedRole = preResolved;
+            this.userRole = prePay;
+            this.userArRole = ['none', 'viewer', 'operator', 'accountant', 'admin'].includes(preAr) ? preAr : prePay;
+            resolvedRole = prePay;
         } else {
             resolvedRole = await this.fetchUserRole(user);
         }
-        if (resolvedRole === 'deactivated' || this.userIsActive === false) {
+        if (resolvedRole === 'deactivated' || resolvedRole === 'none' || this.userIsActive === false) {
             this.currentUser = null;
-            const deactivatedMsg = 'Your account has been deactivated. Contact the Finance System Admin.';
+            this.userArRole = null;
+            const deactivatedMsg = resolvedRole === 'none'
+                ? 'Your account does not have access to Student Payments Database. Contact the Finance System Admin.'
+                : 'Your account has been deactivated. Contact the Finance System Admin.';
             const authErr = document.getElementById('auth-error');
             if (authErr) {
                 authErr.textContent = deactivatedMsg;
@@ -533,7 +565,7 @@ class App {
         document.getElementById('auth-overlay').classList.add('hidden');
         document.getElementById('user-profile-section').style.display = 'flex';
         const switchBtn = document.getElementById('btn-switch-to-ar');
-        if (switchBtn) switchBtn.style.display = 'inline-flex';
+        if (switchBtn) switchBtn.style.display = (this.userArRole && this.userArRole !== 'none') ? 'inline-flex' : 'none';
         document.getElementById('user-email-display').innerText = user.email;
         this.applyRolePermissionsToUI();
         renderIcons();

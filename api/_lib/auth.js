@@ -266,6 +266,34 @@ function isMissingColumnError(err) {
   return /no such column/i.test(String(err?.message || ''));
 }
 
+const appRoleColsEnsuredDbs = new WeakSet();
+
+export async function ensureAppRoleColumns(db) {
+  if (!db || appRoleColsEnsuredDbs.has(db)) return;
+  for (const col of ['payments_role', 'ar_role']) {
+    try {
+      await db.execute(`ALTER TABLE user_roles ADD COLUMN ${col} TEXT`);
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('duplicate column') || msg.includes('already exists')) continue;
+      if (/no such table/i.test(msg)) return;
+      throw err;
+    }
+  }
+  appRoleColsEnsuredDbs.add(db);
+}
+
+export function resolveEffectiveAppRoles({ role, paymentsRole, arRole }) {
+  const legacy = String(role || 'viewer').trim().toLowerCase() || 'viewer';
+  const effPay = (paymentsRole !== null && paymentsRole !== undefined && String(paymentsRole).trim() !== '')
+    ? String(paymentsRole).trim().toLowerCase()
+    : legacy;
+  const effAr = (arRole !== null && arRole !== undefined && String(arRole).trim() !== '')
+    ? String(arRole).trim().toLowerCase()
+    : legacy;
+  return { paymentsRole: effPay, arRole: effAr };
+}
+
 /**
  * The login's row id and session version (tv is 0 while the token_version column is not
  * migrated yet), or null if the login does not exist.
@@ -322,7 +350,9 @@ export async function getLoginAndRoleState(db, email) {
   let res;
   try {
     res = await db.execute({
-      sql: `SELECT u.id, COALESCE(u.token_version, 0) AS tv, r.role AS role, r.is_active AS is_active
+      sql: `SELECT u.id, COALESCE(u.token_version, 0) AS tv,
+                   r.role AS role, r.payments_role AS payments_role, r.ar_role AS ar_role,
+                   r.is_active AS is_active
             FROM app_users u
             LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
             WHERE LOWER(TRIM(u.email)) = ?
@@ -331,14 +361,26 @@ export async function getLoginAndRoleState(db, email) {
     });
   } catch (err) {
     if (!isMissingColumnError(err)) throw err;
-    res = await db.execute({
-      sql: `SELECT u.id, 0 AS tv, r.role AS role, r.is_active AS is_active
-            FROM app_users u
-            LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
-            WHERE LOWER(TRIM(u.email)) = ?
-            LIMIT 1`,
-      args: [email]
-    });
+    try {
+      res = await db.execute({
+        sql: `SELECT u.id, COALESCE(u.token_version, 0) AS tv, r.role AS role, r.is_active AS is_active
+              FROM app_users u
+              LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
+              WHERE LOWER(TRIM(u.email)) = ?
+              LIMIT 1`,
+        args: [email]
+      });
+    } catch (err2) {
+      if (!isMissingColumnError(err2)) throw err2;
+      res = await db.execute({
+        sql: `SELECT u.id, 0 AS tv, r.role AS role, r.is_active AS is_active
+              FROM app_users u
+              LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
+              WHERE LOWER(TRIM(u.email)) = ?
+              LIMIT 1`,
+        args: [email]
+      });
+    }
   }
   if (!res.rows.length) return null;
   const row = res.rows[0];
@@ -347,6 +389,8 @@ export async function getLoginAndRoleState(db, email) {
     tv: Number(row.tv || 0),
     hasRoleRow: row.role !== null && row.role !== undefined,
     role: row.role ?? null,
+    paymentsRole: row.payments_role ?? null,
+    arRole: row.ar_role ?? null,
     isActive: row.is_active
   };
 }
@@ -387,14 +431,49 @@ export async function getAuthUser(req, db) {
   const currentTv = login.tv;
 
   if (email === PRIMARY_ADMIN_EMAIL) {
-    return { id: payload.sub || email, email, role: 'admin', isActive: true, tokenVersion: currentTv };
+    return {
+      id: payload.sub || email,
+      email,
+      role: 'admin',
+      paymentsRole: 'admin',
+      arRole: 'admin',
+      isActive: true,
+      tokenVersion: currentTv
+    };
   }
 
   if (!login.hasRoleRow) {
-    return { id: payload.sub || email, email, role: 'none', isActive: false, tokenVersion: currentTv };
+    return {
+      id: payload.sub || email,
+      email,
+      role: 'none',
+      paymentsRole: 'none',
+      arRole: 'none',
+      isActive: false,
+      tokenVersion: currentTv
+    };
   }
 
   const isActive = login.isActive !== 0 && login.isActive !== false;
-  const resolvedRole = isActive ? String(login.role || 'none') : 'deactivated';
-  return { id: payload.sub || email, email, role: resolvedRole, isActive, tokenVersion: currentTv };
+  if (!isActive) {
+    return {
+      id: payload.sub || email,
+      email,
+      role: 'deactivated',
+      paymentsRole: 'deactivated',
+      arRole: 'deactivated',
+      isActive: false,
+      tokenVersion: currentTv
+    };
+  }
+  const { paymentsRole, arRole } = resolveEffectiveAppRoles(login);
+  return {
+    id: payload.sub || email,
+    email,
+    role: paymentsRole,
+    paymentsRole,
+    arRole,
+    isActive: true,
+    tokenVersion: currentTv
+  };
 }

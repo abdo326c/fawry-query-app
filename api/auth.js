@@ -4,15 +4,18 @@ import {
   buildSessionCookie,
   bumpTokenVersion,
   createJwt,
+  ensureAppRoleColumns,
   getAuthUser,
   getLoginAndRoleState,
   getTokenVersion,
   hashPasswordAsync,
   isLegacyBcryptHash,
   PRIMARY_ADMIN_EMAIL,
+  resolveEffectiveAppRoles,
   verifyPassword,
   verifySsoTicket
 } from './_lib/auth.js';
+import { computeLegacyRole, normalizeAppRole, roleLevel, VALID_APP_ROLES } from './_lib/rbac.js';
 
 // Login throttling: failed attempts per email and per client IP in a sliding 15-minute window.
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -114,7 +117,13 @@ export default async function handler(req, res) {
         return sendJson(res, 200, {
           session: {
             cookie_auth: true,
-            user: { id: user.id, email: user.email, role: user.role }
+            user: {
+              id: user.id,
+              email: user.email,
+              role: user.role,
+              paymentsRole: user.paymentsRole,
+              arRole: user.arRole
+            }
           }
         });
       }
@@ -123,7 +132,13 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         session: {
           access_token: token,
-          user: { id: user.id, email: user.email, role: user.role }
+          user: {
+            id: user.id,
+            email: user.email,
+            role: user.role,
+            paymentsRole: user.paymentsRole,
+            arRole: user.arRole
+          }
         }
       });
     }
@@ -189,27 +204,57 @@ export default async function handler(req, res) {
 
       const dbUser = userRes.rows[0];
       let role = 'none';
+      let paymentsRole = 'none';
+      let arRole = 'none';
       let isActive = false;
 
       if (email === PRIMARY_ADMIN_EMAIL) {
         role = 'admin';
+        paymentsRole = 'admin';
+        arRole = 'admin';
         isActive = true;
       } else {
-        const roleRes = await withDbRetry(() => db.execute({
-          sql: 'SELECT role, is_active FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
-          args: [email]
-        }));
+        let roleRes;
+        try {
+          roleRes = await withDbRetry(() => db.execute({
+            sql: 'SELECT role, payments_role, ar_role, is_active FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+            args: [email]
+          }));
+        } catch (roleErr) {
+          if (!/no such column/i.test(String(roleErr?.message || ''))) throw roleErr;
+          roleRes = await withDbRetry(() => db.execute({
+            sql: 'SELECT role, is_active FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+            args: [email]
+          }));
+        }
         if (roleRes.rows.length) {
-          isActive = roleRes.rows[0].is_active !== 0 && roleRes.rows[0].is_active !== false;
-          role = isActive ? String(roleRes.rows[0].role || 'viewer') : 'deactivated';
+          const rr = roleRes.rows[0];
+          isActive = rr.is_active !== 0 && rr.is_active !== false;
+          if (!isActive) {
+            role = 'deactivated';
+            paymentsRole = 'deactivated';
+            arRole = 'deactivated';
+          } else {
+            const eff = resolveEffectiveAppRoles({
+              role: rr.role,
+              paymentsRole: rr.payments_role,
+              arRole: rr.ar_role
+            });
+            paymentsRole = eff.paymentsRole;
+            arRole = eff.arRole;
+            role = paymentsRole;
+          }
         }
       }
 
       if (!isActive || role === 'deactivated') {
         return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
       }
-      if (role === 'none') {
-        return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
+      if (roleLevel(paymentsRole) === 0) {
+        const msg = roleLevel(arRole) > 0
+          ? 'Your account has access to Finance A/R only and does not have access to Student Payments Database. Contact an administrator.'
+          : 'Your account does not have an assigned role yet. Contact an administrator.';
+        return sendJson(res, 403, { error: msg });
       }
 
       if (isLegacyBcryptHash(dbUser.password_hash)) {
@@ -230,17 +275,20 @@ export default async function handler(req, res) {
       res.setHeader('Set-Cookie', buildSessionCookie(token, req));
       return sendJson(res, 200, {
         session: cookieOnly
-          ? { cookie_auth: true, user: { id: dbUser.id, email, role } }
-          : { access_token: token, user: { id: dbUser.id, email, role } }
+          ? { cookie_auth: true, user: { id: dbUser.id, email, role, paymentsRole, arRole } }
+          : { access_token: token, user: { id: dbUser.id, email, role, paymentsRole, arRole } }
       });
     }
 
     if (action === 'sso_issue') {
       const user = await getAuthUser(req, db);
-      if (!user || !user.isActive || user.role === 'none') {
+      if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
         return sendJson(res, 401, { error: 'Authentication required.' });
       }
       const target = String(body.target || 'ar').trim().toLowerCase() || 'ar';
+      if (target === 'ar' && roleLevel(user.arRole) === 0) {
+        return sendJson(res, 403, { error: 'Your account does not have access to Finance A/R. Contact an administrator.' });
+      }
       await ensureSsoTicketsTable(db);
       const rawTicket = crypto.randomBytes(32).toString('hex');
       const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
@@ -302,20 +350,36 @@ export default async function handler(req, res) {
       }
 
       let role = 'none';
+      let paymentsRole = 'none';
+      let arRole = 'none';
       let isActive = false;
       if (email === PRIMARY_ADMIN_EMAIL) {
         role = 'admin';
+        paymentsRole = 'admin';
+        arRole = 'admin';
         isActive = true;
       } else if (login.hasRoleRow) {
         isActive = login.isActive !== 0 && login.isActive !== false;
-        role = isActive ? String(login.role || 'viewer') : 'deactivated';
+        if (!isActive) {
+          role = 'deactivated';
+          paymentsRole = 'deactivated';
+          arRole = 'deactivated';
+        } else {
+          const eff = resolveEffectiveAppRoles(login);
+          paymentsRole = eff.paymentsRole;
+          arRole = eff.arRole;
+          role = paymentsRole;
+        }
       }
 
       if (!isActive || role === 'deactivated') {
         return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
       }
-      if (role === 'none') {
-        return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
+      if (roleLevel(paymentsRole) === 0) {
+        const msg = roleLevel(arRole) > 0
+          ? 'Your account has access to Finance A/R only and does not have access to Student Payments Database. Contact an administrator.'
+          : 'Your account does not have an assigned role yet. Contact an administrator.';
+        return sendJson(res, 403, { error: msg });
       }
 
       await withDbRetry(() => db.execute({
@@ -327,8 +391,8 @@ export default async function handler(req, res) {
       res.setHeader('Set-Cookie', buildSessionCookie(token, req));
       return sendJson(res, 200, {
         session: cookieOnly
-          ? { cookie_auth: true, user: { id: login.id, email, role } }
-          : { access_token: token, user: { id: login.id, email, role } }
+          ? { cookie_auth: true, user: { id: login.id, email, role, paymentsRole, arRole } }
+          : { access_token: token, user: { id: login.id, email, role, paymentsRole, arRole } }
       });
     }
 
@@ -364,8 +428,14 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         ok: true,
         session: cookieOnly
-          ? { cookie_auth: true, user: { id: userRes.rows[0].id, email: user.email, role: user.role } }
-          : { access_token: token, user: { id: userRes.rows[0].id, email: user.email, role: user.role } }
+          ? {
+              cookie_auth: true,
+              user: { id: userRes.rows[0].id, email: user.email, role: user.role, paymentsRole: user.paymentsRole, arRole: user.arRole }
+            }
+          : {
+              access_token: token,
+              user: { id: userRes.rows[0].id, email: user.email, role: user.role, paymentsRole: user.paymentsRole, arRole: user.arRole }
+            }
       });
     }
 
@@ -376,18 +446,27 @@ export default async function handler(req, res) {
       }
       const targetEmail = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
-      const role = String(body.role || 'viewer').trim().toLowerCase();
+      const fallbackRole = normalizeAppRole(body.role ?? 'viewer', '');
+      const rawPay = body.payments_role !== undefined ? body.payments_role : fallbackRole;
+      const rawAr = body.ar_role !== undefined ? body.ar_role : fallbackRole;
+      const paymentsRole = normalizeAppRole(rawPay, '');
+      const arRole = normalizeAppRole(rawAr, '');
       if (!targetEmail || !targetEmail.includes('@')) {
         return sendJson(res, 400, { error: 'Valid email is required.' });
       }
       if (password.length < 8) {
         return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
       }
-      if (!['viewer', 'operator', 'accountant', 'admin'].includes(role)) {
+      if (!VALID_APP_ROLES.includes(paymentsRole) || !VALID_APP_ROLES.includes(arRole)) {
         return sendJson(res, 400, { error: 'Invalid role.' });
+      }
+      if (paymentsRole === 'none' && arRole === 'none') {
+        return sendJson(res, 400, { error: 'Assign at least one app role (Payments or Finance A/R).' });
       }
       if (refusePrimaryAdminTarget(res, actor, targetEmail)) return;
 
+      await ensureAppRoleColumns(db);
+      const legacyRole = computeLegacyRole(paymentsRole, arRole);
       const id = crypto.randomUUID();
       const hash = await hashPasswordAsync(password);
       const existing = await getTokenVersion(db, targetEmail);
@@ -399,16 +478,28 @@ export default async function handler(req, res) {
           args: [id, targetEmail, hash]
         },
         {
-          sql: `INSERT INTO user_roles (email, role, is_active, updated_by, updated_at)
-                VALUES (?, ?, 1, ?, datetime('now'))
-                ON CONFLICT(email) DO UPDATE SET role = excluded.role, is_active = 1, updated_by = excluded.updated_by, updated_at = datetime('now')`,
-          args: [targetEmail, role, actor.email]
+          sql: `INSERT INTO user_roles (email, role, payments_role, ar_role, is_active, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, 1, ?, datetime('now'))
+                ON CONFLICT(email) DO UPDATE SET
+                    role = excluded.role,
+                    payments_role = excluded.payments_role,
+                    ar_role = excluded.ar_role,
+                    is_active = 1,
+                    updated_by = excluded.updated_by,
+                    updated_at = datetime('now')`,
+          args: [targetEmail, legacyRole, paymentsRole, arRole, actor.email]
         }
       ];
       await withDbRetry(() => db.batch(stmts, 'write'));
       // Overwriting an existing login's password: its old sessions must not survive.
       if (existing !== null) await bumpTokenVersion(db, targetEmail);
-      return sendJson(res, 200, { ok: true, email: targetEmail, role });
+      return sendJson(res, 200, {
+        ok: true,
+        email: targetEmail,
+        role: paymentsRole,
+        payments_role: paymentsRole,
+        ar_role: arRole
+      });
     }
 
     if (action === 'admin_reset_password') {

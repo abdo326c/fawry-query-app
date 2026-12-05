@@ -36,20 +36,22 @@ CREATE TABLE IF NOT EXISTS sso_tickets (
   expires_at TEXT NOT NULL
 );
 
--- 1. Role-Based Access Control (4-tier RBAC: viewer < operator < accountant < admin)
+-- 1. Role-Based Access Control (4-tier RBAC per app: none | viewer < operator < accountant < admin)
 CREATE TABLE IF NOT EXISTS user_roles (
-  email       TEXT PRIMARY KEY,
-  role        TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('viewer', 'operator', 'accountant', 'admin')),
-  is_active   INTEGER NOT NULL DEFAULT 1,
-  updated_by  TEXT,
-  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  email         TEXT PRIMARY KEY,
+  role          TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('viewer', 'operator', 'accountant', 'admin')),
+  payments_role TEXT,
+  ar_role       TEXT,
+  is_active     INTEGER NOT NULL DEFAULT 1,
+  updated_by    TEXT,
+  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_roles_email_lower ON user_roles (LOWER(TRIM(email)));
 
-INSERT INTO user_roles (email, role, is_active, updated_by)
-VALUES ('ammahmoud@nu.edu.eg', 'admin', 1, 'system')
-ON CONFLICT (email) DO UPDATE SET role = 'admin', is_active = 1, updated_at = datetime('now');
+INSERT INTO user_roles (email, role, payments_role, ar_role, is_active, updated_by)
+VALUES ('ammahmoud@nu.edu.eg', 'admin', 'admin', 'admin', 1, 'system')
+ON CONFLICT (email) DO UPDATE SET role = 'admin', payments_role = 'admin', ar_role = 'admin', is_active = 1, updated_at = datetime('now');
 
 -- 2. Import Batches Table
 CREATE TABLE IF NOT EXISTS import_batches (

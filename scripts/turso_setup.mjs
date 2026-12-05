@@ -31,6 +31,8 @@ async function addColumnIfMissing(table, column, definition) {
 }
 
 await addColumnIfMissing('app_users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
+await addColumnIfMissing('user_roles', 'payments_role', 'TEXT');
+await addColumnIfMissing('user_roles', 'ar_role', 'TEXT');
 
 const adminEmail = (process.env.ADMIN_EMAIL || 'ammahmoud@nu.edu.eg').trim().toLowerCase();
 const adminPassword = process.env.ADMIN_INITIAL_PASSWORD;

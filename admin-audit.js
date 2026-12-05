@@ -23,22 +23,34 @@ class AdminAuditMixin {
 
         const btnSaveRole = document.getElementById('btn-save-user-role');
         if (btnSaveRole) {
+            const roleWeight = { none: 0, viewer: 1, operator: 2, accountant: 3, admin: 4 };
+            const pickLegacyRole = (payRole, arRole) => {
+                const best = (roleWeight[payRole] || 0) >= (roleWeight[arRole] || 0) ? payRole : arRole;
+                return ['viewer', 'operator', 'accountant', 'admin'].includes(best) ? best : 'viewer';
+            };
             btnSaveRole.addEventListener('click', async () => {
                 if (!this.requireRole('admin', 'assign user roles')) return;
                 const emailInput = document.getElementById('role-user-email');
                 const passwordInput = document.getElementById('role-user-password');
                 const roleSelect = document.getElementById('role-user-select');
+                const arRoleSelect = document.getElementById('role-user-ar-select');
                 const email = String(emailInput?.value || '').trim().toLowerCase();
                 const password = String(passwordInput?.value || '');
-                const role = String(roleSelect?.value || 'viewer').trim().toLowerCase();
+                const paymentsRole = String(roleSelect?.value || 'viewer').trim().toLowerCase();
+                const arRole = String(arRoleSelect?.value || 'viewer').trim().toLowerCase();
 
                 if (!email || !email.includes('@')) {
                     Toast.show('Please enter a valid user email address.', 'warning');
                     return;
                 }
-                if (email === 'ammahmoud@nu.edu.eg' && role !== 'admin') {
-                    Toast.show('Primary Admin (Ammahmoud@nu.edu.eg) must retain the Admin role.', 'warning');
+                if (email === 'ammahmoud@nu.edu.eg' && (paymentsRole !== 'admin' || arRole !== 'admin')) {
+                    Toast.show('Primary Admin (Ammahmoud@nu.edu.eg) must retain Admin on both apps.', 'warning');
                     if (roleSelect) roleSelect.value = 'admin';
+                    if (arRoleSelect) arRoleSelect.value = 'admin';
+                    return;
+                }
+                if (paymentsRole === 'none' && arRole === 'none') {
+                    Toast.show('Assign at least one app role (Payments or Finance A/R).', 'warning');
                     return;
                 }
                 if (password && password.length < 8) {
@@ -47,29 +59,47 @@ class AdminAuditMixin {
                     return;
                 }
 
+                const legacyRole = pickLegacyRole(paymentsRole, arRole);
                 btnSaveRole.disabled = true;
                 try {
                     if (password) {
-                        const { error } = await supabase.auth.adminCreateUser({ email, password, role });
+                        const { error } = await supabase.auth.adminCreateUser({
+                            email,
+                            password,
+                            role: legacyRole,
+                            payments_role: paymentsRole,
+                            ar_role: arRole
+                        });
                         if (error) throw error;
                         if (passwordInput) passwordInput.value = '';
-                        await this.logAudit('User Account / Password Updated', email, { target_email: email, assigned_role: role });
-                        Toast.show(`Saved ${role.toUpperCase()} role & password for ${email}`, 'success');
+                        await this.logAudit('User Account / Password Updated', email, {
+                            target_email: email,
+                            payments_role: paymentsRole,
+                            ar_role: arRole
+                        });
+                        Toast.show(`Saved roles (Payments: ${paymentsRole.toUpperCase()} · A/R: ${arRole.toUpperCase()}) & password for ${email}`, 'success');
                     } else {
                         const { error } = await supabase.from('user_roles').upsert({
                             email,
-                            role,
+                            role: legacyRole,
+                            payments_role: paymentsRole,
+                            ar_role: arRole,
                             updated_by: this.currentUser?.email || 'Admin',
                             updated_at: new Date().toISOString()
                         }, { onConflict: 'email' });
                         if (error) throw error;
 
-                        await this.logAudit('User Role Assigned', email, { target_email: email, assigned_role: role });
-                        Toast.show(`Assigned ${role.toUpperCase()} role to ${email}`, 'success');
+                        await this.logAudit('User Role Assigned', email, {
+                            target_email: email,
+                            payments_role: paymentsRole,
+                            ar_role: arRole
+                        });
+                        Toast.show(`Saved roles (Payments: ${paymentsRole.toUpperCase()} · A/R: ${arRole.toUpperCase()}) for ${email}`, 'success');
                     }
                     if (emailInput) emailInput.value = '';
                     if (this.currentUser && String(this.currentUser.email).toLowerCase() === email) {
-                        this.userRole = role;
+                        this.userRole = paymentsRole;
+                        this.userArRole = arRole;
                         this.applyRolePermissionsToUI();
                     }
                     await this.loadUsersAndRoles();
@@ -763,7 +793,7 @@ class AdminAuditMixin {
         const rolesTbody = document.getElementById('user-roles-table-body');
         const auditTbody = document.getElementById('audit-logs-table-body');
         if (rolesTbody) {
-            rolesTbody.innerHTML = '<tr><td colspan="5" class="text-center" style="padding: 1.5rem;"><i data-lucide="loader" class="spin"></i> Loading user roles...</td></tr>';
+            rolesTbody.innerHTML = '<tr><td colspan="6" class="text-center" style="padding: 1.5rem;"><i data-lucide="loader" class="spin"></i> Loading user roles...</td></tr>';
             renderIcons(rolesTbody);
         }
         if (auditTbody) {
@@ -780,7 +810,7 @@ class AdminAuditMixin {
 
         if (rolesRes.error) {
             if (rolesTbody) {
-                rolesTbody.innerHTML = `<tr><td colspan="5" style="color: var(--danger); text-align: center; padding: 1.25rem;">Could not load user_roles table (${escapeHTML(rolesRes.error.message)}). Run migration <code>2.3.0_user_roles_rbac.sql</code> in Supabase SQL Editor.</td></tr>`;
+                rolesTbody.innerHTML = `<tr><td colspan="6" style="color: var(--danger); text-align: center; padding: 1.25rem;">Could not load user_roles table (${escapeHTML(rolesRes.error.message)}). Run migration <code>2.3.0_user_roles_rbac.sql</code> in Supabase SQL Editor.</td></tr>`;
             }
         } else {
             const rows = Array.isArray(rolesRes.data) ? [...rolesRes.data] : [];
@@ -788,6 +818,8 @@ class AdminAuditMixin {
                 rows.unshift({
                     email: 'ammahmoud@nu.edu.eg',
                     role: 'admin',
+                    payments_role: 'admin',
+                    ar_role: 'admin',
                     is_active: true,
                     updated_by: 'System Seed',
                     updated_at: new Date().toISOString()
@@ -825,12 +857,13 @@ class AdminAuditMixin {
         }
         if (!tbody) return;
         if (rows.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center" style="padding: 1.5rem; color: var(--text-muted);">No users found.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center" style="padding: 1.5rem; color: var(--text-muted);">No users found.</td></tr>';
             return;
         }
 
         const roleBadge = (r) => {
             const rl = String(r || 'viewer').toLowerCase();
+            if (rl === 'none') return '<span class="badge" style="background: rgba(239, 68, 68, 0.12); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.3);">No Access</span>';
             if (rl === 'admin') return '<span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #a855f7; border: 1px solid rgba(168, 85, 247, 0.35);">Admin (L4)</span>';
             if (rl === 'accountant') return '<span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.35);">Accountant (L3)</span>';
             if (rl === 'operator') return '<span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35);">Operator (L2)</span>';
@@ -844,6 +877,9 @@ class AdminAuditMixin {
             const isPrimaryAdmin = email === 'ammahmoud@nu.edu.eg';
             const isSelf = currentAdminEmail && email === currentAdminEmail;
             const isActive = isPrimaryAdmin || r.is_active !== false;
+            const legacy = String(r.role || 'viewer').toLowerCase();
+            const effPay = isPrimaryAdmin ? 'admin' : String(r.payments_role || legacy || 'viewer').toLowerCase();
+            const effAr = isPrimaryAdmin ? 'admin' : String(r.ar_role || legacy || 'viewer').toLowerCase();
             const updatedStr = formatDateTime(r.updated_at);
             const statusBadge = isActive
                 ? '<span class="badge badge-valid">Active</span>'
@@ -855,17 +891,18 @@ class AdminAuditMixin {
                         <strong>${escapeHTML(r.email)}</strong>
                         ${isPrimaryAdmin ? '<span class="badge" style="margin-left: 0.4rem; font-size: 0.68rem; background: rgba(168,85,247,0.12); color: #a855f7;">Primary Admin</span>' : ''}
                     </td>
-                    <td>${roleBadge(r.role)}</td>
+                    <td>${roleBadge(effPay)}</td>
+                    <td>${roleBadge(effAr)}</td>
                     <td>${statusBadge}</td>
                     <td style="font-size: 0.82rem; color: var(--text-muted);">
                         ${escapeHTML(r.updated_by || 'System')} &bull; ${escapeHTML(updatedStr)}
                     </td>
                     <td style="text-align: right; white-space: nowrap;">
                         <div style="display: inline-flex; gap: 0.35rem; align-items: center;">
-                            <button type="button" class="btn btn-outline btn-sm" data-edit-user-role="${escapeHTML(email)}" data-role="${escapeHTML(r.role)}" style="padding: 0.2rem 0.55rem; font-size: 0.76rem;">
+                            <button type="button" class="btn btn-outline btn-sm" data-edit-user-role="${escapeHTML(email)}" data-pay-role="${escapeHTML(effPay)}" data-ar-role="${escapeHTML(effAr)}" style="padding: 0.2rem 0.55rem; font-size: 0.76rem;">
                                 Edit Role
                             </button>
-                            <button type="button" class="btn btn-outline btn-sm" data-reset-user-password="${escapeHTML(email)}" data-role="${escapeHTML(r.role)}" style="padding: 0.2rem 0.55rem; font-size: 0.76rem;">
+                            <button type="button" class="btn btn-outline btn-sm" data-reset-user-password="${escapeHTML(email)}" data-pay-role="${escapeHTML(effPay)}" data-ar-role="${escapeHTML(effAr)}" style="padding: 0.2rem 0.55rem; font-size: 0.76rem;">
                                 Reset Password
                             </button>
                             ${(!isPrimaryAdmin && !isSelf) ? `
@@ -885,26 +922,32 @@ class AdminAuditMixin {
         tbody.querySelectorAll('[data-edit-user-role]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const email = btn.getAttribute('data-edit-user-role');
-                const role = btn.getAttribute('data-role') || 'viewer';
+                const payRole = btn.getAttribute('data-pay-role') || 'viewer';
+                const arRole = btn.getAttribute('data-ar-role') || 'viewer';
                 const emailInput = document.getElementById('role-user-email');
                 const roleSelect = document.getElementById('role-user-select');
+                const arRoleSelect = document.getElementById('role-user-ar-select');
                 if (emailInput) {
                     emailInput.value = email;
                     emailInput.focus();
                 }
-                if (roleSelect) roleSelect.value = role;
+                if (roleSelect) roleSelect.value = payRole;
+                if (arRoleSelect) arRoleSelect.value = arRole;
             });
         });
 
         tbody.querySelectorAll('[data-reset-user-password]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const email = btn.getAttribute('data-reset-user-password');
-                const role = btn.getAttribute('data-role') || 'viewer';
+                const payRole = btn.getAttribute('data-pay-role') || 'viewer';
+                const arRole = btn.getAttribute('data-ar-role') || 'viewer';
                 const emailInput = document.getElementById('role-user-email');
                 const roleSelect = document.getElementById('role-user-select');
+                const arRoleSelect = document.getElementById('role-user-ar-select');
                 const passwordInput = document.getElementById('role-user-password');
                 if (emailInput) emailInput.value = email;
-                if (roleSelect) roleSelect.value = role;
+                if (roleSelect) roleSelect.value = payRole;
+                if (arRoleSelect) arRoleSelect.value = arRole;
                 if (passwordInput) {
                     passwordInput.value = '';
                     passwordInput.focus();

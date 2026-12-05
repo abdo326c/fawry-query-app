@@ -281,8 +281,8 @@ export const supabase = {
       return { error: null };
     },
 
-    async adminCreateUser({ email, password, role }) {
-      const res = await apiFetch('/api/auth', { action: 'admin_create_user', email, password, role });
+    async adminCreateUser({ email, password, role, payments_role, ar_role }) {
+      const res = await apiFetch('/api/auth', { action: 'admin_create_user', email, password, role, payments_role, ar_role });
       return { data: res._raw || null, error: res.error };
     },
 

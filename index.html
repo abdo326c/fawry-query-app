@@ -2273,13 +2273,24 @@
                                     <label for="role-user-password">Password <span style="font-weight: 400; color: var(--text-muted);">(optional, 8+ chars)</span></label>
                                     <input type="password" id="role-user-password" class="input-text" autocomplete="new-password" minlength="8" placeholder="Set / reset login password">
                                 </div>
-                                <div class="form-group" style="width: 240px; flex-shrink: 0; max-width: 100%;">
-                                    <label for="role-user-select">Role Tier</label>
+                                <div class="form-group" style="width: 195px; flex-shrink: 0; max-width: 100%;">
+                                    <label for="role-user-select">Payments Role</label>
                                     <select id="role-user-select" class="input-text">
-                                        <option value="viewer">Viewer (Read &amp; Export)</option>
-                                        <option value="operator">Operator (Imports &amp; Links)</option>
-                                        <option value="accountant">Accountant (Fixes, Mappings &amp; ERP)</option>
-                                        <option value="admin">Admin (Full Access &amp; Deletes)</option>
+                                        <option value="none">No Access</option>
+                                        <option value="viewer" selected>Viewer (L1)</option>
+                                        <option value="operator">Operator (L2)</option>
+                                        <option value="accountant">Accountant (L3)</option>
+                                        <option value="admin">Admin (L4)</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="width: 195px; flex-shrink: 0; max-width: 100%;">
+                                    <label for="role-user-ar-select">Finance A/R Role</label>
+                                    <select id="role-user-ar-select" class="input-text">
+                                        <option value="none">No Access</option>
+                                        <option value="viewer" selected>Viewer (L1)</option>
+                                        <option value="operator">Operator (L2)</option>
+                                        <option value="accountant">Accountant (L3)</option>
+                                        <option value="admin">Admin (L4)</option>
                                     </select>
                                 </div>
                                 <button type="button" class="btn btn-primary" id="btn-save-user-role" style="height: 35px; flex-shrink: 0;">
@@ -2312,14 +2323,15 @@
                                 <thead>
                                     <tr>
                                         <th>User Email</th>
-                                        <th>Current Role</th>
+                                        <th>Payments Role</th>
+                                        <th>Finance A/R Role</th>
                                         <th>Status</th>
                                         <th>Updated By &amp; Date</th>
                                         <th style="text-align: right;">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody id="user-roles-table-body">
-                                    <tr><td colspan="5" class="text-center" style="color: var(--text-muted); padding: 1.5rem;">Loading user roles...</td></tr>
+                                    <tr><td colspan="6" class="text-center" style="color: var(--text-muted); padding: 1.5rem;">Loading user roles...</td></tr>
                                 </tbody>
                             </table>
                         </div>

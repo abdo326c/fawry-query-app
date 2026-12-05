@@ -14,6 +14,7 @@ import {
   verifySsoTicket
 } from '../api/_lib/auth.js';
 import authHandler from '../api/auth.js';
+import queryHandler from '../api/query.js';
 
 const schemaSql = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'turso', 'schema.sql'), 'utf8');
 
@@ -26,6 +27,18 @@ async function callAuth(body, token = null) {
     end(chunk) { out = chunk || ''; }
   };
   await authHandler({ method: 'POST', headers, body }, res);
+  return { status: res.statusCode, body: JSON.parse(out || '{}') };
+}
+
+async function callQuery(body, token = null) {
+  let out = '';
+  const headers = token ? { authorization: `Bearer ${token}` } : {};
+  const res = {
+    statusCode: 200,
+    setHeader() {},
+    end(chunk) { out = chunk || ''; }
+  };
+  await queryHandler({ method: 'POST', headers, body }, res);
   return { status: res.statusCode, body: JSON.parse(out || '{}') };
 }
 
@@ -147,5 +160,103 @@ describe('SSO handoff tickets', () => {
       exp: Math.floor(Date.now() / 1000) + 45
     });
     expect((await callAuth({ action: 'sso_exchange', ticket: staleTv })).status).toBe(401);
+  });
+
+  test('per-app dissected roles enforce isolation between Payments and Finance A/R', async () => {
+    // 1. Finance A/R-only accountant (payments_role='none', ar_role='accountant')
+    const createArOnly = await callAuth({
+      action: 'admin_create_user',
+      email: 'aronly@nu.edu.eg',
+      password: 'ArOnlyPass123!',
+      payments_role: 'none',
+      ar_role: 'accountant'
+    }, adminToken);
+    expect(createArOnly.status).toBe(200);
+
+    // Blocked from Fawry login & SSO exchange
+    const arLogin = await callAuth({ action: 'login', email: 'aronly@nu.edu.eg', password: 'ArOnlyPass123!' });
+    expect(arLogin.status).toBe(403);
+    expect(String(arLogin.body.error || '').toLowerCase()).toContain('finance a/r only');
+
+    const arRow = await db.execute({ sql: "SELECT id FROM app_users WHERE email = 'aronly@nu.edu.eg'", args: [] });
+    const ticketFawry = crypto.randomBytes(32).toString('hex');
+    const hashFawry = crypto.createHash('sha256').update(ticketFawry).digest('hex');
+    await db.execute({
+      sql: "INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at) VALUES (?, ?, 'aronly@nu.edu.eg', 0, 'fawry', datetime('now', '+120 seconds'))",
+      args: [hashFawry, String(arRow.rows[0].id)]
+    });
+    expect((await callAuth({ action: 'sso_exchange', ticket: ticketFawry })).status).toBe(403);
+
+    // 2. Payments-only accountant (payments_role='accountant', ar_role='none')
+    const createPayOnly = await callAuth({
+      action: 'admin_create_user',
+      email: 'payonly@nu.edu.eg',
+      password: 'PayOnlyPass123!',
+      payments_role: 'accountant',
+      ar_role: 'none'
+    }, adminToken);
+    expect(createPayOnly.status).toBe(200);
+
+    const payLogin = await callAuth({ action: 'login', email: 'payonly@nu.edu.eg', password: 'PayOnlyPass123!' });
+    expect(payLogin.status).toBe(200);
+    expect(payLogin.body.session.user.role).toBe('accountant');
+    expect(payLogin.body.session.user.paymentsRole).toBe('accountant');
+    expect(payLogin.body.session.user.arRole).toBe('none');
+
+    // Cannot issue SSO ticket to Finance A/R
+    const ssoDenied = await callAuth({ action: 'sso_issue', target: 'ar' }, payLogin.body.session.access_token);
+    expect(ssoDenied.status).toBe(403);
+
+    // 3. Split-role user (payments_role='viewer', ar_role='accountant')
+    const createSplit = await callAuth({
+      action: 'admin_create_user',
+      email: 'split@nu.edu.eg',
+      password: 'SplitPass123!',
+      payments_role: 'viewer',
+      ar_role: 'accountant'
+    }, adminToken);
+    expect(createSplit.status).toBe(200);
+
+    const splitLogin = await callAuth({ action: 'login', email: 'split@nu.edu.eg', password: 'SplitPass123!' });
+    expect(splitLogin.status).toBe(200);
+    expect(splitLogin.body.session.user.role).toBe('viewer');
+    expect(splitLogin.body.session.user.paymentsRole).toBe('viewer');
+    expect(splitLogin.body.session.user.arRole).toBe('accountant');
+    const splitTok = splitLogin.body.session.access_token;
+
+    // Can issue SSO ticket to A/R, but rejected on operator write in Fawry Query
+    expect((await callAuth({ action: 'sso_issue', target: 'ar' }, splitTok)).status).toBe(200);
+    const writeBlocked = await callQuery({
+      table: 'student_master',
+      operation: 'insert',
+      values: { student_id: '2026999', full_name: 'Blocked' }
+    }, splitTok);
+    expect(writeBlocked.status).toBe(403);
+
+    // 4. Legacy row with NULL per-app columns inherits `role` cleanly
+    const legId = crypto.randomUUID();
+    await db.execute({
+      sql: 'INSERT INTO app_users (id, email, password_hash) VALUES (?, ?, ?)',
+      args: [legId, 'legacy@nu.edu.eg', hashPassword('LegacyPass123!')]
+    });
+    await db.execute({
+      sql: "INSERT INTO user_roles (email, role, is_active) VALUES ('legacy@nu.edu.eg', 'operator', 1)"
+    });
+    const legLogin = await callAuth({ action: 'login', email: 'legacy@nu.edu.eg', password: 'LegacyPass123!' });
+    expect(legLogin.status).toBe(200);
+    expect(legLogin.body.session.user.role).toBe('operator');
+    expect(legLogin.body.session.user.paymentsRole).toBe('operator');
+    expect(legLogin.body.session.user.arRole).toBe('operator');
+
+    // 5. Updating user_roles via /api/query revokes split user's token immediately
+    const qUpd = await callQuery({
+      table: 'user_roles',
+      operation: 'upsert',
+      onConflict: 'email',
+      values: { email: 'split@nu.edu.eg', payments_role: 'none', ar_role: 'accountant', is_active: true }
+    }, adminToken);
+    expect(qUpd.status).toBe(200);
+    const afterRevoke = await callQuery({ table: 'transactions', operation: 'select', limit: 1 }, splitTok);
+    expect(afterRevoke.status).toBe(401);
   });
 });

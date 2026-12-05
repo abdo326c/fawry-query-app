@@ -9,8 +9,25 @@ const ROLE_LEVELS = {
   admin: 4
 };
 
+export const VALID_APP_ROLES = ['none', 'viewer', 'operator', 'accountant', 'admin'];
+const LEGACY_ROLE_ORDER = ['viewer', 'operator', 'accountant', 'admin'];
+
+export function normalizeAppRole(raw, fallback = 'none') {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+  const norm = String(raw).trim().toLowerCase();
+  if (norm === 'editor') return 'operator';
+  return VALID_APP_ROLES.includes(norm) ? norm : fallback;
+}
+
 export function roleLevel(role) {
   return ROLE_LEVELS[String(role || 'none').toLowerCase()] || 0;
+}
+
+export function computeLegacyRole(paymentsRole, arRole) {
+  const p = normalizeAppRole(paymentsRole, 'none');
+  const a = normalizeAppRole(arRole, 'none');
+  const best = roleLevel(p) >= roleLevel(a) ? p : a;
+  return LEGACY_ROLE_ORDER.includes(best) ? best : 'viewer';
 }
 
 export function hasMinRole(userRole, requiredRole) {
@@ -150,7 +167,7 @@ export const TABLE_COLUMNS = {
     'reopened_by', 'reopened_at', 'notes', 'updated_at'
   ]),
   user_roles: new Set([
-    'email', 'role', 'is_active', 'updated_by', 'updated_at'
+    'email', 'role', 'payments_role', 'ar_role', 'is_active', 'updated_by', 'updated_at'
   ])
 };
 
