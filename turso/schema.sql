@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS sso_tickets (
   expires_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  email      TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- 1. Role-Based Access Control (4-tier RBAC per app: none | viewer < operator < accountant < admin)
 CREATE TABLE IF NOT EXISTS user_roles (
   email         TEXT PRIMARY KEY,

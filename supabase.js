@@ -299,6 +299,16 @@ export const supabase = {
       return { data: res._raw || null, error: res.error };
     },
 
+    async requestPasswordReset(email) {
+      const res = await apiFetch('/api/auth', { action: 'forgot_password', email });
+      return { data: res._raw || null, error: res.error };
+    },
+
+    async confirmPasswordReset({ token, newPassword }) {
+      const res = await apiFetch('/api/auth', { action: 'reset_password', token, newPassword });
+      return { data: res._raw || null, error: res.error };
+    },
+
     async issueSsoTicket(target = 'ar') {
       const res = await apiFetch('/api/auth', { action: 'sso_issue', target });
       return { data: res._raw || null, error: res.error };

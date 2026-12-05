@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { describe, test, expect, beforeAll } from 'vitest';
+import nodemailer from 'nodemailer';
+import { describe, test, expect, beforeAll, vi } from 'vitest';
 import { createClient } from '@libsql/client';
 import { setDbClient } from '../api/_lib/db.js';
 import {
@@ -258,5 +259,125 @@ describe('SSO handoff tickets', () => {
     expect(qUpd.status).toBe(200);
     const afterRevoke = await callQuery({ table: 'transactions', operation: 'select', limit: 1 }, splitTok);
     expect(afterRevoke.status).toBe(401);
+  });
+
+  test('self-service email password reset works via Resend, revokes sessions, and rejects replay', async () => {
+    const prevKey = process.env.RESEND_API_KEY;
+    const prevSmtpHost = process.env.SMTP_HOST;
+    const prevUrl = process.env.FAWRY_APP_URL;
+    const origFetch = globalThis.fetch;
+
+    try {
+      delete process.env.RESEND_API_KEY;
+      delete process.env.SMTP_HOST;
+      const unconf = await callAuth({ action: 'forgot_password', email: 'acct@nu.edu.eg' });
+      expect(unconf.status).toBe(503);
+
+      // Re-login acct@nu.edu.eg cleanly
+      const acctSignIn = await callAuth({ action: 'login', email: 'acct@nu.edu.eg', password: 'AcctPass123!' });
+      expect(acctSignIn.status).toBe(200);
+      const oldTok = acctSignIn.body.session.access_token;
+
+      process.env.RESEND_API_KEY = 're_test_fawry_123';
+      process.env.FAWRY_APP_URL = 'https://fawry-query-app.vercel.app';
+      const sent = [];
+      globalThis.fetch = async (url, init) => {
+        sent.push({ url, body: JSON.parse(init?.body || '{}') });
+        return { ok: true, status: 200, async text() { return '{"id":"email_1"}'; } };
+      };
+
+      // Unknown email returns 200 with zero emails sent
+      const unk = await callAuth({ action: 'forgot_password', email: 'missing@nu.edu.eg' });
+      expect(unk.status).toBe(200);
+      expect(sent.length).toBe(0);
+
+      // Active account receives #reset=<64hex> email
+      const okReq = await callAuth({ action: 'forgot_password', email: 'acct@nu.edu.eg' });
+      expect(okReq.status).toBe(200);
+      expect(sent.length).toBe(1);
+      expect(sent[0].url).toBe('https://api.resend.com/emails');
+      expect(sent[0].body.to).toEqual(['acct@nu.edu.eg']);
+      const match = String(sent[0].body.text || '').match(/#reset=([a-f0-9]{64})/);
+      expect(match).not.toBeNull();
+      const rawToken = match[1];
+
+      // Confirm reset updates password, revokes prior session, and blocks replay
+      const badLen = await callAuth({ action: 'reset_password', token: rawToken, newPassword: 'short' });
+      expect(badLen.status).toBe(400);
+
+      const resetRes = await callAuth({ action: 'reset_password', token: rawToken, newPassword: 'AcctResetPass99!' });
+      expect(resetRes.status).toBe(200);
+
+      expect((await callQuery({ table: 'transactions', operation: 'select', limit: 1 }, oldTok)).status).toBe(401);
+      expect((await callAuth({ action: 'login', email: 'acct@nu.edu.eg', password: 'AcctPass123!' })).status).toBe(401);
+      expect((await callAuth({ action: 'login', email: 'acct@nu.edu.eg', password: 'AcctResetPass99!' })).status).toBe(200);
+      expect((await callAuth({ action: 'reset_password', token: rawToken, newPassword: 'ReplayPass99!' })).status).toBe(400);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevKey;
+      if (prevSmtpHost === undefined) delete process.env.SMTP_HOST;
+      else process.env.SMTP_HOST = prevSmtpHost;
+      if (prevUrl === undefined) delete process.env.FAWRY_APP_URL;
+      else process.env.FAWRY_APP_URL = prevUrl;
+    }
+  });
+
+  test('self-service email password reset works via Gmail SMTP fallback', async () => {
+    const prevKey = process.env.RESEND_API_KEY;
+    const prevHost = process.env.SMTP_HOST;
+    const prevPort = process.env.SMTP_PORT;
+    const prevUser = process.env.SMTP_USER;
+    const prevPass = process.env.SMTP_PASS;
+    const prevFrom = process.env.RESET_EMAIL_FROM;
+    const prevUrl = process.env.FAWRY_APP_URL;
+
+    const sent = [];
+    const transportSpy = vi.spyOn(nodemailer, 'createTransport').mockImplementation(() => ({
+      async sendMail(mail) {
+        sent.push(mail);
+        return { messageId: 'smtp-test-1' };
+      }
+    }));
+
+    try {
+      delete process.env.RESEND_API_KEY;
+      process.env.SMTP_HOST = 'smtp.gmail.com';
+      process.env.SMTP_PORT = '587';
+      process.env.SMTP_USER = 'financenoreply9@gmail.com';
+      process.env.SMTP_PASS = 'test-app-password';
+      process.env.RESET_EMAIL_FROM = 'NU Finance <financenoreply9@gmail.com>';
+      process.env.FAWRY_APP_URL = 'https://fawry-query-app.vercel.app';
+
+      const res = await callAuth({ action: 'forgot_password', email: 'legacy@nu.edu.eg' });
+      expect(res.status).toBe(200);
+      expect(transportSpy).toHaveBeenCalledWith({
+        host: 'smtp.gmail.com',
+        port: 587,
+        secure: false,
+        auth: { user: 'financenoreply9@gmail.com', pass: 'test-app-password' }
+      });
+      expect(sent.length).toBe(1);
+      expect(sent[0].from).toBe('NU Finance <financenoreply9@gmail.com>');
+      expect(sent[0].to).toBe('legacy@nu.edu.eg');
+      const match = String(sent[0].text || '').match(/#reset=([a-f0-9]{64})/);
+      expect(match).not.toBeNull();
+    } finally {
+      transportSpy.mockRestore();
+      if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevKey;
+      if (prevHost === undefined) delete process.env.SMTP_HOST;
+      else process.env.SMTP_HOST = prevHost;
+      if (prevPort === undefined) delete process.env.SMTP_PORT;
+      else process.env.SMTP_PORT = prevPort;
+      if (prevUser === undefined) delete process.env.SMTP_USER;
+      else process.env.SMTP_USER = prevUser;
+      if (prevPass === undefined) delete process.env.SMTP_PASS;
+      else process.env.SMTP_PASS = prevPass;
+      if (prevFrom === undefined) delete process.env.RESET_EMAIL_FROM;
+      else process.env.RESET_EMAIL_FROM = prevFrom;
+      if (prevUrl === undefined) delete process.env.FAWRY_APP_URL;
+      else process.env.FAWRY_APP_URL = prevUrl;
+    }
   });
 });

@@ -165,7 +165,50 @@ class App {
         return (Date.now() - loadedAt) > maxAgeMs;
     }
 
+    showAuthViewMode(mode = 'login') {
+        const authForm = document.getElementById('auth-form');
+        const forgotForm = document.getElementById('forgot-password-form');
+        const resetForm = document.getElementById('reset-password-form');
+        const headlineEl = document.getElementById('auth-card-headline');
+        const errDiv = document.getElementById('auth-error');
+        const okDiv = document.getElementById('auth-success');
+        if (errDiv) errDiv.style.display = 'none';
+        if (okDiv) okDiv.style.display = 'none';
+
+        authForm?.classList.toggle('hidden', mode !== 'login');
+        forgotForm?.classList.toggle('hidden', mode !== 'forgot');
+        resetForm?.classList.toggle('hidden', mode !== 'reset');
+        if (headlineEl) {
+            headlineEl.textContent = mode === 'forgot'
+                ? 'Forgot password'
+                : mode === 'reset'
+                    ? 'Set new password'
+                    : 'Sign in';
+        }
+    }
+
     async initAuth() {
+        // Check if user opened a one-time email password reset link (#reset=<token>)
+        try {
+            const rawHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
+            if (rawHash.includes('reset=')) {
+                const params = new URLSearchParams(rawHash.replace(/^#/, ''));
+                const resetToken = params.get('reset')?.trim();
+                params.delete('reset');
+                const rem = params.toString();
+                const rebuilt = rem ? `#${rem}` : '';
+                if (window.history?.replaceState) {
+                    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${rebuilt}`);
+                }
+                if (resetToken) {
+                    this._pendingResetToken = resetToken;
+                    document.getElementById('auth-overlay')?.classList.remove('hidden');
+                    this.showAuthViewMode('reset');
+                    return;
+                }
+            }
+        } catch (_resetErr) { /* ignore URL parse issues */ }
+
         // Exchange incoming SSO handoff ticket from Finance A/R if present in URL hash
         let ssoSession = null;
         try {
@@ -244,7 +287,9 @@ class App {
             const pass = document.getElementById('auth-password').value;
             const btn = document.getElementById('btn-login');
             const errDiv = document.getElementById('auth-error');
-            
+            const okDiv = document.getElementById('auth-success');
+            if (okDiv) okDiv.style.display = 'none';
+
             btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Signing in...';
             btn.disabled = true;
             errDiv.style.display = 'none';
@@ -260,6 +305,113 @@ class App {
                 Toast.show('Successfully signed in', 'success');
                 btn.innerHTML = '<i data-lucide="log-in"></i> Sign In';
                 btn.disabled = false;
+            }
+        });
+
+        // Forgot / Reset Password flows
+        document.getElementById('btn-show-forgot-password')?.addEventListener('click', () => {
+            const loginEmail = String(document.getElementById('auth-email')?.value || '').trim();
+            const forgotInput = document.getElementById('forgot-email');
+            if (forgotInput && loginEmail) forgotInput.value = loginEmail;
+            this.showAuthViewMode('forgot');
+            forgotInput?.focus();
+        });
+        document.getElementById('btn-back-to-login-from-forgot')?.addEventListener('click', () => {
+            this.showAuthViewMode('login');
+        });
+        document.getElementById('btn-back-to-login-from-reset')?.addEventListener('click', () => {
+            this._pendingResetToken = null;
+            this.showAuthViewMode('login');
+        });
+
+        document.getElementById('forgot-password-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const email = String(document.getElementById('forgot-email')?.value || '').trim();
+            const btn = document.getElementById('btn-send-reset-link');
+            const errDiv = document.getElementById('auth-error');
+            const okDiv = document.getElementById('auth-success');
+            if (errDiv) errDiv.style.display = 'none';
+            if (okDiv) okDiv.style.display = 'none';
+
+            const origHtml = btn?.innerHTML || '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Sending...';
+                renderIcons(btn);
+            }
+            const { data, error } = await supabase.auth.requestPasswordReset(email);
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+                renderIcons(btn);
+            }
+            if (error) {
+                if (errDiv) {
+                    errDiv.innerText = error.message || 'Failed to send reset link.';
+                    errDiv.style.display = 'block';
+                }
+            } else if (okDiv) {
+                okDiv.innerText = data?.message || 'If an active account exists for that email, a password reset link has been sent.';
+                okDiv.style.display = 'block';
+            }
+        });
+
+        document.getElementById('reset-password-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const newPassword = String(document.getElementById('reset-new-password')?.value || '');
+            const confirmPassword = String(document.getElementById('reset-confirm-password')?.value || '');
+            const btn = document.getElementById('btn-confirm-reset-password');
+            const errDiv = document.getElementById('auth-error');
+            const okDiv = document.getElementById('auth-success');
+            if (errDiv) errDiv.style.display = 'none';
+            if (okDiv) okDiv.style.display = 'none';
+
+            if (newPassword.length < 8) {
+                if (errDiv) {
+                    errDiv.innerText = 'New password must be at least 8 characters.';
+                    errDiv.style.display = 'block';
+                }
+                return;
+            }
+            if (newPassword !== confirmPassword) {
+                if (errDiv) {
+                    errDiv.innerText = 'Passwords do not match.';
+                    errDiv.style.display = 'block';
+                }
+                return;
+            }
+
+            const origHtml = btn?.innerHTML || '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Resetting...';
+                renderIcons(btn);
+            }
+            const { data, error } = await supabase.auth.confirmPasswordReset({
+                token: this._pendingResetToken || '',
+                newPassword
+            });
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+                renderIcons(btn);
+            }
+            if (error) {
+                if (errDiv) {
+                    errDiv.innerText = error.message || 'This password reset link is invalid or has expired.';
+                    errDiv.style.display = 'block';
+                }
+            } else {
+                this._pendingResetToken = null;
+                const npEl = document.getElementById('reset-new-password');
+                const cpEl = document.getElementById('reset-confirm-password');
+                if (npEl) npEl.value = '';
+                if (cpEl) cpEl.value = '';
+                this.showAuthViewMode('login');
+                if (okDiv) {
+                    okDiv.innerText = data?.message || 'Your password has been reset. You can now sign in with your new password.';
+                    okDiv.style.display = 'block';
+                }
             }
         });
 

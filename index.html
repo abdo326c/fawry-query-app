@@ -33,7 +33,7 @@
         <div class="auth-shell">
             <div class="auth-left-pane">
                 <div class="auth-card">
-                    <h1 class="auth-headline" style="margin-bottom: 1.35rem;">Sign in</h1>
+                    <h1 class="auth-headline" id="auth-card-headline" style="margin-bottom: 1.35rem;">Sign in</h1>
 
                     <form id="auth-form">
                         <div class="form-group">
@@ -52,8 +52,55 @@
                         <button type="submit" class="btn btn-primary" style="width: 100%; height: 42px;" id="btn-login">
                             <i data-lucide="log-in"></i> Sign In
                         </button>
+                        <div style="text-align: center; margin-top: 0.75rem;">
+                            <button type="button" id="btn-show-forgot-password" style="background: none; border: none; color: var(--text-muted); font-size: 0.82rem; font-weight: 500; cursor: pointer; text-decoration: underline;">
+                                Forgot password?
+                            </button>
+                        </div>
                     </form>
+
+                    <form id="forgot-password-form" class="hidden">
+                        <p style="font-size: 0.84rem; color: var(--text-muted); margin: 0 0 1rem;">
+                            Enter your @nu.edu.eg email address to receive a one-time reset link (expires in 15 minutes).
+                        </p>
+                        <div class="form-group" style="margin-bottom: 1.15rem;">
+                            <label for="forgot-email">Email</label>
+                            <input type="email" id="forgot-email" class="input-text" placeholder="name@nu.edu.eg" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary" style="width: 100%; height: 42px;" id="btn-send-reset-link">
+                            <i data-lucide="mail"></i> Send Reset Link
+                        </button>
+                        <div style="text-align: center; margin-top: 0.75rem;">
+                            <button type="button" id="btn-back-to-login-from-forgot" style="background: none; border: none; color: var(--text-muted); font-size: 0.82rem; font-weight: 500; cursor: pointer; text-decoration: underline;">
+                                Back to Sign In
+                            </button>
+                        </div>
+                    </form>
+
+                    <form id="reset-password-form" class="hidden">
+                        <p style="font-size: 0.84rem; color: var(--text-muted); margin: 0 0 1rem;">
+                            Choose a new password (at least 8 characters) for your NU Finance account.
+                        </p>
+                        <div class="form-group">
+                            <label for="reset-new-password">New Password</label>
+                            <input type="password" id="reset-new-password" class="input-text" placeholder="Min 8 characters" minlength="8" autocomplete="new-password" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 1.15rem;">
+                            <label for="reset-confirm-password">Confirm New Password</label>
+                            <input type="password" id="reset-confirm-password" class="input-text" placeholder="Re-enter new password" minlength="8" autocomplete="new-password" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary" style="width: 100%; height: 42px;" id="btn-confirm-reset-password">
+                            <i data-lucide="key-round"></i> Reset Password
+                        </button>
+                        <div style="text-align: center; margin-top: 0.75rem;">
+                            <button type="button" id="btn-back-to-login-from-reset" style="background: none; border: none; color: var(--text-muted); font-size: 0.82rem; font-weight: 500; cursor: pointer; text-decoration: underline;">
+                                Back to Sign In
+                            </button>
+                        </div>
+                    </form>
+
                     <div id="auth-error" style="color: var(--danger); font-size: 0.85rem; margin-top: 0.9rem; display: none;"></div>
+                    <div id="auth-success" style="color: var(--success, #10b981); font-size: 0.85rem; margin-top: 0.9rem; display: none;"></div>
                 </div>
             </div>
 

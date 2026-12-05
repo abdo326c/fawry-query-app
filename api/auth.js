@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
 import { getDb, readJsonBody, sendJson, sendServerError, withDbRetry } from './_lib/db.js';
 import {
   buildSessionCookie,
@@ -21,8 +22,11 @@ import { computeLegacyRole, normalizeAppRole, roleLevel, VALID_APP_ROLES } from 
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES_PER_EMAIL = 5;
 export const LOGIN_MAX_FAILURES_PER_IP = 20;
+export const RESET_MAX_PER_EMAIL = 3;
+export const RESET_MAX_PER_IP = 10;
 
 const ssoTableEnsuredDbs = new WeakSet();
+const resetTableEnsuredDbs = new WeakSet();
 
 async function ensureSsoTicketsTable(db) {
   if (ssoTableEnsuredDbs.has(db)) return;
@@ -37,6 +41,110 @@ async function ensureSsoTicketsTable(db) {
     )
   `));
   ssoTableEnsuredDbs.add(db);
+}
+
+async function ensurePasswordResetTable(db) {
+  if (resetTableEnsuredDbs.has(db)) return;
+  await withDbRetry(() => db.execute(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      token_hash TEXT PRIMARY KEY,
+      user_id    TEXT NOT NULL,
+      email      TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `));
+  resetTableEnsuredDbs.add(db);
+}
+
+function resolveFawryAppBaseUrl(req) {
+  const envUrl = String(process.env.FAWRY_APP_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl) return envUrl;
+  const origin = String(req?.headers?.origin || '').trim().replace(/\/+$/, '');
+  if (origin && /^https?:\/\//i.test(origin)) return origin;
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim();
+  if (host) {
+    const proto = String(req?.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
+    return `${proto}://${host}`;
+  }
+  return 'https://fawry-query-app.vercel.app';
+}
+
+function isResetEmailConfigured() {
+  return Boolean(
+    String(process.env.RESEND_API_KEY || '').trim() ||
+    String(process.env.SMTP_HOST || '').trim()
+  );
+}
+
+async function sendResetEmail({ to, resetUrl }) {
+  const subject = 'Reset your NU Finance password';
+  const text = [
+    'Hello,',
+    '',
+    'We received a request to reset your NU Finance password (Student Payments Database & Finance A/R).',
+    '',
+    `Open this link within 15 minutes to set a new password:\n${resetUrl}`,
+    '',
+    'If you did not request a password reset, you can safely ignore this email.'
+  ].join('\n');
+  const html = [
+    '<div style="font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #1e293b;">',
+    '<h2 style="margin: 0 0 12px; color: #0f172a;">Reset your NU Finance password</h2>',
+    '<p style="margin: 0 0 16px; line-height: 1.5;">We received a request to reset your password for your NU Finance account (Student Payments Database &amp; Finance A/R).</p>',
+    `<p style="margin: 24px 0;"><a href="${resetUrl}" style="display: inline-block; background: #ea580c; color: #ffffff; text-decoration: none; font-weight: 600; padding: 12px 22px; border-radius: 8px;">Reset Password</a></p>`,
+    '<p style="margin: 0 0 10px; font-size: 13px; color: #475569;">This link expires in <strong>15 minutes</strong> and can only be used once. All active sessions will be signed out after resetting.</p>',
+    `<p style="margin: 0; font-size: 12px; color: #64748b;">If the button does not work, copy and paste this link into your browser:<br/><span style="word-break: break-all;">${resetUrl}</span></p>`,
+    '</div>'
+  ].join('');
+
+  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+  if (apiKey) {
+    const fromAddr = String(process.env.RESET_EMAIL_FROM || '').trim() || 'NU Finance <onboarding@resend.dev>';
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: fromAddr,
+        to: [to],
+        subject,
+        html,
+        text
+      })
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`Email delivery failed (${resp.status})${errText ? `: ${errText.slice(0, 120)}` : ''}`);
+    }
+    return;
+  }
+
+  const smtpHost = String(process.env.SMTP_HOST || '').trim();
+  if (smtpHost) {
+    const smtpPort = Number.parseInt(process.env.SMTP_PORT || '587', 10) || 587;
+    const smtpUser = String(process.env.SMTP_USER || '').trim();
+    const smtpPass = String(process.env.SMTP_PASS || '').trim();
+    const fromAddr = String(process.env.RESET_EMAIL_FROM || '').trim() || smtpUser || 'noreply@nu.edu.eg';
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpPort === 465,
+      auth: smtpUser && smtpPass ? { user: smtpUser, pass: smtpPass } : undefined
+    });
+    await transporter.sendMail({
+      from: fromAddr,
+      to,
+      subject,
+      text,
+      html
+    });
+    return;
+  }
+
+  throw new Error('Password reset email provider is not configured');
 }
 
 // Only the primary admin may set the primary admin's password. Any other admin doing it
@@ -527,6 +635,146 @@ export default async function handler(req, res) {
         await bumpTokenVersion(db, targetEmail);
       }
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (action === 'forgot_password') {
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) {
+        return sendJson(res, 400, { error: 'Please enter a valid email address.' });
+      }
+      if (!isResetEmailConfigured()) {
+        return sendJson(res, 503, {
+          error: 'Password reset email is not configured yet. Please contact your administrator to reset your password.'
+        });
+      }
+
+      const genericMsg = 'If an active account exists for that email, a password reset link has been sent. Please check your inbox.';
+      const now = Date.now();
+      const emailKey = `reset_email:${email}`;
+      const ipKey = `reset_ip:${clientIp(req)}`;
+      let attempts = null;
+      try {
+        attempts = await readAttempts(db, [emailKey, ipKey]);
+      } catch (err) {
+        if (!isMissingTableError(err)) throw err;
+      }
+      if (attempts) {
+        const ipWait = lockSecondsLeft(attempts.get(ipKey), RESET_MAX_PER_IP, now);
+        if (ipWait > 0) {
+          res.setHeader('Retry-After', String(ipWait));
+          return sendJson(res, 429, { error: 'Too many password reset requests. Try again later.' });
+        }
+        const emailWait = lockSecondsLeft(attempts.get(emailKey), RESET_MAX_PER_EMAIL, now);
+        if (emailWait > 0) {
+          return sendJson(res, 200, { ok: true, message: genericMsg });
+        }
+      }
+
+      const login = await withDbRetry(() => getLoginAndRoleState(db, email));
+      let shouldSend = false;
+      if (login) {
+        if (email === PRIMARY_ADMIN_EMAIL) {
+          shouldSend = true;
+        } else if (login.hasRoleRow && login.isActive !== 0 && login.isActive !== false) {
+          const eff = resolveEffectiveAppRoles(login);
+          shouldSend = roleLevel(eff.paymentsRole) > 0 || roleLevel(eff.arRole) > 0;
+        }
+      }
+
+      if (shouldSend) {
+        await ensurePasswordResetTable(db);
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        await withDbRetry(() => db.batch([
+          { sql: "DELETE FROM password_reset_tokens WHERE expires_at < datetime('now')", args: [] },
+          { sql: 'DELETE FROM password_reset_tokens WHERE LOWER(TRIM(email)) = ?', args: [email] },
+          {
+            sql: `INSERT INTO password_reset_tokens (token_hash, user_id, email, expires_at)
+                  VALUES (?, ?, ?, datetime('now', '+15 minutes'))`,
+            args: [tokenHash, String(login.id), email]
+          }
+        ], 'write'));
+
+        const baseUrl = resolveFawryAppBaseUrl(req);
+        const resetUrl = `${baseUrl}/#reset=${rawToken}`;
+        try {
+          await sendResetEmail({ to: email, resetUrl });
+        } catch (sendErr) {
+          console.error('[api/auth] forgot_password send failed:', sendErr?.message || sendErr);
+          return sendJson(res, 502, {
+            error: 'Failed to send password reset email. Please try again later or contact an administrator.'
+          });
+        }
+
+        if (attempts) {
+          await recordFailure(db, [
+            { key: emailKey, max: RESET_MAX_PER_EMAIL, row: attempts.get(emailKey) },
+            { key: ipKey, max: RESET_MAX_PER_IP, row: attempts.get(ipKey) }
+          ], now).catch(() => {});
+        }
+      } else if (attempts) {
+        await recordFailure(db, [
+          { key: ipKey, max: RESET_MAX_PER_IP, row: attempts.get(ipKey) }
+        ], now).catch(() => {});
+      }
+
+      return sendJson(res, 200, { ok: true, message: genericMsg });
+    }
+
+    if (action === 'reset_password') {
+      const rawToken = String(body.token || '').trim();
+      const newPassword = String(body.newPassword || '');
+      if (!rawToken) {
+        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+      }
+      if (newPassword.length < 8) {
+        return sendJson(res, 400, { error: 'New password must be at least 8 characters.' });
+      }
+
+      await ensurePasswordResetTable(db);
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+      const tokenRes = await withDbRetry(() => db.execute({
+        sql: `SELECT user_id, email
+              FROM password_reset_tokens
+              WHERE token_hash = ? AND expires_at >= datetime('now')
+              LIMIT 1`,
+        args: [tokenHash]
+      }));
+      if (!tokenRes.rows.length) {
+        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+      }
+
+      const row = tokenRes.rows[0];
+      const delRes = await withDbRetry(() => db.execute({
+        sql: 'DELETE FROM password_reset_tokens WHERE token_hash = ?',
+        args: [tokenHash]
+      }));
+      if ((delRes.rowsAffected ?? 1) === 0) {
+        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+      }
+
+      const email = String(row.email || '').trim().toLowerCase();
+      const login = await withDbRetry(() => getLoginAndRoleState(db, email));
+      if (!login || login.id !== String(row.user_id || '')) {
+        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+      }
+
+      const active = email === PRIMARY_ADMIN_EMAIL || (login.hasRoleRow && login.isActive !== 0 && login.isActive !== false);
+      if (!active) {
+        return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
+      }
+
+      const newHash = await hashPasswordAsync(newPassword);
+      await withDbRetry(() => db.execute({
+        sql: 'UPDATE app_users SET password_hash = ? WHERE id = ?',
+        args: [newHash, login.id]
+      }));
+      await bumpTokenVersion(db, email);
+
+      return sendJson(res, 200, {
+        ok: true,
+        message: 'Your password has been reset. You can now sign in with your new password.'
+      });
     }
 
     return sendJson(res, 400, { error: 'Unknown auth action.' });
