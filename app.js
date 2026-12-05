@@ -166,8 +166,45 @@ class App {
     }
 
     async initAuth() {
+        // Exchange incoming SSO handoff ticket from Finance A/R if present in URL hash
+        let ssoSession = null;
+        try {
+            const rawHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
+            if (rawHash.includes('sso=')) {
+                const clean = rawHash.replace(/^#/, '');
+                const qIdx = clean.indexOf('?');
+                let ticket = null;
+                let rebuiltHash = '';
+                if (qIdx !== -1) {
+                    const tab = clean.slice(0, qIdx);
+                    const params = new URLSearchParams(clean.slice(qIdx + 1));
+                    ticket = params.get('sso');
+                    params.delete('sso');
+                    const rem = params.toString();
+                    rebuiltHash = `#${tab}${rem ? `?${rem}` : ''}`;
+                } else {
+                    const params = new URLSearchParams(clean);
+                    ticket = params.get('sso');
+                    params.delete('sso');
+                    const rem = params.toString();
+                    rebuiltHash = rem ? `#${rem}` : '';
+                }
+                if (window.history?.replaceState) {
+                    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${rebuiltHash}`);
+                }
+                if (ticket) {
+                    const exch = await supabase.auth.exchangeSsoTicket(ticket);
+                    if (!exch.error && exch.data?.session) {
+                        ssoSession = exch.data.session;
+                    } else if (exch.error) {
+                        Toast.show(exch.error.message || 'Single sign-on handoff expired. Please sign in.', 'warning');
+                    }
+                }
+            }
+        } catch (_ssoErr) { /* fall through to normal getSession */ }
+
         // Handle Session State
-        const { data: { session } } = await supabase.auth.getSession();
+        const session = ssoSession || (await supabase.auth.getSession())?.data?.session;
         if (session) {
             this.setupUser(session.user);
         }
@@ -181,6 +218,8 @@ class App {
                 this.currentUser = null;
                 document.getElementById('auth-overlay').classList.remove('hidden');
                 document.getElementById('user-profile-section').style.display = 'none';
+                const switchBtn = document.getElementById('btn-switch-to-ar');
+                if (switchBtn) switchBtn.style.display = 'none';
                 if (this.realtimeChannel) {
                     supabase.removeChannel(this.realtimeChannel);
                     this.realtimeChannel = null;
@@ -228,6 +267,11 @@ class App {
             document.getElementById('change-password-popover')?.classList.add('hidden');
             await supabase.auth.signOut();
             Toast.show('Signed out', 'info');
+        });
+
+        // Seamless SSO Switch to Finance A/R
+        document.getElementById('btn-switch-to-ar')?.addEventListener('click', () => {
+            this.switchToArApp('/dashboard');
         });
 
         // Self-service Change Password popover
@@ -488,6 +532,8 @@ class App {
         this.currentUser = user;
         document.getElementById('auth-overlay').classList.add('hidden');
         document.getElementById('user-profile-section').style.display = 'flex';
+        const switchBtn = document.getElementById('btn-switch-to-ar');
+        if (switchBtn) switchBtn.style.display = 'inline-flex';
         document.getElementById('user-email-display').innerText = user.email;
         this.applyRolePermissionsToUI();
         renderIcons();
@@ -502,6 +548,25 @@ class App {
         }
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
+    }
+
+    async switchToArApp(arPath = '/dashboard') {
+        const btn = document.getElementById('btn-switch-to-ar');
+        if (btn) btn.disabled = true;
+        try {
+            const { data, error } = await supabase.auth.issueSsoTicket('ar');
+            if (error) throw new Error(error.message || 'Failed to issue SSO ticket');
+            const targetUrl = String(data?.target_url || '').trim().replace(/\/+$/, '');
+            const ticket = data?.ticket;
+            if (!targetUrl || !ticket) {
+                throw new Error('AR_APP_URL is not configured.');
+            }
+            const normalizedPath = arPath.startsWith('/') ? arPath : `/${arPath}`;
+            window.location.href = `${targetUrl}${normalizedPath}#sso=${encodeURIComponent(ticket)}`;
+        } catch (err) {
+            Toast.show(err?.message || 'Unable to switch to Accounts Receivable.', 'error');
+            if (btn) btn.disabled = false;
+        }
     }
 
     /**

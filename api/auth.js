@@ -4,12 +4,15 @@ import {
   buildSessionCookie,
   bumpTokenVersion,
   createJwt,
+  createSsoTicket,
   getAuthUser,
+  getLoginAndRoleState,
   getTokenVersion,
   hashPasswordAsync,
   isLegacyBcryptHash,
   PRIMARY_ADMIN_EMAIL,
-  verifyPassword
+  verifyPassword,
+  verifySsoTicket
 } from './_lib/auth.js';
 
 // Login throttling: failed attempts per email and per client IP in a sliding 15-minute window.
@@ -213,6 +216,64 @@ export default async function handler(req, res) {
         session: cookieOnly
           ? { cookie_auth: true, user: { id: dbUser.id, email, role } }
           : { access_token: token, user: { id: dbUser.id, email, role } }
+      });
+    }
+
+    if (action === 'sso_issue') {
+      const user = await getAuthUser(req, db);
+      if (!user || !user.isActive || user.role === 'none') {
+        return sendJson(res, 401, { error: 'Authentication required.' });
+      }
+      const target = String(body.target || 'ar').trim().toLowerCase() || 'ar';
+      const ticket = createSsoTicket(
+        { id: user.id, email: user.email, tokenVersion: user.tokenVersion },
+        target
+      );
+      const targetUrl = String(process.env.AR_APP_URL || 'https://finance-a-r.vercel.app')
+        .trim()
+        .replace(/\/+$/, '');
+      return sendJson(res, 200, { ticket, target_url: targetUrl });
+    }
+
+    if (action === 'sso_exchange') {
+      const payload = verifySsoTicket(String(body.ticket || ''), 'fawry');
+      if (!payload) {
+        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+      }
+      const email = String(payload.email || '').trim().toLowerCase();
+      const login = await withDbRetry(() => getLoginAndRoleState(db, email));
+      if (!login || login.id !== String(payload.sub || '') || Number(login.tv || 0) !== Number(payload.tv || 0)) {
+        return sendJson(res, 401, { error: 'SSO session is no longer valid.' });
+      }
+
+      let role = 'none';
+      let isActive = false;
+      if (email === PRIMARY_ADMIN_EMAIL) {
+        role = 'admin';
+        isActive = true;
+      } else if (login.hasRoleRow) {
+        isActive = login.isActive !== 0 && login.isActive !== false;
+        role = isActive ? String(login.role || 'viewer') : 'deactivated';
+      }
+
+      if (!isActive || role === 'deactivated') {
+        return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
+      }
+      if (role === 'none') {
+        return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
+      }
+
+      await withDbRetry(() => db.execute({
+        sql: "UPDATE app_users SET last_sign_in_at = datetime('now') WHERE id = ?",
+        args: [login.id]
+      })).catch(() => {});
+
+      const token = createJwt({ sub: login.id, email, tv: login.tv || 0 });
+      res.setHeader('Set-Cookie', buildSessionCookie(token, req));
+      return sendJson(res, 200, {
+        session: cookieOnly
+          ? { cookie_auth: true, user: { id: login.id, email, role } }
+          : { access_token: token, user: { id: login.id, email, role } }
       });
     }
 

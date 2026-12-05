@@ -7,6 +7,8 @@ export const SESSION_COOKIE_NAME = 'fawry_session';
 // Short-lived sessions: a stolen token is useful for at most 12 hours,
 // and logout / password change / deactivation revoke it immediately via token_version.
 export const TOKEN_TTL_SECONDS = 60 * 60 * 12;
+export const SSO_PURPOSE = 'nu-finance-sso-handoff';
+export const SSO_TTL_SECONDS = 45;
 
 export function parseCookies(req) {
   const raw = req?.headers?.cookie || req?.headers?.Cookie || '';
@@ -60,6 +62,11 @@ export function getJwtSecret() {
     return 'fawry-local-dev-jwt-secret-change-in-prod';
   }
   throw new Error('JWT_SECRET environment variable is required.');
+}
+
+export function getSsoSecret() {
+  const ssoSecret = String(process.env.SSO_HANDOFF_SECRET || '').trim();
+  return ssoSecret || getJwtSecret();
 }
 
 function base64UrlEncode(input) {
@@ -172,9 +179,68 @@ export function verifyJwt(token) {
 
   try {
     const payload = JSON.parse(base64UrlDecode(body));
+    if (payload.purpose === SSO_PURPOSE) {
+      return null;
+    }
     if (!payload.exp || Math.floor(Date.now() / 1000) > payload.exp) {
       return null;
     }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs a short-lived single-purpose HS256 SSO handoff ticket for switching apps.
+ */
+export function createSsoTicket({ id, email, tokenVersion = 0 }, target = 'ar') {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = base64UrlEncode(
+    JSON.stringify({
+      purpose: SSO_PURPOSE,
+      sub: String(id),
+      email: String(email || '').trim().toLowerCase(),
+      tv: Number(tokenVersion || 0),
+      from: 'fawry',
+      to: String(target || 'ar'),
+      iat: now,
+      exp: now + SSO_TTL_SECONDS
+    })
+  );
+  const signingInput = `${header}.${body}`;
+  const sig = base64UrlEncode(
+    crypto.createHmac('sha256', getSsoSecret()).update(signingInput).digest()
+  );
+  return `${signingInput}.${sig}`;
+}
+
+/**
+ * Verifies a short-lived SSO handoff ticket signed with getSsoSecret().
+ */
+export function verifySsoTicket(ticket, expectedTarget = 'fawry') {
+  if (!ticket || typeof ticket !== 'string') return null;
+  const parts = ticket.trim().split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, sig] = parts;
+  const signingInput = `${header}.${body}`;
+  const expectedSig = base64UrlEncode(
+    crypto.createHmac('sha256', getSsoSecret()).update(signingInput).digest()
+  );
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(base64UrlDecode(body));
+    if (payload.purpose !== SSO_PURPOSE) return null;
+    if (expectedTarget && payload.to !== expectedTarget) return null;
+    if (!payload.email || !payload.sub) return null;
+    if (!payload.exp || Math.floor(Date.now() / 1000) > Number(payload.exp)) return null;
     return payload;
   } catch {
     return null;

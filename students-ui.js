@@ -605,6 +605,11 @@ class StudentsUiMixin {
             this.exportStudentStatement();
         });
 
+        document.getElementById('btn-open-ar-statement')?.addEventListener('click', () => {
+            if (!this.currentProfileSid) return;
+            this.switchToArApp?.(`/statement?sid=${encodeURIComponent(this.currentProfileSid)}`);
+        });
+
         const dropzone = document.getElementById('student-upload-zone');
         const fileInput = document.getElementById('student-file-input');
         if (dropzone && fileInput) {

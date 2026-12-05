@@ -299,6 +299,26 @@ export const supabase = {
       return { data: res._raw || null, error: res.error };
     },
 
+    async issueSsoTicket(target = 'ar') {
+      const res = await apiFetch('/api/auth', { action: 'sso_issue', target });
+      return { data: res._raw || null, error: res.error };
+    },
+
+    async exchangeSsoTicket(ticket) {
+      const res = await apiFetch('/api/auth', { action: 'sso_exchange', ticket });
+      if (res.error) {
+        return { data: { session: null, user: null }, error: res.error };
+      }
+      const session = res._raw?.session || null;
+      if (session?.access_token) {
+        setTestToken(session.access_token);
+      }
+      if (session) {
+        notifyAuth('SIGNED_IN', session);
+      }
+      return { data: { session, user: session?.user || null }, error: null };
+    },
+
     onAuthStateChange(callback) {
       if (typeof callback === 'function') authListeners.add(callback);
       return {

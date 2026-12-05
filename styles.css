@@ -456,6 +456,35 @@ h1, h2, h3, h4, .brand-name { font-family: var(--font-display); }
     flex-shrink: 0;
 }
 
+.suite-switch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 34px;
+    padding: 0 0.7rem;
+    border-radius: 8px;
+    background: var(--primary-soft, rgba(234, 88, 12, 0.12));
+    border: 1px solid var(--primary-border, rgba(234, 88, 12, 0.35));
+    color: var(--primary-color, #ea580c);
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.suite-switch-btn:hover:not(:disabled) {
+    background: var(--primary-color, #ea580c);
+    color: #ffffff;
+    border-color: var(--primary-color, #ea580c);
+}
+
+.suite-switch-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
 .topbar-search-trigger {
     display: inline-flex;
     align-items: center;
