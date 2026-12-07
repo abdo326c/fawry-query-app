@@ -18,6 +18,8 @@
     "backup": "node scripts/backup_to_drive.js",
     "hygiene": "node scripts/database_hygiene.js",
     "hygiene:fix": "node scripts/database_hygiene.js --fix",
+    "levels:check": "node scripts/fix_student_levels.mjs",
+    "levels:fix": "node scripts/fix_student_levels.mjs --fix",
     "fx:update": "node scripts/update_fx_rate.js"
   },
   "repository": {

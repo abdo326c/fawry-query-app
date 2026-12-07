@@ -257,6 +257,19 @@ export function classifyProgramStudentLevel(program) {
 }
 
 /**
+ * The forms one student ID may be stored under, exact form first: as given, without leading
+ * zeros ("018270055" -> "18270055"), and zero-padded to the ERP 9 digits ("18270055" ->
+ * "018270055"). Always 3 entries (repeats allowed) so SQL can bind "IN (?, ?, ?)".
+ * Mirrors the Postgres resolve_student_level() and the students screen's lookup.
+ */
+export function studentIdLookupVariants(studentId) {
+  const sid = String(studentId ?? '').trim();
+  const norm = sid.replace(/^0+(\d{4,})$/, '$1');
+  const padded = /^\d+$/.test(norm) && norm.length < 9 ? norm.padStart(9, '0') : norm;
+  return [sid, norm, padded];
+}
+
+/**
  * Resolves student_level ('UG' or 'PG') for a batch of student IDs in minimal queries.
  */
 export async function resolveStudentLevelsBatch(db, studentIds) {
@@ -264,10 +277,14 @@ export async function resolveStudentLevelsBatch(db, studentIds) {
   const resultMap = new Map();
   if (uniqueIds.length === 0) return resultMap;
 
+  // Transactions often carry the ERP 9-digit form ("018270055") while student_master has
+  // "18270055" (or the reverse). Look every form up, or the student is "not found" and the
+  // 9-digit fallback wrongly labels a PG student UG.
+  const lookupIds = [...new Set(uniqueIds.flatMap(studentIdLookupVariants))];
   const programMap = new Map();
   const CHUNK_SIZE = 400;
-  for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
-    const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+  for (let i = 0; i < lookupIds.length; i += CHUNK_SIZE) {
+    const chunk = lookupIds.slice(i, i + CHUNK_SIZE);
     const placeholders = chunk.map(() => '?').join(', ');
     const res = await db.execute({
       sql: `SELECT student_id, program FROM student_master WHERE student_id IN (${placeholders})`,
@@ -280,8 +297,9 @@ export async function resolveStudentLevelsBatch(db, studentIds) {
 
   for (const sid of uniqueIds) {
     let lvl = null;
-    if (programMap.has(sid)) {
-      lvl = classifyProgramStudentLevel(programMap.get(sid));
+    const hit = studentIdLookupVariants(sid).find(v => programMap.has(v));
+    if (hit !== undefined) {
+      lvl = classifyProgramStudentLevel(programMap.get(hit));
     }
     if (!lvl) {
       if (/^9\d{6}$/.test(sid)) lvl = 'PG';
