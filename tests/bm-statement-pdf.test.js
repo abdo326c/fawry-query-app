@@ -95,6 +95,37 @@ test('descriptions stay with their own row when the statement has Executed Branc
     expect(irs.description).toContain('TEST Exchange CO.');
 });
 
+test('T41 incoming SWIFT inside Egypt is read as a deposit, with its T60 commission as a debit', () => {
+    // No External Ref: the Transaction Reference is the deposit's reference. Codes T41/T60 were
+    // missing from the PDF reader's code list, so the deposit lost its reference and was dropped.
+    const page = [
+        ...meta, ...header,
+        ...row(363.4, {
+            bal: '10,329.00', credit: '1,329.00', dt: '02-12-2026 21:54:44', vd: '02-12-2026',
+            code: 'T41', ref: '100EGFC260000001', branch: '100', branchName: 'Head Office',
+            above: ['FCY incoming swift inside Egypt - 1/TEST'], below: ['SENDER - INSTALLMENT ID 251009994 -']
+        }),
+        ...row(320.0, {
+            bal: '10,324.00', credit: '0.00', debit: '5.00', dt: '02-12-2026 21:54:44', vd: '02-12-2026',
+            code: 'T60', ref: '100EGFC260000001', branch: '100', branchName: 'Head Office',
+            mid: 'Incoming SWIFT Comm - 1/TEST SENDER -'
+        }),
+        { str: '1 / 1', x: 400, y: 20 }
+    ];
+    const parsed = parseBanqueMisrPdfText(reconstructBanqueMisrPdfLinesFromPages([page]));
+
+    expect(parsed.deposits).toHaveLength(1);
+    const d = parsed.deposits[0];
+    expect(d.reference_number).toBe('100EGFC260000001');
+    expect(d.transaction_code).toBe('T41');
+    expect(d.amount).toBe(1329);
+    expect(d.student_id).toBe('251009994');
+    expect(d.description).not.toMatch(/T41|INIT|Head Office/);
+
+    expect(parsed.excludedTreasury).toHaveLength(1);
+    expect(parsed.excludedTreasury[0]).toMatchObject({ transaction_code: 'T60', exclude_reason: 'Debit / Outgoing Entry' });
+});
+
 test('assignCenteredDescriptionLines splits a gap by the upper row\'s lines above', () => {
     const a = { y: 100, extraDescAbove: [], extraDescBelow: [] };
     const b = { y: 40, extraDescAbove: [], extraDescBelow: [] };
