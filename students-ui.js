@@ -1703,8 +1703,11 @@ class StudentsUiMixin {
                     <head>
                         <title>Official Student Statement - ${sid}</title>
                         <style>
-                            /* Page margins on @page so they apply to EVERY printed page (body padding only pads page 1). */
-                            @page { size: A4; margin: 14mm; }
+                            /* Zero @page margin: the browser prints its own header/footer (date, title, about:blank,
+                               page x/y) inside the page margin, so with no margin there is nowhere to put them.
+                               The 14mm white space is body padding instead; box-decoration-break: clone repeats it
+                               at the top and bottom of EVERY printed page, not only page 1. */
+                            @page { size: A4; margin: 0; }
                             * { box-sizing: border-box; }
                             body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #111827; max-width: 900px; margin: 0 auto; padding: 0; font-size: 12.5px; line-height: 1.45; }
                             .brand-bar { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0f766e; padding-bottom: 0.9rem; margin-bottom: 1.25rem; }
@@ -1728,7 +1731,7 @@ class StudentsUiMixin {
                             .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; background: #e2e8f0; color: #0f172a; font-weight: 600; font-size: 0.72rem; }
                             h3 { font-size: 0.95rem; margin: 1.1rem 0 0.55rem 0; color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.3rem; }
                             .custom-footer { margin-top: 2rem; display: flex; justify-content: space-between; align-items: center; color: #64748b; font-size: 0.75rem; border-top: 1px solid #cbd5e1; padding-top: 0.75rem; }
-                            @media print { body { padding: 0; max-width: none; } }
+                            @media print { body { padding: 14mm; max-width: none; -webkit-box-decoration-break: clone; box-decoration-break: clone; } }
                             tr { break-inside: avoid; }
                         </style>
                     </head>
