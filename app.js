@@ -262,8 +262,6 @@ class App {
                 this.userArRole = null;
                 document.getElementById('auth-overlay').classList.remove('hidden');
                 document.getElementById('user-profile-section').style.display = 'none';
-                const sidebarUser = document.getElementById('sidebar-user');
-                if (sidebarUser) sidebarUser.style.display = 'none';
                 const switchBtn = document.getElementById('btn-switch-to-ar');
                 if (switchBtn) switchBtn.style.display = 'none';
                 if (this.realtimeChannel) {
@@ -422,11 +420,6 @@ class App {
             document.getElementById('change-password-popover')?.classList.add('hidden');
             await supabase.auth.signOut();
             Toast.show('Signed out', 'info');
-        });
-
-        // Sidebar user block sign-out reuses the topbar sign-out flow
-        document.getElementById('btn-sidebar-logout')?.addEventListener('click', () => {
-            document.getElementById('btn-logout')?.click();
         });
 
         // Seamless SSO Switch to Finance A/R
@@ -610,11 +603,6 @@ class App {
             badgeEl.style.color = meta.color;
             badgeEl.style.borderColor = meta.border;
         }
-        const sidebarRoleEl = document.getElementById('sidebar-user-role');
-        if (sidebarRoleEl) {
-            const roleLabels = { admin: 'Admin', accountant: 'Accountant', operator: 'Operator', viewer: 'Viewer' };
-            sidebarRoleEl.textContent = roleLabels[role] || 'Viewer';
-        }
 
         const isAdminUser = this.hasRole('admin');
         const navSystemSection = document.getElementById('nav-section-system');
@@ -736,7 +724,6 @@ class App {
         const switchBtn = document.getElementById('btn-switch-to-ar');
         if (switchBtn) switchBtn.style.display = (this.userArRole && this.userArRole !== 'none') ? 'inline-flex' : 'none';
         document.getElementById('user-email-display').innerText = user.email;
-        this.renderSidebarUser(user);
         this.applyRolePermissionsToUI();
         renderIcons();
         this.fetchUniqueFilters();
@@ -750,35 +737,6 @@ class App {
         }
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
-    }
-
-    /**
-     * Fills the sidebar user block: initials avatar, a readable name derived
-     * from the account (metadata name, else the email local part), and email tooltip.
-     */
-    renderSidebarUser(user) {
-        const block = document.getElementById('sidebar-user');
-        if (!block) return;
-        const email = String(user?.email || '').trim();
-        const metaName = String(user?.user_metadata?.full_name || user?.user_metadata?.name || user?.full_name || '').trim();
-        const local = email.split('@')[0] || '';
-        const derived = local
-            .split(/[._-]+/)
-            .filter(Boolean)
-            .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-            .join(' ');
-        const name = metaName || derived || email || 'Signed in';
-        const words = name.split(/\s+/).filter(Boolean);
-        const initials = (words.length > 1
-            ? words[0].charAt(0) + words[words.length - 1].charAt(0)
-            : name.slice(0, 2)
-        ).toUpperCase();
-        const nameEl = document.getElementById('sidebar-user-name');
-        const avatarEl = document.getElementById('sidebar-user-avatar');
-        if (nameEl) nameEl.textContent = name;
-        if (avatarEl) avatarEl.textContent = initials || '?';
-        block.title = email;
-        block.style.display = 'flex';
     }
 
     async switchToArApp(arPath = '/dashboard') {
