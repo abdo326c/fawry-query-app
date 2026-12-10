@@ -164,59 +164,61 @@
                 </div>
             </div>
 
-            <nav class="nav-menu">
-                <div class="nav-section-label">Analytics</div>
-                <a href="#dashboard" class="nav-link" data-tab="dashboard" title="Pivot Dashboard">
-                    <i data-lucide="bar-chart-2"></i> <span class="nav-label-text">Dashboard</span>
+            <nav class="nav-menu" aria-label="Main navigation">
+                <a href="#dashboard" class="nav-link" data-tab="dashboard" title="Dashboard">
+                    <i data-lucide="layout-dashboard"></i> <span class="nav-label-text">Dashboard</span>
                 </a>
 
-                <div class="nav-section-label">Ledgers</div>
+                <div class="nav-section-label">Transactions</div>
                 <a href="#transactions" class="nav-link active" data-tab="transactions" title="Fawry Transactions">
-                    <span class="nav-logo-wrap" aria-hidden="true">
-                        <img src="fawry-logo-dark.png" alt="" class="fawry-theme-logo fawry-theme-logo-dark">
-                        <img src="fawry-logo-light.png" alt="" class="fawry-theme-logo fawry-theme-logo-light">
-                    </span> <span class="nav-label-text">Fawry Transactions</span>
+                    <i data-lucide="receipt"></i> <span class="nav-label-text">Fawry</span>
                 </a>
-                <a href="#foreign-transactions" class="nav-link" data-tab="foreign-transactions" title="BM Transactions">
-                    <span class="nav-logo-wrap" aria-hidden="true">
-                        <img src="banque-misr-emblem.png" alt="" class="fawry-theme-logo">
-                    </span> <span class="nav-label-text">BM Transactions</span>
-                </a>
-                <a href="#settlement" class="nav-link" data-tab="settlement" title="Fawry Settlements">
-                    <i data-lucide="check-circle"></i> <span class="nav-label-text">Fawry Settlements</span>
+                <a href="#foreign-transactions" class="nav-link" data-tab="foreign-transactions" title="Banque Misr (BM) Transactions">
+                    <i data-lucide="landmark"></i> <span class="nav-label-text">Banque Misr</span>
                 </a>
 
-                <div class="nav-section-label">Rules &amp; Matching</div>
+                <div class="nav-section-label">Reconciliation</div>
+                <a href="#settlement" class="nav-link" data-tab="settlement" title="Fawry Settlements">
+                    <i data-lucide="badge-check"></i> <span class="nav-label-text">Settlements</span>
+                </a>
+                <a href="#automatcher" class="nav-link" data-tab="automatcher" title="Auto Matcher">
+                    <i data-lucide="zap"></i> <span class="nav-label-text">Auto Matcher</span>
+                </a>
                 <a href="#mappings" class="nav-link" data-tab="mappings" title="Item Mappings">
                     <i data-lucide="git-merge"></i> <span class="nav-label-text">Item Mappings</span>
                 </a>
                 <a href="#fixes" class="nav-link" data-tab="fixes" title="Manual Fixes">
                     <i data-lucide="wrench"></i> <span class="nav-label-text">Manual Fixes</span>
                 </a>
-                <a href="#automatcher" class="nav-link" data-tab="automatcher" title="Auto Matcher">
-                    <i data-lucide="zap"></i> <span class="nav-label-text">Auto Matcher</span>
+                <a href="#erp-export" class="nav-link" data-tab="erp-export" title="ERP Export">
+                    <i data-lucide="file-output"></i> <span class="nav-label-text">ERP Export</span>
                 </a>
 
-                <div class="nav-section-label">Directory &amp; ERP</div>
-                <a href="#student-master" class="nav-link" data-tab="student-master" title="Students Details">
-                    <i data-lucide="users"></i> <span class="nav-label-text">Students Details</span>
+                <div class="nav-section-label">Students</div>
+                <a href="#student-master" class="nav-link" data-tab="student-master" title="Student Directory">
+                    <i data-lucide="users"></i> <span class="nav-label-text">Directory</span>
                 </a>
                 <a href="#payment-links" class="nav-link" data-tab="payment-links" title="Payment Links">
                     <i data-lucide="link"></i> <span class="nav-label-text">Payment Links</span>
                 </a>
-                <a href="#erp-export" class="nav-link" data-tab="erp-export" title="ERP Export">
-                    <i data-lucide="download-cloud"></i> <span class="nav-label-text">ERP Export</span>
-                </a>
 
-                <div class="nav-section-label" id="nav-section-system" style="display: none;">System</div>
-                <a href="#users" class="nav-link" data-tab="users" id="nav-link-users" style="display: none;" title="Users & Roles">
-                    <i data-lucide="shield"></i> <span class="nav-label-text">Users &amp; Roles</span>
+                <div class="nav-section-label" id="nav-section-system" style="display: none;">Admin</div>
+                <a href="#users" class="nav-link" data-tab="users" id="nav-link-users" style="display: none;" title="Users &amp; Roles">
+                    <i data-lucide="shield-check"></i> <span class="nav-label-text">Users &amp; Roles</span>
                 </a>
             </nav>
 
-            <div class="sidebar-footer-credit">
-                <span>Finance Team · Abdelrahman Mohamed</span>
+            <div class="sidebar-user" id="sidebar-user" style="display: none;">
+                <div class="sidebar-user-avatar" id="sidebar-user-avatar" aria-hidden="true">?</div>
+                <div class="sidebar-user-meta">
+                    <span class="sidebar-user-name" id="sidebar-user-name">Signed in</span>
+                    <span class="sidebar-user-role" id="sidebar-user-role">Viewer</span>
+                </div>
+                <button type="button" id="btn-sidebar-logout" class="sidebar-user-signout" title="Sign Out" aria-label="Sign Out">
+                    <i data-lucide="log-out"></i>
+                </button>
             </div>
+            <div class="sidebar-footer-credit">Finance Team · Abdelrahman Mohamed</div>
         </aside>
 
         <div class="workspace-column">
@@ -1416,12 +1418,12 @@
                 </div>
             </section>
             
-            <!-- Students Details View -->
+            <!-- Student Directory View -->
             <section id="view-student-master" class="view">
                 <!-- Sub-view 1: Student Directory List -->
                 <div id="student-directory-view">
                     <div class="header">
-                        <h1>Students Details</h1>
+                        <h1>Student Directory</h1>
                         <div class="header-actions">
                             <button class="btn btn-outline" id="btn-export-students">
                                 <i data-lucide="download"></i> Export Master List
