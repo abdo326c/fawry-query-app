@@ -11,6 +11,7 @@ import {
   normalizeAppRole,
   resolveStudentLevel,
   resolveStudentLevelsBatch,
+  studentIdLookupVariants,
   sanitizeAuditLogRow,
   TABLE_BOOLEAN_COLS,
   TABLE_COLUMNS,
@@ -365,8 +366,8 @@ async function checkPeriodLockForRows(db, table, rows) {
 // did), so it neither rewrites closed-month UG/PG splits nor trips the period-lock trigger.
 const OPEN_PERIOD_TX = 'substr(payment_date, 1, 7) NOT IN (SELECT period_month FROM closed_periods WHERE is_closed = 1)';
 const OPEN_PERIOD_FTX = 'substr(COALESCE(value_date, transaction_date), 1, 7) NOT IN (SELECT period_month FROM closed_periods WHERE is_closed = 1)';
-const PROPAGATE_TX_LEVEL_SQL = `UPDATE transactions SET student_level = ? WHERE student_id = ? AND student_level IS NOT ? AND (payment_date IS NULL OR ${OPEN_PERIOD_TX})`;
-const PROPAGATE_FTX_LEVEL_SQL = `UPDATE foreign_transactions SET student_level = ? WHERE student_id = ? AND student_level IS NOT ? AND (COALESCE(value_date, transaction_date) IS NULL OR ${OPEN_PERIOD_FTX})`;
+const PROPAGATE_TX_LEVEL_SQL = `UPDATE transactions SET student_level = ? WHERE student_id IN (?, ?, ?) AND student_level IS NOT ? AND (payment_date IS NULL OR ${OPEN_PERIOD_TX})`;
+const PROPAGATE_FTX_LEVEL_SQL = `UPDATE foreign_transactions SET student_level = ? WHERE student_id IN (?, ?, ?) AND student_level IS NOT ? AND (COALESCE(value_date, transaction_date) IS NULL OR ${OPEN_PERIOD_FTX})`;
 
 /**
  * An upsert can overwrite an EXISTING row, so the stored row's period must be open too
@@ -646,8 +647,8 @@ export default async function handler(req, res) {
             if (/^9\d{6}$/.test(sid)) lvl = 'PG';
             else if (/^\d{9}$/.test(sid)) lvl = 'UG';
           }
-          writeStmts.push({ stmt: { sql: PROPAGATE_TX_LEVEL_SQL, args: [lvl, sid, lvl] }, collectReturn: false });
-          writeStmts.push({ stmt: { sql: PROPAGATE_FTX_LEVEL_SQL, args: [lvl, sid, lvl] }, collectReturn: false });
+          writeStmts.push({ stmt: { sql: PROPAGATE_TX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] }, collectReturn: false });
+          writeStmts.push({ stmt: { sql: PROPAGATE_FTX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] }, collectReturn: false });
         }
       }
 
@@ -797,8 +798,8 @@ export default async function handler(req, res) {
             if (/^9\d{6}$/.test(sid)) lvl = 'PG';
             else if (/^\d{9}$/.test(sid)) lvl = 'UG';
           }
-          propStmts.push({ sql: PROPAGATE_TX_LEVEL_SQL, args: [lvl, sid, lvl] });
-          propStmts.push({ sql: PROPAGATE_FTX_LEVEL_SQL, args: [lvl, sid, lvl] });
+          propStmts.push({ sql: PROPAGATE_TX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] });
+          propStmts.push({ sql: PROPAGATE_FTX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] });
         }
         for (let i = 0; i < propStmts.length; i += 200) {
           const slice = propStmts.slice(i, i + 200);

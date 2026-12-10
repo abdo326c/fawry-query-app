@@ -980,7 +980,7 @@ export function reconstructBanqueMisrPdfLinesFromPages(pagesItems) {
             }
             const baseText = anchor.anchorItems.map(i => i.str).join(' ');
             // Optional trailing "Executed Branch Code / Name" after the Event column.
-            const trailRegex = /(?:\b(FJB\d{8,18}|\d{3}DEBK[A-Z0-9]+|IRS[A-Z0-9]{6,14})\s+)?\b(CHF|SIR|T30|T35|TD1|TD2|TD3|TD4|T02|T06)\s+([0-9A-Z]{3}[A-Za-z0-9\s]{4,22}?)\s+\b(INIT|REVR|DEBK|ILIQ|IMAT)\b(?:\s+\d{3}\b.*)?\s*$/;
+            const trailRegex = /(?:\b(FJB\d{8,18}|\d{3}DEBK[A-Z0-9]+|IRS[A-Z0-9]{6,14})\s+)?\b(CHF|SIR|TD\d|T\d{2})\s+([0-9A-Z]{3}[A-Za-z0-9\s]{4,22}?)\s+\b(INIT|REVR|DEBK|ILIQ|IMAT)\b(?:\s+\d{3}\b.*)?\s*$/;
             const tm = baseText.match(trailRegex);
             if (tm) {
                 const leftAndMid = baseText.slice(0, tm.index).trim();
@@ -1081,14 +1081,17 @@ export function parseBanqueMisrPdfText(fullText, layout = null) {
 
         tail = tail.replace(/\s+/g, ' ').trim();
 
-        // Match [External Ref (optional)] <TransCode> <TransactionRef> <Event> anywhere in tail
+        // Match [External Ref (optional)] <TransCode> <TransactionRef> <Event> anywhere in tail.
+        // Transaction codes: CHF, SIR, TD<digit> (time deposits) and T<two digits> (transfers:
+        // T30/T35 SWIFT, T41 FCY incoming SWIFT inside Egypt, T60 SWIFT commission, ...). A fixed
+        // list missed T41, so its row lost its reference and the deposit was dropped from the PDF.
         let event = '';
         let txCode = '';
         let txRef = '';
         let extRef = '';
         let description = tail;
 
-        const codeBlockRegex = /(?:(FJB\d{8,18}|\d{3}DEBK[A-Z0-9]+|IRS[A-Z0-9]{6,14})\s+)?\b(CHF|SIR|T30|T35|TD1|TD2|TD3|TD4|T02|T06)\s+([0-9A-Z]{3}[A-Za-z0-9\s]{4,22}?)\s+\b(INIT|REVR|DEBK|ILIQ|IMAT)\b/;
+        const codeBlockRegex = /(?:(FJB\d{8,18}|\d{3}DEBK[A-Z0-9]+|IRS[A-Z0-9]{6,14})\s+)?\b(CHF|SIR|TD\d|T\d{2})\s+([0-9A-Z]{3}[A-Za-z0-9\s]{4,22}?)\s+\b(INIT|REVR|DEBK|ILIQ|IMAT)\b/;
         const cbMatch = tail.match(codeBlockRegex);
         if (cbMatch) {
             extRef = (cbMatch[1] || '').trim();
@@ -1110,7 +1113,7 @@ export function parseBanqueMisrPdfText(fullText, layout = null) {
                 event = evMatch[1];
                 description = description.replace(evMatch[0], ' ');
             }
-            const tcMatch = tail.match(/\b(CHF|SIR|T30|T35|TD1|TD2|TD3|TD4|T02|T06)\b/);
+            const tcMatch = tail.match(/\b(CHF|SIR|TD\d|T\d{2})\b/);
             if (tcMatch) {
                 txCode = tcMatch[1];
                 description = description.replace(tcMatch[0], ' ');
