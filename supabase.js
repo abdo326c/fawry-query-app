@@ -55,6 +55,7 @@ export function isIdempotentRequest(path, payload) {
   if (String(path).endsWith('/api/query')) return String(payload?.operation || 'select').toLowerCase() === 'select';
   if (String(path).endsWith('/api/rpc')) return READ_ONLY_RPCS.has(payload?.fn);
   if (String(path).endsWith('/api/auth')) return payload?.action === 'session';
+  if (String(path).endsWith('/api/ar-student-360')) return true;
   return false;
 }
 
@@ -281,8 +282,13 @@ export const supabase = {
       return { error: null };
     },
 
-    async adminCreateUser({ email, password, role, payments_role, ar_role }) {
-      const res = await apiFetch('/api/auth', { action: 'admin_create_user', email, password, role, payments_role, ar_role });
+    async adminCreateUser({ email, password, role, payments_role, pg_role, ug_role, ar_role }) {
+      const payload = { action: 'admin_create_user', email, password, role };
+      if (payments_role !== undefined && payments_role !== null) payload.payments_role = payments_role;
+      if (pg_role !== undefined && pg_role !== null) payload.pg_role = pg_role;
+      if (ug_role !== undefined && ug_role !== null) payload.ug_role = ug_role;
+      if (ar_role !== undefined && ar_role !== null) payload.ar_role = ar_role;
+      const res = await apiFetch('/api/auth', payload);
       return { data: res._raw || null, error: res.error };
     },
 
@@ -354,5 +360,19 @@ export const supabase = {
 
   removeChannel() {
     return Promise.resolve('ok');
+  },
+
+  ar: {
+    async getStudent360(studentId) {
+      const sid = String(studentId || '').trim();
+      if (!/^\d{1,12}$/.test(sid)) {
+        return { data: { available: false, error: 'Non-numeric student ID' }, error: null };
+      }
+      const res = await apiFetch('/api/ar-student-360', { student_id: sid });
+      if (res.error) {
+        return { data: { available: false, error: res.error.message }, error: res.error };
+      }
+      return { data: res._raw || { available: false }, error: null };
+    }
   }
 };

@@ -440,7 +440,7 @@ class StudentsUiMixin {
                 const oldHtml = btn.innerHTML;
                 btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Exporting...';
                 btn.disabled = true;
-                if (window.lucide) lucide.createIcons();
+                renderIcons(btn);
 
                 const exportSource = (this.filteredStudentsData && this.filteredStudentsData.length > 0)
                     ? this.filteredStudentsData
@@ -479,14 +479,14 @@ class StudentsUiMixin {
 
                 btn.innerHTML = oldHtml;
                 btn.disabled = false;
-                if (window.lucide) lucide.createIcons();
+                renderIcons(btn);
             } catch (err) {
                 Toast.show("Error exporting: " + err.message, "error");
                 const btn = document.getElementById('btn-export-students');
                 if (btn) {
                     btn.disabled = false;
                     btn.innerHTML = '<i data-lucide="download"></i> Export Master List';
-                    if (window.lucide) lucide.createIcons();
+                    renderIcons(btn);
                 }
             }
         });
@@ -811,8 +811,9 @@ class StudentsUiMixin {
                         msgEl.innerText = `Are you sure you want to apply fixes to ${selected.length} transaction(s)?`;
                     }
                 }
-                document.getElementById('modal-automatch-confirm')?.classList.remove('hidden');
-                if (window.lucide) lucide.createIcons();
+                const amModal = document.getElementById('modal-automatch-confirm');
+                amModal?.classList.remove('hidden');
+                renderIcons(amModal || undefined);
             });
         }
         
@@ -862,7 +863,7 @@ class StudentsUiMixin {
             if (btn) {
                 btn.disabled = true;
                 btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Labeling...';
-                if (window.lucide) lucide.createIcons();
+                renderIcons(btn);
             }
             if (window.Toast?.showLoading) {
                 loadingToast = window.Toast.showLoading('Scanning & labeling existing students with (UG) / (PG)...');
@@ -929,7 +930,7 @@ class StudentsUiMixin {
             if (!silent && btn) {
                 btn.disabled = false;
                 btn.innerHTML = oldHtml;
-                if (window.lucide) lucide.createIcons();
+                renderIcons(btn);
             }
         }
     }
@@ -1026,7 +1027,7 @@ class StudentsUiMixin {
         status.style.display = 'block';
         status.className = 'alert alert-info';
         status.innerHTML = `<i data-lucide="loader" class="spin"></i> Parsing ${files.length > 1 ? `${files.length} Excel files` : 'Excel file'}...`;
-        if (window.lucide) lucide.createIcons();
+        renderIcons(status);
 
         try {
             await ensureXlsx();
@@ -1316,13 +1317,13 @@ class StudentsUiMixin {
             status.innerHTML = unchangedCount > 0
                 ? `<i data-lucide="check-circle"></i> Successfully processed ${mergedRecords.length.toLocaleString('en-US')} students (${insertedCount.toLocaleString('en-US')} added/updated, ${unchangedCount.toLocaleString('en-US')} unchanged)!`
                 : `<i data-lucide="check-circle"></i> Successfully imported & merged ${mergedRecords.length.toLocaleString('en-US')} students!`;
-            if (window.lucide) lucide.createIcons();
+            renderIcons(status);
             await this.loadStudents({ forceReload: true });
 
         } catch (err) {
             status.className = 'alert alert-danger';
             status.innerHTML = `<i data-lucide="alert-triangle"></i> Error: ${escapeHTML(err.message)}`;
-            if (window.lucide) lucide.createIcons();
+            renderIcons(status);
             console.error(err);
             if (this.currentUser) {
                 await supabase.from('import_batches').insert({
@@ -1382,7 +1383,7 @@ class StudentsUiMixin {
             });
         }
         modal.classList.remove('hidden');
-        if (window.lucide) lucide.createIcons();
+        renderIcons(modal);
     }
 
     indexStudentRecord(s) {
@@ -1795,7 +1796,7 @@ class StudentsUiMixin {
             if (profileContainer) {
                 profileContainer.classList.remove('hidden');
             }
-            if (window.lucide) lucide.createIcons();
+            renderIcons(profileContainer || undefined);
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
             document.getElementById('student-summary-body').innerHTML = '';
@@ -1823,13 +1824,28 @@ class StudentsUiMixin {
                 } catch (_e) { /* offline / unmigrated fallback */ }
                 return [];
             })();
-            const [st, fetchedTxs, fetchedForeign] = await Promise.all([
+            const archivedPromise = (async () => {
+                try {
+                    const archClient = supabase.from('transactions_archive');
+                    if (archClient && typeof archClient.select === 'function') {
+                        return await fetchAll('transactions_archive', profileTxCols, q => q.in('student_id', sidVariants), 'id');
+                    }
+                } catch (_e) { /* unmigrated fallback */ }
+                return [];
+            })();
+            const [st, fetchedTxs, fetchedArchived, fetchedForeign] = await Promise.all([
                 cachedSt
                     ? Promise.resolve(cachedSt)
                     : supabase.from('student_master').select('*').in('student_id', sidVariants).limit(1).then(res => (res.data && res.data[0]) || null),
                 fetchAll('transactions', profileTxCols, q => q.in('student_id', sidVariants), 'id'),
+                archivedPromise,
                 foreignPromise
             ]);
+
+            const activeIds = new Set((fetchedTxs || []).map(r => r?.id).filter(v => v !== null && v !== undefined));
+            const archivedTxs = (fetchedArchived || [])
+                .filter(r => r && (r.id === null || r.id === undefined || !activeIds.has(r.id)))
+                .map(r => ({ ...r, _isArchived: true }));
 
             // Merge cloud & local Foreign Transactions matching this Student ID
             const fxByRef = new Map();
@@ -1859,7 +1875,7 @@ class StudentsUiMixin {
             });
 
             this.currentProfileStudent = st;
-            const txs = [...(fetchedTxs || []), ...studentForeignTxs].sort((a, b) => {
+            const txs = [...(fetchedTxs || []), ...archivedTxs, ...studentForeignTxs].sort((a, b) => {
                 const da = toDateOnly(a.payment_date) || '';
                 const db = toDateOnly(b.payment_date) || '';
                 if (da !== db) return db.localeCompare(da);
@@ -2017,6 +2033,7 @@ class StudentsUiMixin {
                             </div>
                         </div>
                     </div>
+                    <div id="student-ar-360-banner" class="student-ar-360-slot"></div>
                 `;
 
                 // Wire up all copyable chips & main Student ID pill inside the dossier header
@@ -2058,6 +2075,28 @@ class StudentsUiMixin {
                 });
 
                 if (window.lucide) lucide.createIcons({ root: headerEl });
+
+                const cleanProfileSid = String(sid || '').trim();
+                const arSlot = document.getElementById('student-ar-360-banner');
+                if (arSlot && /^\d{1,12}$/.test(cleanProfileSid) && typeof this.hasArAccess === 'function' && this.hasArAccess()) {
+                    arSlot.dataset.ar360Sid = cleanProfileSid;
+                    arSlot.innerHTML = `<div class="student-ar-360-banner is-loading"><span class="ar360-muted"><i data-lucide="loader" class="spin" style="width: 13px; height: 13px;"></i> Loading live Finance A/R snapshot...</span></div>`;
+                    if (window.lucide) lucide.createIcons({ root: arSlot });
+                    void this.fetchStudentAr360(cleanProfileSid).then((snap) => {
+                        const liveSlot = document.getElementById('student-ar-360-banner');
+                        if (!liveSlot || liveSlot.dataset.ar360Sid !== cleanProfileSid) return;
+                        if (!snap || !snap.available) {
+                            liveSlot.innerHTML = '';
+                            return;
+                        }
+                        liveSlot.innerHTML = this.renderStudentAr360BannerHtml(snap, cleanProfileSid);
+                        liveSlot.querySelector('.btn-open-ar-360')?.addEventListener('click', (ev) => {
+                            const path = ev.currentTarget?.getAttribute('data-ar-path');
+                            this.switchToArApp(path || `/statement?sid=${encodeURIComponent(cleanProfileSid)}`);
+                        });
+                        if (window.lucide) lucide.createIcons({ root: liveSlot });
+                    });
+                }
             }
 
             if (!txs || txs.length === 0) {
@@ -2097,6 +2136,7 @@ class StudentsUiMixin {
                             <button type="button" class="btn-icon student-ledger-copy-ref" data-ref="${escapeHTML(t.reference_number)}" title="Copy Reference Number" style="padding: 2px; width: 20px; height: 20px; opacity: 0.65;">
                                 <i data-lucide="copy" style="width: 11px; height: 11px;"></i>
                             </button>` : ''}
+                            ${t._isArchived ? `<span class="badge" style="background: rgba(148, 163, 184, 0.16); color: var(--text-muted); font-size: 0.68rem;">Archived</span>` : ''}
                         </div>
                     </td>
                     <td style="max-width: 240px; white-space: normal; font-size: 0.84rem;">${escapeHTML(t.item_name || '-')}</td>

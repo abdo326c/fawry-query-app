@@ -36,20 +36,29 @@ CREATE TABLE IF NOT EXISTS sso_tickets (
   expires_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_sso_tickets_expires ON sso_tickets(expires_at);
+
+-- Short-lived one-time password reset tokens shared with Finance A/R
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
   token_hash TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL,
   email      TEXT NOT NULL,
+  tv         INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE INDEX IF NOT EXISTS idx_pwd_reset_expires ON password_reset_tokens(expires_at);
 
 -- 1. Role-Based Access Control (4-tier RBAC per app: none | viewer < operator < accountant < admin)
 CREATE TABLE IF NOT EXISTS user_roles (
   email         TEXT PRIMARY KEY,
   role          TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('viewer', 'operator', 'accountant', 'admin')),
-  payments_role TEXT,
   ar_role       TEXT,
+  pg_role       TEXT,
+  ug_role       TEXT,
+  payments_role TEXT,
   is_active     INTEGER NOT NULL DEFAULT 1,
   updated_by    TEXT,
   updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
@@ -57,9 +66,16 @@ CREATE TABLE IF NOT EXISTS user_roles (
 
 CREATE INDEX IF NOT EXISTS idx_user_roles_email_lower ON user_roles (LOWER(TRIM(email)));
 
-INSERT INTO user_roles (email, role, payments_role, ar_role, is_active, updated_by)
-VALUES ('ammahmoud@nu.edu.eg', 'admin', 'admin', 'admin', 1, 'system')
-ON CONFLICT (email) DO UPDATE SET role = 'admin', payments_role = 'admin', ar_role = 'admin', is_active = 1, updated_at = datetime('now');
+INSERT INTO user_roles (email, role, ar_role, pg_role, ug_role, payments_role, is_active, updated_by)
+VALUES ('ammahmoud@nu.edu.eg', 'admin', 'admin', 'admin', 'admin', 'admin', 1, 'system')
+ON CONFLICT (email) DO UPDATE SET
+  role = 'admin',
+  ar_role = 'admin',
+  pg_role = 'admin',
+  ug_role = 'admin',
+  payments_role = 'admin',
+  is_active = 1,
+  updated_at = datetime('now');
 
 -- 2. Import Batches Table
 CREATE TABLE IF NOT EXISTS import_batches (
@@ -107,6 +123,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 
 CREATE INDEX IF NOT EXISTS idx_transactions_date_id ON transactions(payment_date ASC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_transactions_reference ON transactions(reference_number);
+CREATE INDEX IF NOT EXISTS idx_transactions_ref_trim ON transactions(TRIM(reference_number));
 CREATE INDEX IF NOT EXISTS idx_transactions_student_id ON transactions(student_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_item_name ON transactions(item_name);
 CREATE INDEX IF NOT EXISTS idx_transactions_mapping ON transactions(mapping);
@@ -214,6 +231,10 @@ CREATE TABLE IF NOT EXISTS student_master (
 );
 
 CREATE INDEX IF NOT EXISTS idx_student_master_national ON student_master(national_id);
+CREATE INDEX IF NOT EXISTS idx_student_master_college ON student_master(college);
+CREATE INDEX IF NOT EXISTS idx_student_master_email ON student_master(email);
+CREATE INDEX IF NOT EXISTS idx_student_master_mobile ON student_master(mobile);
+CREATE INDEX IF NOT EXISTS idx_student_master_updated_at ON student_master(updated_at DESC);
 
 -- 9. Payment Links Catalog Table
 CREATE TABLE IF NOT EXISTS payment_links (
@@ -270,6 +291,9 @@ CREATE TABLE IF NOT EXISTS foreign_transactions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_foreign_tx_value_date ON foreign_transactions(value_date DESC);
+CREATE INDEX IF NOT EXISTS idx_foreign_tx_tx_date ON foreign_transactions(transaction_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_foreign_tx_tx_ref ON foreign_transactions(transaction_ref);
+CREATE INDEX IF NOT EXISTS idx_foreign_tx_ref_trim ON foreign_transactions(TRIM(reference_number));
 CREATE INDEX IF NOT EXISTS idx_foreign_tx_student_id ON foreign_transactions(student_id);
 CREATE INDEX IF NOT EXISTS idx_foreign_tx_id_status ON foreign_transactions(id_status);
 CREATE INDEX IF NOT EXISTS idx_foreign_tx_erp_batch ON foreign_transactions(erp_batch_number);

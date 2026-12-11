@@ -635,7 +635,7 @@ class ErpExportMixin {
         const map2Input = document.getElementById('fix-second-mapping');
         if (map2Input) map2Input.value = '';
         modal.classList.remove('hidden');
-        if (window.lucide) lucide.createIcons();
+        if (window.lucide) lucide.createIcons({ root: modal });
     }
 
     renderErpPreview() {

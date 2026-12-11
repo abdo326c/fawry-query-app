@@ -167,7 +167,8 @@ export const TABLE_COLUMNS = {
     'reopened_by', 'reopened_at', 'notes', 'updated_at'
   ]),
   user_roles: new Set([
-    'email', 'role', 'payments_role', 'ar_role', 'is_active', 'updated_by', 'updated_at'
+    'email', 'role', 'ar_role', 'pg_role', 'ug_role', 'payments_role',
+    'is_active', 'updated_by', 'updated_at'
   ])
 };
 

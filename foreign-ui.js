@@ -486,9 +486,13 @@ class ForeignUiMixin {
             this.foreignPage = 1;
             this.applyForeignFilters();
         });
+        let foreignSearchTimer;
         document.getElementById('foreign-search-input')?.addEventListener('input', () => {
-            this.foreignPage = 1;
-            this.applyForeignFilters();
+            clearTimeout(foreignSearchTimer);
+            foreignSearchTimer = setTimeout(() => {
+                this.foreignPage = 1;
+                this.applyForeignFilters();
+            }, 180);
         });
         document.getElementById('foreign-date-from')?.addEventListener('change', () => {
             this.foreignPage = 1;
@@ -655,8 +659,17 @@ class ForeignUiMixin {
     }
 
     persistForeignTransactionsLocal() {
+        this._foreignCacheVersion = (this._foreignCacheVersion || 0) + 1;
+        this._normalizedForeignCache = null;
         try {
-            localStorage.setItem(this.foreignStorageKey, JSON.stringify(this.foreignTransactions || []));
+            // Only keep unsynced pending imports in localStorage so synced bank deposits
+            // are not left in plaintext storage or synchronously re-serialized on every click.
+            const unsynced = (this.foreignTransactions || []).filter(r => r && r._pendingSync === true);
+            if (unsynced.length === 0) {
+                localStorage.removeItem(this.foreignStorageKey);
+            } else {
+                localStorage.setItem(this.foreignStorageKey, JSON.stringify(unsynced));
+            }
         } catch (_e) {
             // ignore quota errors
         }
@@ -1087,7 +1100,21 @@ class ForeignUiMixin {
         const searchRaw = (document.getElementById('foreign-search-input')?.value || '').trim().toLowerCase();
         const searchNorm = normalizePersonName(searchRaw);
 
-        this.foreignTransactions = (this.foreignTransactions || []).map((r, i) => this.normalizeForeignTransactionRow(r, i));
+        const fixesLen = (this.allFixesData || []).length;
+        const masterSize = this.studentMasterByIdMap?.size || 0;
+        const version = this._foreignCacheVersion || 0;
+        const rawList = this.foreignTransactions || [];
+        const cache = this._normalizedForeignCache;
+        if (!cache || cache.source !== rawList || cache.len !== rawList.length || cache.version !== version || cache.fixesLen !== fixesLen || cache.masterSize !== masterSize) {
+            this.foreignTransactions = rawList.map((r, i) => this.normalizeForeignTransactionRow(r, i));
+            this._normalizedForeignCache = {
+                source: this.foreignTransactions,
+                len: this.foreignTransactions.length,
+                version,
+                fixesLen,
+                masterSize
+            };
+        }
         let rows = [...this.foreignTransactions];
 
         if (dateFrom) {

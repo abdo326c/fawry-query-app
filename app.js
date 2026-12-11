@@ -42,6 +42,7 @@ import {
     upsertFilterPreset,
     deleteFilterPreset,
     formatDateTime,
+    clearIndexedDbCache,
     Toast
 } from './app-utils.js';
 import { applyDashboardMixin } from './dashboard.js';
@@ -129,6 +130,8 @@ class App {
         this.initDoublePaymentsDetector();
         this.initUsersAndRoles();
         this.initHygieneReportModal();
+        this._authUsersSynced = false;
+        this._ar360Cache = new Map();
         this.initForeignTransactions();
         renderIcons();
         this.initAuth();
@@ -273,10 +276,18 @@ class App {
                 this.allManualFixes = [];
                 this.allStudents = [];
                 this.allStudentsData = null;
+                this.foreignTransactions = [];
+                this.filteredForeignTransactions = [];
+                this._normalizedForeignCache = null;
                 this._tabLoadedAt = {};
                 this._dirtyTabs = new Set();
                 this._txCountCache = null;
                 this._authUsersSynced = false;
+                if (this._ar360Cache) this._ar360Cache.clear();
+                try {
+                    localStorage.removeItem(this.foreignStorageKey || 'fawry_app_foreign_transactions_v1');
+                    clearIndexedDbCache('student_master_v1').catch(() => {});
+                } catch (_e) { /* ignore storage errors */ }
             }
         });
 
@@ -691,9 +702,13 @@ class App {
     async setupUser(user) {
         let resolvedRole = 'viewer';
         const preResolved = typeof user?.role === 'string' ? user.role.trim().toLowerCase() : '';
-        const prePay = typeof user?.paymentsRole === 'string' ? user.paymentsRole.trim().toLowerCase() : preResolved;
-        const preAr = typeof user?.arRole === 'string' ? user.arRole.trim().toLowerCase() : preResolved;
-        if (supabase.isTurso && ['viewer', 'operator', 'accountant', 'admin'].includes(prePay)) {
+        const prePay = typeof user?.paymentsRole === 'string'
+            ? user.paymentsRole.trim().toLowerCase()
+            : (typeof user?.payments_role === 'string' ? user.payments_role.trim().toLowerCase() : preResolved);
+        const preAr = typeof user?.arRole === 'string'
+            ? user.arRole.trim().toLowerCase()
+            : (typeof user?.ar_role === 'string' ? user.ar_role.trim().toLowerCase() : preResolved);
+        if (supabase.isTurso && ['viewer', 'operator', 'accountant', 'admin', 'none'].includes(prePay)) {
             this.userIsActive = true;
             this.userRole = prePay;
             this.userArRole = ['none', 'viewer', 'operator', 'accountant', 'admin'].includes(preAr) ? preAr : prePay;
@@ -705,7 +720,7 @@ class App {
             this.currentUser = null;
             this.userArRole = null;
             const deactivatedMsg = resolvedRole === 'none'
-                ? 'Your account does not have access to Student Payments Database. Contact the Finance System Admin.'
+                ? 'Your account has access to Finance A/R only and does not have access to Student Payments Database.'
                 : 'Your account has been deactivated. Contact the Finance System Admin.';
             const authErr = document.getElementById('auth-error');
             if (authErr) {
@@ -722,10 +737,11 @@ class App {
         document.getElementById('auth-overlay').classList.add('hidden');
         document.getElementById('user-profile-section').style.display = 'flex';
         const switchBtn = document.getElementById('btn-switch-to-ar');
-        if (switchBtn) switchBtn.style.display = (this.userArRole && this.userArRole !== 'none') ? 'inline-flex' : 'none';
+        const hasArAccess = String(this.userArRole || user?.arRole || user?.ar_role || resolvedRole || 'viewer').trim().toLowerCase() !== 'none';
+        if (switchBtn) switchBtn.style.display = hasArAccess ? 'inline-flex' : 'none';
         document.getElementById('user-email-display').innerText = user.email;
         this.applyRolePermissionsToUI();
-        renderIcons();
+        renderIcons(document.querySelector('.sidebar'));
         this.fetchUniqueFilters();
         this.loadClosedPeriods({ silent: true });
         if (!this.restoreActiveTabFromUrl()) {
@@ -737,6 +753,139 @@ class App {
         }
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
+    }
+
+    hasArAccess() {
+        const effRole = String(this.currentUser?.ar_role || this.userRole || 'viewer').trim().toLowerCase();
+        return Boolean(this.currentUser) && effRole !== 'none' && effRole !== 'deactivated';
+    }
+
+    async fetchStudentAr360(studentId) {
+        const sid = String(studentId || '').trim();
+        if (!/^\d{1,12}$/.test(sid) || !this.hasArAccess()) return null;
+        if (!this._ar360Cache) this._ar360Cache = new Map();
+
+        const cached = this._ar360Cache.get(sid);
+        if (cached && (Date.now() - cached.ts) < 60000) {
+            return cached.data;
+        }
+        try {
+            const { data } = await supabase.ar.getStudent360(sid);
+            if (!data) return null;
+            if (this._ar360Cache.size > 200) {
+                const oldestKey = this._ar360Cache.keys().next().value;
+                if (oldestKey) this._ar360Cache.delete(oldestKey);
+            }
+            this._ar360Cache.set(sid, { ts: Date.now(), data });
+            return data;
+        } catch (_err) {
+            return { available: false, student_id: Number(sid) };
+        }
+    }
+
+    formatAr360BalanceLabel(entry) {
+        const cur = String(entry?.currency || 'EGP').toUpperCase();
+        const bal = Number(entry?.balance || 0);
+        const abs = formatMoney(Math.abs(bal));
+        if (bal > 0.01) return { tone: 'due', text: `${cur} ${abs} Due` };
+        if (bal < -0.01) return { tone: 'credit', text: `${cur} ${abs} Credit` };
+        return { tone: 'settled', text: `${cur} 0.00 Settled` };
+    }
+
+    renderStudentAr360BannerHtml(data, sid) {
+        if (!data || !data.available) return '';
+        const ws = String(data.workspace || 'pg').toLowerCase();
+        const modLabel = String(data.module_level || ws.toUpperCase()).toUpperCase();
+        const stmtPath = escapeHTML(data.statement_path || `/statement?sid=${encodeURIComponent(String(sid))}&workspace=${encodeURIComponent(ws)}`);
+
+        if (!data.found_in_ar) {
+            return `
+                <div class="student-ar-360-banner is-empty">
+                    <div class="ar360-left">
+                        <span class="ar360-badge is-ws-${escapeHTML(ws)}">${escapeHTML(modLabel)} A/R</span>
+                        <span class="ar360-muted">No Finance A/R ledger activity recorded for this student yet.</span>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm btn-open-ar-360" data-ar-path="${stmtPath}">
+                        <i data-lucide="external-link" style="width: 13px; height: 13px;"></i> Open A/R Statement
+                    </button>
+                </div>
+            `;
+        }
+
+        const holdPill = data.is_financial_hold
+            ? `<span class="ar360-badge is-danger" title="${escapeHTML(data.hold_reason || 'Financial Hold Active')}"><i data-lucide="shield-alert" style="width: 12px; height: 12px;"></i> Financial Hold</span>`
+            : `<span class="ar360-badge is-success">${escapeHTML(data.financial_status || 'Good Standing')}</span>`;
+
+        const acadPill = data.academic_status
+            ? `<span class="ar360-badge is-neutral">${escapeHTML(data.academic_status)}</span>`
+            : '';
+
+        const sponsorPill = data.is_sponsored
+            ? `<span class="ar360-badge is-info"><i data-lucide="building-2" style="width: 12px; height: 12px;"></i> Sponsored${data.sponsor_name ? `: ${escapeHTML(data.sponsor_name)}` : ''}</span>`
+            : '';
+
+        const balances = Array.isArray(data.balances) ? data.balances : [];
+        const balanceHtml = balances.map(b => {
+            const info = this.formatAr360BalanceLabel(b);
+            return `<span class="ar360-balance-pill is-${info.tone}">${escapeHTML(info.text)}</span>`;
+        }).join('');
+
+        let instHtml = '';
+        const ni = data.next_installment;
+        if (ni) {
+            const st = String(ni.status || '').toLowerCase();
+            const tone = st === 'overdue' ? 'danger' : (st === 'grace' ? 'warning' : (st === 'paid' ? 'success' : 'neutral'));
+            const txt = st === 'paid'
+                ? `${ni.term} ${ni.academic_year}: Payment Plan Settled`
+                : `Next Installment (${ni.installment_label}): ${ni.currency} ${formatMoney(ni.remaining)} due ${ni.due_date}${st === 'overdue' ? ' (Overdue)' : ''}`;
+            instHtml = `<span class="ar360-inst-chip is-${tone}"><i data-lucide="calendar-clock" style="width: 12px; height: 12px;"></i> ${escapeHTML(txt)}</span>`;
+        }
+
+        return `
+            <div class="student-ar-360-banner">
+                <div class="ar360-left">
+                    <span class="ar360-title"><i data-lucide="landmark" style="width: 14px; height: 14px;"></i> Live Finance A/R 360</span>
+                    <span class="ar360-badge is-ws-${escapeHTML(ws)}">${escapeHTML(modLabel)}</span>
+                    ${acadPill}
+                    ${holdPill}
+                    ${sponsorPill}
+                    <div class="ar360-balances">${balanceHtml}</div>
+                    ${instHtml}
+                </div>
+                <button type="button" class="btn btn-outline btn-sm btn-open-ar-360" data-ar-path="${stmtPath}">
+                    <i data-lucide="external-link" style="width: 13px; height: 13px;"></i> Open A/R Statement
+                </button>
+            </div>
+        `;
+    }
+
+    renderStudentAr360CompactChipHtml(data, sid) {
+        if (!data || !data.available || !data.found_in_ar) return '';
+        const ws = String(data.workspace || 'pg').toLowerCase();
+        const modLabel = String(data.module_level || ws.toUpperCase()).toUpperCase();
+        const stmtPath = escapeHTML(data.statement_path || `/statement?sid=${encodeURIComponent(String(sid))}&workspace=${encodeURIComponent(ws)}`);
+        const balances = (Array.isArray(data.balances) ? data.balances : [])
+            .map(b => {
+                const info = this.formatAr360BalanceLabel(b);
+                return `<span class="ar360-balance-pill is-${info.tone}">${escapeHTML(info.text)}</span>`;
+            })
+            .join('');
+        const holdBadge = data.is_financial_hold
+            ? `<span class="ar360-badge is-danger">Financial Hold</span>`
+            : `<span class="ar360-badge is-success">${escapeHTML(data.financial_status || 'Good Standing')}</span>`;
+
+        return `
+            <div class="student-ar-360-chip">
+                <div class="ar360-chip-meta">
+                    <span class="ar360-badge is-ws-${escapeHTML(ws)}">${escapeHTML(modLabel)} A/R</span>
+                    ${holdBadge}
+                    ${balances}
+                </div>
+                <button type="button" class="btn btn-outline btn-sm btn-open-ar-360" data-ar-path="${stmtPath}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">
+                    <i data-lucide="external-link" style="width: 12px; height: 12px;"></i> A/R
+                </button>
+            </div>
+        `;
     }
 
     async switchToArApp(arPath = '/dashboard') {
@@ -915,7 +1064,7 @@ class App {
                 if(textEl) textEl.innerText = 'Dark Mode';
                 if (fpThemeEl) fpThemeEl.href = "vendor/flatpickr-light.css";
             }
-            if (window.lucide) lucide.createIcons();
+            renderIcons(document.getElementById('theme-toggle') || undefined);
         });
     }
 
@@ -1228,6 +1377,13 @@ class App {
             if (params.has('q')) setVal('search-input', params.get('q'));
             if (params.has('from')) setVal('filter-date-from', params.get('from'));
             if (params.has('to')) setVal('filter-date-to', params.get('to'));
+            if (params.has('ref')) {
+                const ref = String(params.get('ref') || '').trim();
+                if (ref) {
+                    setVal('search-input', ref);
+                    setTimeout(() => this.openTransactionDetailsModal?.(ref), 80);
+                }
+            }
             if (params.has('qf')) {
                 this.txQuickFilter = params.get('qf') || 'all';
                 document.querySelectorAll('[data-tx-quick-filter]').forEach(btn => {
@@ -1235,6 +1391,15 @@ class App {
                     btn.classList.toggle('btn-primary', active);
                     btn.classList.toggle('btn-outline', !active);
                 });
+            }
+        } else if (tabId === 'foreign-transactions') {
+            if (params.has('q')) setVal('foreign-search-input', params.get('q'));
+            if (params.has('ref')) {
+                const ref = String(params.get('ref') || '').trim();
+                if (ref) {
+                    setVal('foreign-search-input', ref);
+                    setTimeout(() => this.openTransactionDetailsModal?.(ref), 80);
+                }
             }
         } else if (tabId === 'dashboard') {
             if (params.has('from')) setVal('dashboard-date-from', params.get('from'));
@@ -1971,7 +2136,7 @@ class App {
             else if (currentTable === 'transactions' && ['mapping', 'item_name', 'second_mapping'].includes(currentColumn)) {
                 // Prefer fast server-side DISTINCT via RPC, with fallback to paginated scan + 5-min cache
                 listContainer.innerHTML = '<div style="padding: 1rem; text-align: center;"><i data-lucide="loader" class="spin"></i> Loading...</div>';
-                if (window.lucide) lucide.createIcons();
+                renderIcons(listContainer);
                 try {
                     this.distinctCache = this.distinctCache || {};
                     const cached = this.distinctCache[currentColumn];
@@ -2003,7 +2168,7 @@ class App {
             }
             else {
                 listContainer.innerHTML = '<div style="padding: 1rem; text-align: center;"><i data-lucide="loader" class="spin"></i> Loading...</div>';
-                if (window.lucide) lucide.createIcons();
+                renderIcons(listContainer);
                 
                 try {
                     if (currentTable === 'automatch' && this.invalidTx) {
@@ -3062,7 +3227,24 @@ class App {
                     .eq('reference_number', refStr)
                     .order('id', { ascending: true });
                 if (error) throw error;
-                if (!rows || rows.length === 0) {
+                let rowsList = Array.isArray(rows) ? rows : [];
+                let fromArchive = false;
+                if (rowsList.length === 0) {
+                    try {
+                        const { data: archRows } = await supabase
+                            .from('transactions_archive')
+                            .select('*')
+                            .eq('reference_number', refStr)
+                            .order('id', { ascending: true });
+                        if (Array.isArray(archRows) && archRows.length > 0) {
+                            rowsList = archRows.map(r => ({ ...r, _isArchived: true }));
+                            fromArchive = true;
+                        }
+                    } catch (_archErr) {
+                        // ignore if transactions_archive table absent
+                    }
+                }
+                if (rowsList.length === 0) {
                     // Fallback to Foreign Transactions (NuMisrUsd5) when ref isn't in Fawry transactions
                     const localFx = (this.foreignTransactions || []).find(r => String(r.reference_number || '').trim() === refStr);
                     if (localFx) {
@@ -3083,8 +3265,8 @@ class App {
                     body.innerHTML = `<div class="text-center" style="padding: 2rem; color: var(--danger);">No transaction found with reference number <strong>${escapeHTML(refStr)}</strong>.</div>`;
                     return;
                 }
-                tx = rows[0];
-                if (rows.length > 1) siblingItems = rows;
+                tx = fromArchive ? { ...rowsList[0], _isArchived: true } : rowsList[0];
+                if (rowsList.length > 1) siblingItems = rowsList;
             } catch (err) {
                 body.innerHTML = `<div class="text-center" style="padding: 2rem; color: var(--danger);">Error loading transaction: ${escapeHTML(err.message)}</div>`;
                 return;
@@ -3110,6 +3292,7 @@ class App {
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
                     <span class="badge ${statusClass}">${escapeHTML(statusText)}</span>
                     ${tx.is_settled ? '<span class="badge" style="background:#3b82f6;color:white;">Settled</span>' : '<span class="badge" style="background:rgba(148,163,184,0.2);color:var(--text-muted);">Unsettled</span>'}
+                    ${tx._isArchived ? '<span class="badge" style="background:rgba(245,158,11,0.16);color:#d97706;">Archived</span>' : ''}
                 </div>
             </div>
 
@@ -3119,6 +3302,7 @@ class App {
                     <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.3rem;">
                         <div>Student ID: <strong>${escapeHTML(tx.student_id || 'Empty')}</strong>${this.renderStudentLevelBadge(this.getTransactionStudentLevel(tx))}</div>
                         <div id="tx-detail-student-lookup" style="color: var(--text-muted); font-size: 0.8rem;">Looking up Student Master...</div>
+                        <div id="tx-detail-ar-360" class="tx-detail-ar-360"></div>
                         <div>Customer Mobile: <strong>${escapeHTML(tx.customer_mobile || '-')}</strong></div>
                         <div>Payment Date: <strong>${escapeHTML(toDateOnly(tx.payment_date) || '-')}</strong></div>
                     </div>
@@ -3151,7 +3335,7 @@ class App {
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap;">
-                ${this.hasRole('accountant') ? `
+                ${!tx._isArchived && this.hasRole('accountant') ? `
                 <button type="button" class="btn btn-outline" id="btn-tx-detail-map">
                     <i data-lucide="layers" style="width: 14px; height: 14px;"></i> Map Item
                 </button>
@@ -3217,6 +3401,24 @@ class App {
                 }
             }
         }
+
+        const ar360El = document.getElementById('tx-detail-ar-360');
+        const cleanSid = String(tx.student_id || '').trim();
+        if (ar360El && /^\d{1,12}$/.test(cleanSid) && this.hasArAccess()) {
+            ar360El.dataset.ar360Sid = cleanSid;
+            void this.fetchStudentAr360(cleanSid).then((snap) => {
+                const liveEl = document.getElementById('tx-detail-ar-360');
+                if (!liveEl || liveEl.dataset.ar360Sid !== cleanSid || !snap?.available) return;
+                const html = this.renderStudentAr360CompactChipHtml(snap, cleanSid);
+                if (!html) return;
+                liveEl.innerHTML = html;
+                liveEl.querySelector('.btn-open-ar-360')?.addEventListener('click', (ev) => {
+                    const path = ev.currentTarget?.getAttribute('data-ar-path');
+                    this.switchToArApp(path || `/statement?sid=${encodeURIComponent(cleanSid)}`);
+                });
+                if (window.lucide) lucide.createIcons({ root: liveEl });
+            });
+        }
     }
 
     initHistory() {
@@ -3244,7 +3446,7 @@ class App {
                 const originalText = btn.innerHTML;
                 btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Deleting...';
                 btn.disabled = true;
-                if (window.lucide) lucide.createIcons();
+                renderIcons(btn);
                 
                 let deleted = 0;
                 try {
@@ -3276,7 +3478,7 @@ class App {
                 } finally {
                     btn.innerHTML = originalText;
                     btn.disabled = false;
-                    if (window.lucide) lucide.createIcons();
+                    renderIcons(btn);
                 }
             });
         }
@@ -3302,7 +3504,7 @@ class App {
                 
                 btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Reverting...';
                 btn.disabled = true;
-                if (window.lucide) lucide.createIcons();
+                renderIcons(btn);
 
                 try {
                     // Delete only rows first created by this batch that are NOT settled and NOT recorded in ERP
@@ -3337,7 +3539,7 @@ class App {
                     Toast.show('Error reverting batch: ' + err.message, 'error');
                     btn.innerHTML = '<i data-lucide="rotate-ccw"></i> Revert';
                     btn.disabled = false;
-                    if (window.lucide) lucide.createIcons();
+                    renderIcons(btn);
                 }
             });
         }
@@ -3400,7 +3602,7 @@ class App {
         const originalText = btn.innerHTML;
         btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Detecting...';
         btn.disabled = true;
-        if (window.lucide) lucide.createIcons();
+        renderIcons(btn);
         
         try {
             let allData = null;
@@ -3479,7 +3681,7 @@ class App {
         } finally {
             btn.innerHTML = originalText;
             btn.disabled = false;
-            if (window.lucide) lucide.createIcons();
+            renderIcons(btn);
         }
     }
 
@@ -3749,12 +3951,19 @@ class App {
                     if (!cleanQ) return;
                     if (seq !== searchSeq) return;
 
-                    const [txRes, foreignRes, studentRes] = await Promise.all([
+                    const [txRes, archRes, foreignRes, studentRes] = await Promise.all([
                         supabase.from('transactions')
                             .select('id, reference_number, student_id, item_name, item_price, payment_date')
                             .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,item_name.ilike.%${cleanQ}%`)
                             .order('payment_date', { ascending: false })
                             .limit(5),
+                        supabase.from('transactions_archive')
+                            .select('id, reference_number, student_id, item_name, item_price, payment_date')
+                            .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,item_name.ilike.%${cleanQ}%`)
+                            .order('payment_date', { ascending: false })
+                            .limit(5)
+                            .then(res => res)
+                            .catch(() => ({ data: [] })),
                         supabase.from('foreign_transactions')
                             .select('reference_number, student_id, description, amount, currency, value_date')
                             .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,description.ilike.%${cleanQ}%,matched_student_name.ilike.%${cleanQ}%`)
@@ -3780,7 +3989,12 @@ class App {
                         return;
                     }
 
-                    const txs = txRes.data || [];
+                    const activeTxs = txRes.data || [];
+                    const activeTxIds = new Set(activeTxs.map(t => t?.id).filter(v => v !== null && v !== undefined));
+                    const archTxs = (Array.isArray(archRes?.data) ? archRes.data : [])
+                        .filter(t => t && (t.id === null || t.id === undefined || !activeTxIds.has(t.id)))
+                        .map(t => ({ ...t, _isArchived: true }));
+                    const txs = [...activeTxs, ...archTxs].slice(0, 8);
                     const cloudFx = Array.isArray(foreignRes?.data) ? foreignRes.data : [];
                     const localFxMatches = (this.foreignTransactions || []).filter(r => {
                         const ql = query.toLowerCase();
@@ -3808,8 +4022,8 @@ class App {
                     let html = '';
                     if (txs.length > 0) {
                         html += txs.map(tx => `
-                            <div class="search-result-item" data-type="tx" data-ref="${escapeHTML(tx.reference_number)}">
-                                <span class="result-type">TX</span>
+                            <div class="search-result-item" data-type="${tx._isArchived ? 'archived-tx' : 'tx'}" data-ref="${escapeHTML(tx.reference_number)}">
+                                <span class="result-type">${tx._isArchived ? 'ARCHIVED TX' : 'TX'}</span>
                                 <div class="result-text">
                                     <strong>${escapeHTML(tx.reference_number)}</strong>
                                     <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">
@@ -3853,7 +4067,10 @@ class App {
                         item.addEventListener('click', () => {
                             const type = item.getAttribute('data-type');
                             closeSearch();
-                            if (type === 'tx') {
+                            if (type === 'archived-tx') {
+                                const ref = item.getAttribute('data-ref');
+                                this.openTransactionDetailsModal(ref);
+                            } else if (type === 'tx') {
                                 const ref = item.getAttribute('data-ref');
                                 const txNav = document.querySelector('.nav-link[data-tab="transactions"]') || document.querySelector('.nav-item[data-view="transactions"]');
                                 if (txNav) txNav.click();

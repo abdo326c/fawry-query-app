@@ -1,17 +1,25 @@
 import crypto from 'node:crypto';
 import { getDb, readJsonBody, sendJson, sendServerError, withDbRetry, withDbWriteRetry } from './_lib/db.js';
-import { bumpTokenVersion, clearRoleCache, ensureAppRoleColumns, getAuthUser, PRIMARY_ADMIN_EMAIL } from './_lib/auth.js';
+import {
+  APP_ROLES,
+  bumpTokenVersionStmt,
+  clearRoleCache,
+  computeLegacyRole,
+  ensureAppRoleColumns,
+  getAuthUser,
+  PRIMARY_ADMIN_EMAIL
+} from './_lib/auth.js';
 import {
   assertPeriodsUnlocked,
   assertTableAccess,
   assertValidColumn,
   classifyProgramStudentLevel,
-  computeLegacyRole,
   hasMinRole,
   normalizeAppRole,
   resolveStudentLevel,
   resolveStudentLevelsBatch,
   studentIdLookupVariants,
+  roleLevel,
   sanitizeAuditLogRow,
   TABLE_BOOLEAN_COLS,
   TABLE_COLUMNS,
@@ -409,6 +417,99 @@ export function statusForDbError(err) {
   return 500;
 }
 
+async function fetchExistingUserRolesMap(db, emails) {
+  const clean = [...new Set(emails.map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+  const map = new Map();
+  if (clean.length === 0) return map;
+  const ph = clean.map(() => '?').join(', ');
+  try {
+    const res = await withDbRetry(() => db.execute({
+      sql: `SELECT LOWER(TRIM(email)) AS email, role, ar_role, pg_role, ug_role, payments_role, is_active FROM user_roles WHERE LOWER(TRIM(email)) IN (${ph})`,
+      args: clean
+    }));
+    for (const r of res.rows) map.set(String(r.email), r);
+  } catch (err) {
+    if (!/no such column/i.test(String(err?.message || ''))) throw err;
+    const res = await withDbRetry(() => db.execute({
+      sql: `SELECT LOWER(TRIM(email)) AS email, role, is_active FROM user_roles WHERE LOWER(TRIM(email)) IN (${ph})`,
+      args: clean
+    }));
+    for (const r of res.rows) map.set(String(r.email), r);
+  }
+  return map;
+}
+
+function sanitizeUserRolePayloadRow(raw, existingRow) {
+  const row = { ...raw };
+  const targetEmail = String(row.email || existingRow?.email || '').trim().toLowerCase();
+  if (targetEmail) row.email = targetEmail;
+  if (targetEmail === PRIMARY_ADMIN_EMAIL) {
+    if ((row.role && String(row.role).toLowerCase() !== 'admin') ||
+        (row.payments_role && String(row.payments_role).toLowerCase() !== 'admin') ||
+        row.is_active === false || row.is_active === 0) {
+      const err = new Error('Primary Admin account must remain active with the Admin role.');
+      err.status = 403;
+      throw err;
+    }
+    row.role = 'admin';
+    row.payments_role = 'admin';
+    row.ar_role = 'admin';
+    row.pg_role = 'admin';
+    row.ug_role = 'admin';
+    row.is_active = true;
+    return row;
+  }
+
+  const hasPay = row.payments_role !== undefined && row.payments_role !== null;
+  const hasRole = row.role !== undefined && row.role !== null;
+  const hasPg = row.pg_role !== undefined && row.pg_role !== null;
+  const hasUg = row.ug_role !== undefined && row.ug_role !== null;
+  const hasAr = row.ar_role !== undefined && row.ar_role !== null;
+
+  if (!hasPay && !hasRole && !hasPg && !hasUg && !hasAr) {
+    return row;
+  }
+
+  const existingPay = existingRow?.payments_role ?? existingRow?.role ?? 'viewer';
+  const existingPg = existingRow?.pg_role ?? existingRow?.ar_role ?? existingRow?.role ?? 'viewer';
+  const existingUg = existingRow?.ug_role ?? existingRow?.ar_role ?? existingRow?.role ?? 'viewer';
+
+  const paymentsRole = String(hasPay ? row.payments_role : (hasRole ? row.role : existingPay)).trim().toLowerCase();
+  const pgRole = String(hasPg ? row.pg_role : existingPg).trim().toLowerCase();
+  const ugRole = String(hasUg ? row.ug_role : existingUg).trim().toLowerCase();
+  const computedAr = hasAr
+    ? String(row.ar_role).trim().toLowerCase()
+    : (roleLevel(pgRole) >= roleLevel(ugRole) ? pgRole : ugRole);
+
+  for (const rVal of [paymentsRole, pgRole, ugRole, computedAr]) {
+    if (!APP_ROLES.includes(rVal)) {
+      throw badRequest(`Invalid role value: "${rVal}".`);
+    }
+  }
+  const willBeActive = row.is_active === undefined ? (existingRow ? existingRow.is_active !== 0 && existingRow.is_active !== false : true) : Boolean(row.is_active);
+  if (willBeActive && paymentsRole === 'none' && computedAr === 'none') {
+    throw badRequest('Assign at least one app role (Payments, PG A/R, or UG A/R) or deactivate the user.');
+  }
+
+  row.payments_role = paymentsRole;
+  row.pg_role = pgRole;
+  row.ug_role = ugRole;
+  row.ar_role = computedAr;
+  row.role = computeLegacyRole(paymentsRole, computedAr);
+  return row;
+}
+
+async function bumpTokensForEmails(db, emails) {
+  const unique = [...new Set(emails.map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+  if (unique.length === 0) return;
+  try {
+    await withDbWriteRetry(() => db.batch(unique.map(e => bumpTokenVersionStmt(e)), 'write'));
+  } catch (err) {
+    if (!/no such column/i.test(String(err?.message || ''))) throw err;
+  }
+  for (const e of unique) clearRoleCache(e);
+}
+
 async function checkPeriodLockForFilter(db, table, whereSql, args) {
   if (table === 'transactions') {
     const res = await db.execute({ sql: `SELECT DISTINCT payment_date FROM transactions ${whereSql}`, args });
@@ -536,9 +637,18 @@ export default async function handler(req, res) {
         }
       }
 
+      let existingUserRoles = null;
+      if (table === 'user_roles') {
+        existingUserRoles = await fetchExistingUserRolesMap(db, rows.map(r => r?.email));
+      }
+
       const processedRows = [];
       for (const raw of rows) {
         let row = { ...raw };
+        if (table === 'user_roles') {
+          const em = String(row.email || '').trim().toLowerCase();
+          row = sanitizeUserRolePayloadRow(row, existingUserRoles?.get(em) || null);
+        }
         if (table === 'audit_logs') {
           row = sanitizeAuditLogRow(user, row);
         }
@@ -665,13 +775,8 @@ export default async function handler(req, res) {
       }
 
       if (table === 'user_roles') {
+        await bumpTokensForEmails(db, processedRows.map(r => r.email));
         clearRoleCache();
-        for (const r of processedRows) {
-          const tEmail = String(r.email || '').trim().toLowerCase();
-          if (tEmail && tEmail !== user.email) {
-            await bumpTokenVersion(db, tEmail).catch(() => {});
-          }
-        }
       }
 
       if (body.single) {
@@ -704,58 +809,22 @@ export default async function handler(req, res) {
 
       let affectedRoleEmails = [];
       if (table === 'user_roles') {
-        const existingRes = await withDbRetry(() => db.execute({
-          sql: `SELECT email, role, payments_role, ar_role, is_active FROM user_roles ${whereSql}`,
+        const targetRes = await withDbRetry(() => db.execute({
+          sql: `SELECT LOWER(TRIM(email)) AS email FROM user_roles ${whereSql}`,
           args: whereArgs
         }));
-        affectedRoleEmails = existingRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
-        if (updates.payments_role !== undefined || updates.ar_role !== undefined || updates.role !== undefined || updates.is_active !== undefined) {
-          for (const existingRow of existingRes.rows) {
-            const rowEmail = String(existingRow.email || '').trim().toLowerCase();
-            if (rowEmail === PRIMARY_ADMIN_EMAIL) {
-              const nextPay = updates.payments_role !== undefined ? normalizeAppRole(updates.payments_role, '') : 'admin';
-              const nextAr = updates.ar_role !== undefined ? normalizeAppRole(updates.ar_role, '') : 'admin';
-              const nextRole = updates.role !== undefined ? String(updates.role).trim().toLowerCase() : 'admin';
-              const nextAct = updates.is_active === undefined || (updates.is_active !== false && updates.is_active !== 0 && updates.is_active !== 'false');
-              if (!nextAct || nextPay !== 'admin' || nextAr !== 'admin' || nextRole !== 'admin') {
-                const err = new Error('Primary Admin account cannot be deactivated or demoted.');
-                err.status = 400;
-                throw err;
-              }
+        affectedRoleEmails = targetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
+        const existingMap = await fetchExistingUserRolesMap(db, affectedRoleEmails);
+        if (affectedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
+          sanitizeUserRolePayloadRow({ ...updates, email: PRIMARY_ADMIN_EMAIL }, existingMap.get(PRIMARY_ADMIN_EMAIL));
+        }
+        if (affectedRoleEmails.length === 1) {
+          const normalized = sanitizeUserRolePayloadRow(updates, existingMap.get(affectedRoleEmails[0]) || null);
+          for (const k of ['role', 'payments_role', 'ar_role', 'pg_role', 'ug_role', 'is_active']) {
+            if (normalized[k] !== undefined) {
+              updates[k] = normalized[k];
+              if (!setCols.includes(k) && allowedCols.has(k)) setCols.push(k);
             }
-          }
-          if (updates.payments_role !== undefined) {
-            const np = normalizeAppRole(updates.payments_role, '');
-            if (!VALID_APP_ROLES.includes(np)) {
-              const err = new Error('Invalid payments_role.');
-              err.status = 400;
-              throw err;
-            }
-            updates.payments_role = np;
-          }
-          if (updates.ar_role !== undefined) {
-            const na = normalizeAppRole(updates.ar_role, '');
-            if (!VALID_APP_ROLES.includes(na)) {
-              const err = new Error('Invalid ar_role.');
-              err.status = 400;
-              throw err;
-            }
-            updates.ar_role = na;
-          }
-          if ((updates.payments_role !== undefined || updates.ar_role !== undefined) && existingRes.rows.length > 0) {
-            const sample = existingRes.rows[0];
-            const effPay = updates.payments_role ?? sample.payments_role ?? sample.role ?? 'viewer';
-            const effAr = updates.ar_role ?? sample.ar_role ?? sample.role ?? 'viewer';
-            const nextAct = updates.is_active === undefined
-              ? (sample.is_active !== 0 && sample.is_active !== false)
-              : (updates.is_active !== false && updates.is_active !== 0 && updates.is_active !== 'false');
-            if (nextAct && effPay === 'none' && effAr === 'none') {
-              const err = new Error('Assign at least one app role (Payments or Finance A/R) or deactivate the account.');
-              err.status = 400;
-              throw err;
-            }
-            updates.role = computeLegacyRole(effPay, effAr);
-            if (!setCols.includes('role')) setCols.push('role');
           }
         }
       }
@@ -776,12 +845,8 @@ export default async function handler(req, res) {
       const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
 
       if (table === 'user_roles') {
+        await bumpTokensForEmails(db, affectedRoleEmails);
         clearRoleCache();
-        for (const tEmail of affectedRoleEmails) {
-          if (tEmail && tEmail !== user.email) {
-            await bumpTokenVersion(db, tEmail).catch(() => {});
-          }
-        }
       }
 
       if (table === 'student_master' && updates.program !== undefined) {
@@ -823,11 +888,14 @@ export default async function handler(req, res) {
 
       let deletedRoleEmails = [];
       if (table === 'user_roles') {
-        const delTargetRes = await withDbRetry(() => db.execute({
-          sql: `SELECT email FROM user_roles ${whereSql}`,
+        const targetRes = await withDbRetry(() => db.execute({
+          sql: `SELECT LOWER(TRIM(email)) AS email FROM user_roles ${whereSql}`,
           args: whereArgs
         }));
-        deletedRoleEmails = delTargetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
+        deletedRoleEmails = targetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
+        if (deletedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
+          return sendJson(res, 403, { error: 'Primary Admin role row cannot be deleted.' });
+        }
       }
 
       const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
@@ -836,12 +904,8 @@ export default async function handler(req, res) {
       const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
 
       if (table === 'user_roles') {
+        await bumpTokensForEmails(db, deletedRoleEmails);
         clearRoleCache();
-        for (const tEmail of deletedRoleEmails) {
-          if (tEmail && tEmail !== user.email) {
-            await bumpTokenVersion(db, tEmail).catch(() => {});
-          }
-        }
       }
 
       return sendJson(res, 200, { data: body.returning ? rows : null });

@@ -2377,3 +2377,165 @@ tr:hover .inline-copy-btn,
 .period-readiness-item.is-blocker {
     border-color: var(--warning-border);
 }
+
+/* Unified Student 360 Banner (Finance A/R bridge) */
+.student-ar-360-slot:empty {
+    display: none;
+}
+
+.student-ar-360-banner {
+    margin-top: 0.75rem;
+    padding: 0.7rem 0.95rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--primary-border);
+    background: var(--primary-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.student-ar-360-banner.is-empty,
+.student-ar-360-banner.is-loading {
+    border-color: var(--border-color);
+    background: var(--bg-subtle);
+}
+
+.ar360-left {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem 0.6rem;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 240px;
+}
+
+.ar360-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.79rem;
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.ar360-muted {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.79rem;
+    color: var(--text-muted);
+}
+
+.ar360-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    border: 1px solid var(--border-color);
+    background: var(--bg-card);
+    color: var(--text-secondary);
+}
+
+.ar360-badge.is-ws-pg {
+    background: rgba(234, 88, 12, 0.14);
+    border-color: rgba(234, 88, 12, 0.35);
+    color: #f97316;
+}
+
+.ar360-badge.is-ws-ug {
+    background: rgba(59, 130, 246, 0.14);
+    border-color: rgba(59, 130, 246, 0.35);
+    color: #60a5fa;
+}
+
+.ar360-badge.is-danger {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #f87171;
+}
+
+.ar360-badge.is-success {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #34d399;
+}
+
+.ar360-badge.is-info {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #38bdf8;
+}
+
+.ar360-balances {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.ar360-balance-pill {
+    padding: 0.14rem 0.5rem;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid var(--border-color);
+    background: var(--bg-card);
+}
+
+.ar360-balance-pill.is-due {
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.35);
+}
+
+.ar360-balance-pill.is-credit,
+.ar360-balance-pill.is-settled {
+    color: #34d399;
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+.ar360-inst-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.ar360-inst-chip.is-danger {
+    color: #f87171;
+}
+
+.ar360-inst-chip.is-warning {
+    color: var(--accent-warm);
+}
+
+.tx-detail-ar-360:empty {
+    display: none;
+}
+
+.student-ar-360-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    margin-top: 0.2rem;
+    padding: 0.35rem 0.5rem;
+    border-radius: 7px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+}
+
+.ar360-chip-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}

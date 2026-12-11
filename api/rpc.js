@@ -198,11 +198,23 @@ async function executeHygieneRollback(db, user, auditId) {
   }
   const author = String(logRow.user_email || '').trim().toLowerCase();
   if (author !== SYSTEM_AUDIT_EMAIL && author !== PRIMARY_ADMIN_EMAIL) {
-    const authorRes = await withDbRetry(() => db.execute({
-      sql: 'SELECT role FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
-      args: [author]
-    }));
-    if (authorRes.rows[0]?.role !== 'admin') {
+    let authorRole = null;
+    try {
+      const authorRes = await withDbRetry(() => db.execute({
+        sql: "SELECT COALESCE(NULLIF(TRIM(payments_role), ''), role) AS eff_role, is_active FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1",
+        args: [author]
+      }));
+      const r = authorRes.rows[0];
+      authorRole = r && r.is_active !== 0 && r.is_active !== false ? r.eff_role : 'none';
+    } catch (err) {
+      if (!/no such column/i.test(String(err?.message || ''))) throw err;
+      const authorRes = await withDbRetry(() => db.execute({
+        sql: 'SELECT role FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+        args: [author]
+      }));
+      authorRole = authorRes.rows[0]?.role;
+    }
+    if (authorRole !== 'admin') {
       const err = new Error(`Security block: hygiene snapshot of audit #${auditId} was not written by the server`);
       err.status = 403;
       throw err;
@@ -1193,11 +1205,21 @@ export default async function handler(req, res) {
 
         const authorEmail = String(auditRow.user_email || '').trim().toLowerCase();
         if (authorEmail && authorEmail !== 'system@nu.edu.eg' && authorEmail !== PRIMARY_ADMIN_EMAIL) {
-          const authorRes = await withDbRetry(() => db.execute({
-            sql: 'SELECT role FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
-            args: [authorEmail]
-          }));
-          const authorRole = authorRes.rows[0]?.role || 'viewer';
+          let authorRole = 'viewer';
+          try {
+            const authorRes = await withDbRetry(() => db.execute({
+              sql: "SELECT COALESCE(NULLIF(TRIM(payments_role), ''), role) AS eff_role FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1",
+              args: [authorEmail]
+            }));
+            authorRole = authorRes.rows[0]?.eff_role || 'viewer';
+          } catch (err) {
+            if (!/no such column/i.test(String(err?.message || ''))) throw err;
+            const authorRes = await withDbRetry(() => db.execute({
+              sql: 'SELECT role FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+              args: [authorEmail]
+            }));
+            authorRole = authorRes.rows[0]?.role || 'viewer';
+          }
           if (roleLevel(authorRole) < roleLevel('accountant')) {
             return sendJson(res, 403, { error: `Security block: cannot execute revert_data authored by non-accountant user (${auditRow.user_email})` });
           }

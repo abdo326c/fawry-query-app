@@ -111,7 +111,7 @@ class AutoMatcherMixin {
         
         btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Matching...`;
         btn.disabled = true;
-        if (window.lucide) lucide.createIcons();
+        if (window.lucide) lucide.createIcons({ root: btn });
 
         try {
             const dateFrom = document.getElementById('automatcher-date-from')?.value;
@@ -344,7 +344,7 @@ class AutoMatcherMixin {
                 this._automatchRunInFlight = false;
                 btn.innerHTML = `<i data-lucide="zap"></i> Run Auto-Match`;
                 btn.disabled = false;
-                if (window.lucide) lucide.createIcons();
+                if (window.lucide) lucide.createIcons({ root: btn });
             }
         }
     }
@@ -496,7 +496,7 @@ class AutoMatcherMixin {
             }
             const pager = document.getElementById('automatcher-pagination');
             if (pager) pager.remove();
-            if (window.lucide) lucide.createIcons();
+            if (window.lucide) lucide.createIcons({ root: document.getElementById('view-automatcher') || undefined });
             return;
         }
 

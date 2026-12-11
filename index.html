@@ -2337,6 +2337,28 @@
                                         <option value="admin">Admin (L4)</option>
                                     </select>
                                 </div>
+                                <div class="form-group" style="width: 155px; flex-shrink: 0; max-width: 100%;">
+                                    <label for="role-user-pg-select">PG A/R Role</label>
+                                    <select id="role-user-pg-select" class="input-text">
+                                        <option value="">Keep / Same</option>
+                                        <option value="none">No Access</option>
+                                        <option value="viewer">Viewer</option>
+                                        <option value="operator">Operator</option>
+                                        <option value="accountant">Accountant</option>
+                                        <option value="admin">Admin</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="width: 155px; flex-shrink: 0; max-width: 100%;">
+                                    <label for="role-user-ug-select">UG A/R Role</label>
+                                    <select id="role-user-ug-select" class="input-text">
+                                        <option value="">Keep / Same</option>
+                                        <option value="none">No Access</option>
+                                        <option value="viewer">Viewer</option>
+                                        <option value="operator">Operator</option>
+                                        <option value="accountant">Accountant</option>
+                                        <option value="admin">Admin</option>
+                                    </select>
+                                </div>
                                 <button type="button" class="btn btn-primary" id="btn-save-user-role" style="height: 35px; flex-shrink: 0;">
                                     <i data-lucide="shield-check"></i> Save Role / Password
                                 </button>
@@ -2460,7 +2482,7 @@
                                             Database Storage &amp; Capacity
                                         </h3>
                                         <p class="admin-card-desc">
-                                            Live PostgreSQL disk consumption against Supabase Free Plan&rsquo;s 500 MB cap.
+                                            Live Turso SQLite storage consumption against workspace capacity.
                                         </p>
                                     </div>
                                     <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-db-storage" style="flex-shrink: 0;">
@@ -2468,7 +2490,7 @@
                                     </button>
                                 </div>
                                 <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
-                                    <strong id="db-storage-used-label" style="font-size: 1.05rem; color: var(--text-main);">-- MB / 500 MB</strong>
+                                    <strong id="db-storage-used-label" style="font-size: 1.05rem; color: var(--text-main);">-- MB / 5,120 MB</strong>
                                     <span id="db-storage-pct-badge" class="badge" style="background: rgba(148, 163, 184, 0.15); color: var(--text-muted);">--%</span>
                                     <span id="db-storage-headroom-label" style="font-size: 0.78rem; color: var(--text-muted);"></span>
                                 </div>

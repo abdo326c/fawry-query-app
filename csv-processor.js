@@ -427,23 +427,45 @@ export class FawryProcessor {
                     try {
                         const existingTx = await fetchByIn(
                             'transactions',
-                            'id, reference_number, student_id, original_student_id, item_name, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number',
+                            'id, reference_number, student_id, original_student_id, item_name, payment_date, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number',
                             'reference_number',
                             Array.from(linkLookup.keys())
                         );
+                        let closedSet = new Set();
+                        try {
+                            const { data: closedData, error: closedErr } = await supabase
+                                .from('closed_periods')
+                                .select('period_month')
+                                .eq('is_closed', true)
+                                .limit(500);
+                            if (!closedErr && Array.isArray(closedData)) {
+                                closedSet = new Set(closedData.map(r => r.period_month).filter(Boolean));
+                            }
+                        } catch (_closedErr) {
+                            // DB triggers still enforce closed periods if query fails
+                        }
                         const updates = [];
                         let lockedSkipped = 0;
+                        let periodLockedSkipped = 0;
                         for (const tx of existingTx) {
                             const ref = String(tx.reference_number);
                             const diff = diffTransaction(tx, { link: linkLookup.get(ref), fix: fixesMap.get(ref), lookupMapping });
                             if (!diff.changed) continue;
+                            const ym = toPeriodMonth(tx.payment_date);
+                            if (ym && closedSet.has(ym)) {
+                                periodLockedSkipped++;
+                                continue;
+                            }
                             if (diff.locked) { lockedSkipped++; continue; }
                             updates.push({ id: tx.id, fields: diff.fields, diff });
                         }
-                        const updated = await updateRuleFields(updates);
+                        const updated = updates.length > 0 ? await updateRuleFields(updates) : 0;
                         this.log(`Updated ${updated} existing transactions.`);
                         if (lockedSkipped > 0) {
                             this.log(`${lockedSkipped} settled/ERP-recorded transactions were left unchanged. Use "Re-apply Rules" to review them.`);
+                        }
+                        if (periodLockedSkipped > 0) {
+                            this.log(`${periodLockedSkipped} transaction(s) in closed accounting period(s) were left unchanged.`);
                         }
                     } catch (err) {
                         enrichError = err.message;

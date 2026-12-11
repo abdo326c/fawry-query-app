@@ -9,6 +9,9 @@ export const SESSION_COOKIE_NAME = 'fawry_session';
 export const TOKEN_TTL_SECONDS = 60 * 60 * 12;
 export const SSO_PURPOSE = 'nu-finance-sso-handoff';
 export const SSO_TTL_SECONDS = 45;
+export const VALID_ROLES = ['viewer', 'operator', 'accountant', 'admin'];
+export const APP_ROLES = ['none', 'viewer', 'operator', 'accountant', 'admin'];
+const ROLE_LEVEL_MAP = { none: 0, deactivated: 0, viewer: 1, operator: 2, accountant: 3, admin: 4 };
 
 export function parseCookies(req) {
   const raw = req?.headers?.cookie || req?.headers?.Cookie || '';
@@ -39,13 +42,80 @@ export function buildSessionCookie(token, req, { clear = false } = {}) {
 
 const scryptAsync = promisify(crypto.scrypt);
 
-/**
- * Kept for backwards compatibility with callers that cleared the old 30 s role cache.
- * getAuthUser now reads role + token_version from the database on every request (two indexed
- * point lookups), so a revoked session or a role change takes effect on the very next request on
- * every serverless instance, not up to 30 s later on instances that had the old value cached.
- */
-export function clearRoleCache() {}
+const ROLE_CACHE_TTL_MS = 5000;
+const _roleCache = new Map();
+
+function canUseRemoteRoleCache() {
+  const url = String(process.env.TURSO_DATABASE_URL || '').trim();
+  const isRemote = url.startsWith('libsql://') || url.startsWith('https://');
+  return isRemote && !process.env.VITEST && process.env.NODE_ENV !== 'test';
+}
+
+export function clearRoleCache(email = null) {
+  if (!email) {
+    _roleCache.clear();
+    return;
+  }
+  _roleCache.delete(String(email).trim().toLowerCase());
+}
+
+export function computeLegacyRole(paymentsRole, arRole) {
+  const p = String(paymentsRole || 'none').trim().toLowerCase();
+  const a = String(arRole || 'none').trim().toLowerCase();
+  const pLvl = VALID_ROLES.includes(p) ? (ROLE_LEVEL_MAP[p] || 0) : 0;
+  const aLvl = VALID_ROLES.includes(a) ? (ROLE_LEVEL_MAP[a] || 0) : 0;
+  if (pLvl === 0 && aLvl === 0) return 'viewer';
+  return pLvl >= aLvl ? p : a;
+}
+
+export function resolveUserRoles(email, row) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (cleanEmail === PRIMARY_ADMIN_EMAIL) {
+    return {
+      hasRoleRow: true,
+      legacyRole: 'admin',
+      paymentsRole: 'admin',
+      arRole: 'admin',
+      pgRole: 'admin',
+      ugRole: 'admin',
+      isActive: true
+    };
+  }
+  if (!row || (row.role === null && row.role === undefined && row.payments_role === null && row.payments_role === undefined)) {
+    return {
+      hasRoleRow: false,
+      legacyRole: 'viewer',
+      paymentsRole: 'none',
+      arRole: 'none',
+      pgRole: 'none',
+      ugRole: 'none',
+      isActive: false
+    };
+  }
+  const rawRole = String(row.role || '').trim().toLowerCase();
+  const legacyRole = VALID_ROLES.includes(rawRole) ? rawRole : 'viewer';
+  const rawPay = String(row.payments_role || '').trim().toLowerCase();
+  const rawAr = String(row.ar_role || '').trim().toLowerCase();
+  const rawPg = String(row.pg_role || '').trim().toLowerCase();
+  const rawUg = String(row.ug_role || '').trim().toLowerCase();
+
+  const paymentsRole = APP_ROLES.includes(rawPay) ? rawPay : legacyRole;
+  const baseAr = APP_ROLES.includes(rawAr) ? rawAr : legacyRole;
+  const pgRole = APP_ROLES.includes(rawPg) ? rawPg : baseAr;
+  const ugRole = APP_ROLES.includes(rawUg) ? rawUg : baseAr;
+  const arRole = (ROLE_LEVEL_MAP[pgRole] || 0) >= (ROLE_LEVEL_MAP[ugRole] || 0) ? pgRole : ugRole;
+  const isActive = row.is_active !== 0 && row.is_active !== false && row.is_active !== '0';
+
+  return {
+    hasRoleRow: true,
+    legacyRole,
+    paymentsRole,
+    arRole,
+    pgRole,
+    ugRole,
+    isActive
+  };
+}
 
 function isLocalDatabaseUrl(url) {
   const u = String(url || '').trim();
@@ -217,6 +287,35 @@ export function createSsoTicket({ id, email, tokenVersion = 0 }, target = 'ar') 
 }
 
 /**
+ * Signs a short-lived server-to-server HS256 bridge token with getSsoSecret()
+ * so Payments DB can fetch unified Student 360 snapshots from Finance A/R.
+ */
+export function createBridgeToken(
+  { id, email, tokenVersion = 0 },
+  purpose = 'fawry-bridge-360',
+  ttlSeconds = 60
+) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = base64UrlEncode(
+    JSON.stringify({
+      purpose: String(purpose || 'fawry-bridge-360'),
+      sub: String(id || ''),
+      email: String(email || '').trim().toLowerCase(),
+      tv: Number(tokenVersion || 0),
+      from: 'fawry',
+      iat: now,
+      exp: now + Math.max(10, Math.min(300, Number(ttlSeconds || 60)))
+    })
+  );
+  const signingInput = `${header}.${body}`;
+  const sig = base64UrlEncode(
+    crypto.createHmac('sha256', getSsoSecret()).update(signingInput).digest()
+  );
+  return `${signingInput}.${sig}`;
+}
+
+/**
  * Verifies a short-lived SSO handoff ticket signed with getSsoSecret().
  */
 export function verifySsoTicket(ticket, expectedTarget = 'fawry') {
@@ -344,55 +443,83 @@ export async function bumpTokenVersion(db, email) {
 }
 
 /**
- * Single-query lookup for login id, session version, and RBAC role/active state.
+ * Single-query lookup for login id, session version, and RBAC role/active state (across Payments & A/R).
  */
 export async function getLoginAndRoleState(db, email) {
-  let res;
-  try {
-    res = await db.execute({
-      sql: `SELECT u.id, COALESCE(u.token_version, 0) AS tv,
-                   r.role AS role, r.payments_role AS payments_role, r.ar_role AS ar_role,
-                   r.is_active AS is_active
-            FROM app_users u
-            LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
-            WHERE LOWER(TRIM(u.email)) = ?
-            LIMIT 1`,
-      args: [email]
-    });
-  } catch (err) {
-    if (!isMissingColumnError(err)) throw err;
-    try {
-      res = await db.execute({
-        sql: `SELECT u.id, COALESCE(u.token_version, 0) AS tv, r.role AS role, r.is_active AS is_active
-              FROM app_users u
-              LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
-              WHERE LOWER(TRIM(u.email)) = ?
-              LIMIT 1`,
-        args: [email]
-      });
-    } catch (err2) {
-      if (!isMissingColumnError(err2)) throw err2;
-      res = await db.execute({
-        sql: `SELECT u.id, 0 AS tv, r.role AS role, r.is_active AS is_active
-              FROM app_users u
-              LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
-              WHERE LOWER(TRIM(u.email)) = ?
-              LIMIT 1`,
-        args: [email]
-      });
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+
+  const useCache = canUseRemoteRoleCache();
+  if (useCache) {
+    const cached = _roleCache.get(cleanEmail);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
     }
   }
-  if (!res.rows.length) return null;
+
+  let res;
+  const queries = [
+    `SELECT u.id, COALESCE(u.token_version, 0) AS tv,
+            r.role AS role, r.ar_role AS ar_role, r.pg_role AS pg_role, r.ug_role AS ug_role,
+            r.payments_role AS payments_role, r.is_active AS is_active
+     FROM app_users u
+     LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
+     WHERE LOWER(TRIM(u.email)) = ?
+     LIMIT 1`,
+    `SELECT u.id, 0 AS tv,
+            r.role AS role, r.ar_role AS ar_role, r.pg_role AS pg_role, r.ug_role AS ug_role,
+            r.payments_role AS payments_role, r.is_active AS is_active
+     FROM app_users u
+     LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
+     WHERE LOWER(TRIM(u.email)) = ?
+     LIMIT 1`,
+    `SELECT u.id, COALESCE(u.token_version, 0) AS tv,
+            r.role AS role, r.is_active AS is_active
+     FROM app_users u
+     LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
+     WHERE LOWER(TRIM(u.email)) = ?
+     LIMIT 1`,
+    `SELECT u.id, 0 AS tv,
+            r.role AS role, r.is_active AS is_active
+     FROM app_users u
+     LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
+     WHERE LOWER(TRIM(u.email)) = ?
+     LIMIT 1`
+  ];
+  let lastErr = null;
+  for (const sql of queries) {
+    try {
+      res = await db.execute({ sql, args: [cleanEmail] });
+      lastErr = null;
+      break;
+    } catch (err) {
+      if (!isMissingColumnError(err)) throw err;
+      lastErr = err;
+    }
+  }
+  if (lastErr) throw lastErr;
+  if (!res || !res.rows.length) return null;
+
   const row = res.rows[0];
-  return {
+  const resolved = resolveUserRoles(cleanEmail, row);
+  const state = {
     id: String(row.id),
     tv: Number(row.tv || 0),
-    hasRoleRow: row.role !== null && row.role !== undefined,
-    role: row.role ?? null,
-    paymentsRole: row.payments_role ?? null,
-    arRole: row.ar_role ?? null,
-    isActive: row.is_active
+    hasRoleRow: resolved.hasRoleRow,
+    role: resolved.hasRoleRow ? resolved.paymentsRole : null,
+    legacyRole: resolved.legacyRole,
+    paymentsRole: resolved.paymentsRole,
+    arRole: resolved.arRole,
+    pgRole: resolved.pgRole,
+    ugRole: resolved.ugRole,
+    rawIsActive: row.is_active,
+    isActive: resolved.isActive
   };
+
+  if (useCache) {
+    _roleCache.set(cleanEmail, { value: state, expiresAt: Date.now() + ROLE_CACHE_TTL_MS });
+  }
+  return state;
 }
 
 /**
@@ -400,8 +527,7 @@ export async function getLoginAndRoleState(db, email) {
  * Accepts either Authorization: Bearer <jwt> (API/tests) or HttpOnly session cookie
  * (browser requests, which must also carry X-Fawry-Client: 1 as a CSRF guard).
  * Rejects tokens whose `tv` claim no longer matches app_users.token_version (revoked sessions)
- * and tokens of deleted/re-created logins (`sub` must be the current row id). Read from the
- * database on every request in a single indexed join, never cached.
+ * and tokens of deleted/re-created logins (`sub` must be the current row id).
  */
 export async function getAuthUser(req, db) {
   let rawToken = null;
@@ -437,6 +563,10 @@ export async function getAuthUser(req, db) {
       role: 'admin',
       paymentsRole: 'admin',
       arRole: 'admin',
+      payments_role: 'admin',
+      ar_role: 'admin',
+      pg_role: 'admin',
+      ug_role: 'admin',
       isActive: true,
       tokenVersion: currentTv
     };
@@ -449,31 +579,28 @@ export async function getAuthUser(req, db) {
       role: 'none',
       paymentsRole: 'none',
       arRole: 'none',
+      payments_role: 'none',
+      ar_role: 'none',
+      pg_role: 'none',
+      ug_role: 'none',
       isActive: false,
       tokenVersion: currentTv
     };
   }
 
-  const isActive = login.isActive !== 0 && login.isActive !== false;
-  if (!isActive) {
-    return {
-      id: payload.sub || email,
-      email,
-      role: 'deactivated',
-      paymentsRole: 'deactivated',
-      arRole: 'deactivated',
-      isActive: false,
-      tokenVersion: currentTv
-    };
-  }
-  const { paymentsRole, arRole } = resolveEffectiveAppRoles(login);
+  const isActive = Boolean(login.isActive);
+  const resolvedRole = isActive ? (login.paymentsRole || 'none') : 'deactivated';
   return {
     id: payload.sub || email,
     email,
-    role: paymentsRole,
-    paymentsRole,
-    arRole,
-    isActive: true,
+    role: resolvedRole,
+    paymentsRole: isActive ? login.paymentsRole : 'deactivated',
+    arRole: isActive ? login.arRole : 'deactivated',
+    payments_role: isActive ? login.paymentsRole : 'deactivated',
+    ar_role: isActive ? login.arRole : 'deactivated',
+    pg_role: isActive ? login.pgRole : 'deactivated',
+    ug_role: isActive ? login.ugRole : 'deactivated',
+    isActive,
     tokenVersion: currentTv
   };
 }
