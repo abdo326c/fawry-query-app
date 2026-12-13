@@ -1434,12 +1434,22 @@ export function formatStudentLevelTag(studentOrProgram) {
 /**
  * Ensures a student program string starts with its '(UG)' or '(PG)' label without double-prefixing.
  */
-export function ensureProgramHasLevelPrefix(programStr) {
+export function ensureProgramHasLevelPrefix(programStr, levelOrStudentId) {
     const raw = String(programStr || '').trim();
+    const existing = (raw.match(/^\((UG|PG)\)/i) || [])[1];
     const clean = raw.replace(/^\((?:UG|PG)\)\s*/i, '').trim();
-    const level = getStudentProgramLevel({ program: clean });
-    const tag = `(${level || 'PG'})`;
-    return clean ? `${tag} ${clean}` : tag;
+    // An empty program stays empty. It used to become a bare "(PG)", which then
+    // made every such student (UG IDs included) show as PG in both apps.
+    if (!clean) return '';
+    const hint = String(levelOrStudentId ?? '').trim().toUpperCase();
+    // An explicit level wins, then the tag the program already had (it is the shared
+    // source of the level for Finance A/R too), then keywords, then the ID pattern.
+    const level = (hint === 'UG' || hint === 'PG' ? hint : '')
+        || (existing ? existing.toUpperCase() : '')
+        || classifyProgramLevelKeywords(clean)
+        || studentLevelFromIdPattern(levelOrStudentId)
+        || 'PG';
+    return `(${level}) ${clean}`;
 }
 
 /**

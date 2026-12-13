@@ -29,6 +29,20 @@ import {
     Toast
 } from './app-utils.js';
 
+// Edit Student form inputs and the student_master column each one saves to.
+const STUDENT_MODAL_FIELDS = [
+    ['stu-modal-name', 'full_name'],
+    ['stu-modal-arabic-name', 'arabic_name'],
+    ['stu-modal-national-id', 'national_id'],
+    ['stu-modal-email', 'email'],
+    ['stu-modal-personal-email', 'personal_email'],
+    ['stu-modal-mobile', 'mobile'],
+    ['stu-modal-guardian-name', 'guardian_name'],
+    ['stu-modal-guardian-mobile', 'guardian_mobile'],
+    ['stu-modal-college', 'college'],
+    ['stu-modal-program', 'program'],
+];
+
 class StudentsUiMixin {
     rebuildStudentMasterMap(students = []) {
         const map = this.studentMasterByIdMap instanceof Map ? new Map() : new Map();
@@ -391,7 +405,8 @@ class StudentsUiMixin {
                 }
 
                 const normSid = this.normalizeStudentId(rawSid);
-                const payload = {
+                const opened = this._studentModalOpened;
+                const fullPayload = {
                     student_id: normSid,
                     full_name: fullName,
                     arabic_name: document.getElementById('stu-modal-arabic-name')?.value.trim() || null,
@@ -402,13 +417,28 @@ class StudentsUiMixin {
                     guardian_name: document.getElementById('stu-modal-guardian-name')?.value.trim() || null,
                     guardian_mobile: document.getElementById('stu-modal-guardian-mobile')?.value.trim() || null,
                     college: document.getElementById('stu-modal-college')?.value.trim() || null,
-                    program: ensureProgramHasLevelPrefix(document.getElementById('stu-modal-program')?.value.trim() || ''),
+                    program: ensureProgramHasLevelPrefix(document.getElementById('stu-modal-program')?.value.trim() || '', normSid) || null,
                     source: 'Manual'
                 };
+                // Editing: send only the fields changed in this form. The rest stay as
+                // stored, so a newer edit made meanwhile (e.g. in Finance A/R) survives.
+                let payload = fullPayload;
+                if (opened && String(opened.student_id) === String(normSid)) {
+                    payload = { student_id: normSid, source: fullPayload.source };
+                    for (const [inputId, column] of STUDENT_MODAL_FIELDS) {
+                        const now = document.getElementById(inputId)?.value.trim() || '';
+                        if (now !== (opened.values[inputId] || '')) payload[column] = fullPayload[column];
+                    }
+                    if (Object.keys(payload).length <= 2) {
+                        Toast.show('No changes to save.', 'info');
+                        document.getElementById('modal-student')?.classList.add('hidden');
+                        return;
+                    }
+                }
 
                 try {
                     btnSaveStudent.disabled = true;
-                    const existing = (this.allStudentsData || []).find(s => String(s.student_id) === String(normSid));
+                    const existing = (this.allStudentsData || []).find(s => String(s.student_id) === String(normSid)) || (opened ? opened.record : null);
                     if (existing && existing.source && existing.source !== 'Manual' && !existing.source.includes('Manual')) {
                         payload.source = `${existing.source}, Manual`;
                     }
@@ -595,9 +625,11 @@ class StudentsUiMixin {
             this.currentProfileSid = null;
         });
 
-        document.getElementById('btn-edit-profile-student')?.addEventListener('click', () => {
+        document.getElementById('btn-edit-profile-student')?.addEventListener('click', async () => {
             if (!this.currentProfileSid) return;
-            const st = this.currentProfileStudent || (this.allStudentsData || []).find(s => String(s.student_id) === String(this.currentProfileSid));
+            // Open the form on the record as stored now (Finance A/R edits the same row).
+            const fresh = await this.fetchStudentMasterRow(this.currentProfileSid);
+            const st = fresh || this.currentProfileStudent || (this.allStudentsData || []).find(s => String(s.student_id) === String(this.currentProfileSid));
             this.openStudentModal(st || { student_id: this.currentProfileSid });
         });
 
@@ -883,7 +915,7 @@ class StudentsUiMixin {
                 if (lvl === 'UG') ugCount++;
                 else pgCount++;
 
-                const newProg = ensureProgramHasLevelPrefix(s.program);
+                const newProg = ensureProgramHasLevelPrefix(s.program, s.student_id);
                 if (String(s.program || '').trim() !== newProg) {
                     s.program = newProg;
                     this.indexStudentRecord(s);
@@ -1260,7 +1292,7 @@ class StudentsUiMixin {
 
             const mergedRecords = records.map(r => {
                 const merged = this.mergeStudentRecord(existingMap.get(r.student_id), r);
-                merged.program = ensureProgramHasLevelPrefix(merged.program);
+                merged.program = ensureProgramHasLevelPrefix(merged.program, merged.student_id) || null;
                 return merged;
             });
 
@@ -1338,9 +1370,31 @@ class StudentsUiMixin {
         }
     }
 
+    /** The student's current student_master row straight from the database (no cache), or null. */
+    async fetchStudentMasterRow(sid) {
+        try {
+            const normSid = this.normalizeStudentId(sid);
+            const variants = Array.from(new Set([String(sid).trim(), normSid].filter(Boolean)));
+            const res = await supabase.from('student_master').select('*').in('student_id', variants).limit(1);
+            const row = (!res?.error && res?.data && res.data[0]) || null;
+            if (row) this.rememberStudentMasterRow(row);
+            return row;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    /** Put a freshly read row into the in-memory directory so lists match the profile. */
+    rememberStudentMasterRow(row) {
+        if (!row || !Array.isArray(this.allStudentsData)) return;
+        const idx = this.allStudentsData.findIndex(s => String(s.student_id) === String(row.student_id));
+        if (idx >= 0) this.allStudentsData[idx] = { ...this.allStudentsData[idx], ...row };
+    }
+
     openStudentModal(student = null) {
         const modal = document.getElementById('modal-student');
         if (!modal) return;
+        this._studentModalOpened = null;
         const titleEl = document.getElementById('modal-student-title');
         const idInput = document.getElementById('stu-modal-id');
 
@@ -1366,6 +1420,14 @@ class StudentsUiMixin {
             setVal('stu-modal-guardian-mobile', student.guardian_mobile);
             setVal('stu-modal-college', student.college);
             setVal('stu-modal-program', student.program);
+            if (student.full_name) {
+                // What the form opened with, to save only what the user changes.
+                const values = {};
+                for (const [inputId] of STUDENT_MODAL_FIELDS) {
+                    values[inputId] = document.getElementById(inputId)?.value.trim() || '';
+                }
+                this._studentModalOpened = { student_id: this.normalizeStudentId(student.student_id), values, record: student };
+            }
         } else {
             if (titleEl) titleEl.textContent = 'Add Student Record';
             if (idInput) {
@@ -1833,15 +1895,19 @@ class StudentsUiMixin {
                 } catch (_e) { /* unmigrated fallback */ }
                 return [];
             })();
-            const [st, fetchedTxs, fetchedArchived, fetchedForeign] = await Promise.all([
-                cachedSt
-                    ? Promise.resolve(cachedSt)
-                    : supabase.from('student_master').select('*').in('student_id', sidVariants).limit(1).then(res => (res.data && res.data[0]) || null),
+            // Always read the student's row fresh: Finance A/R edits the same
+            // student_master row, and the directory cache may be older.
+            const [freshSt, fetchedTxs, fetchedArchived, fetchedForeign] = await Promise.all([
+                supabase.from('student_master').select('*').in('student_id', sidVariants).limit(1)
+                    .then(res => (!res?.error && res?.data && res.data[0]) || null)
+                    .catch(() => null),
                 fetchAll('transactions', profileTxCols, q => q.in('student_id', sidVariants), 'id'),
                 archivedPromise,
                 foreignPromise
             ]);
 
+            const st = freshSt || cachedSt || null;
+            if (freshSt) this.rememberStudentMasterRow(freshSt);
             const activeIds = new Set((fetchedTxs || []).map(r => r?.id).filter(v => v !== null && v !== undefined));
             const archivedTxs = (fetchedArchived || [])
                 .filter(r => r && (r.id === null || r.id === undefined || !activeIds.has(r.id)))

@@ -2284,6 +2284,9 @@
                         <button type="button" class="btn btn-sm" data-admin-subtab="storage" role="tab" aria-selected="false">
                             <i data-lucide="hard-drive"></i> Storage &amp; Cold Archiving
                         </button>
+                        <button type="button" class="btn btn-sm" data-admin-subtab="student-sync" role="tab" aria-selected="false">
+                            <i data-lucide="refresh-cw"></i> Student Data Sync
+                        </button>
                         <button type="button" class="btn btn-sm" data-admin-subtab="audit" role="tab" aria-selected="false">
                             <i data-lucide="history"></i> System Audit Log
                         </button>
@@ -2530,6 +2533,43 @@
                             </div>
                             <div id="archive-status-result" style="margin-top: 0.9rem; font-size: 0.82rem; color: var(--text-secondary);"></div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Panel: Student Data Sync (runs in Finance A/R) -->
+                <div id="admin-panel-student-sync" class="admin-panel hidden">
+                    <div class="glass-card" id="admin-student-sync-card" style="padding: 1.25rem 1.35rem;">
+                        <div class="admin-card-header">
+                            <div style="max-width: 720px;">
+                                <h3 class="admin-card-title">
+                                    <i data-lucide="refresh-cw" style="width: 17px; height: 17px; color: var(--primary);"></i>
+                                    Student Data Sync with Finance A/R
+                                </h3>
+                                <p class="admin-card-desc">
+                                    Student names, IDs, contacts, college, program and the (PG)/(UG) level live here in <code>student_master</code>. <strong>Check</strong> lists where Finance A/R still disagrees and changes nothing. <strong>Apply</strong> fixes the safe cases after you confirm. You must be an admin in both apps.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="admin-action-well">
+                            <div class="form-group" style="width: 165px; flex-shrink: 0;">
+                                <label for="student-sync-workspace">Module</label>
+                                <select id="student-sync-workspace" class="input-text">
+                                    <option value="all" selected>PG and UG</option>
+                                    <option value="pg">PG only</option>
+                                    <option value="ug">UG only</option>
+                                </select>
+                            </div>
+                            <button type="button" class="btn btn-outline" id="btn-student-sync-check" style="height: 35px; flex-shrink: 0;">
+                                <i data-lucide="search"></i> Check
+                            </button>
+                            <button type="button" class="btn btn-outline" id="btn-student-sync-download" disabled style="height: 35px; flex-shrink: 0;">
+                                <i data-lucide="download"></i> Download Review File
+                            </button>
+                            <button type="button" class="btn btn-primary" id="btn-student-sync-apply" disabled style="height: 35px; flex-shrink: 0;">
+                                <i data-lucide="shield-check"></i> Apply
+                            </button>
+                        </div>
+                        <div id="student-sync-result" style="margin-top: 0.9rem; font-size: 0.82rem; color: var(--text-secondary);"></div>
                     </div>
                 </div>
 

@@ -56,6 +56,7 @@ export function isIdempotentRequest(path, payload) {
   if (String(path).endsWith('/api/rpc')) return READ_ONLY_RPCS.has(payload?.fn);
   if (String(path).endsWith('/api/auth')) return payload?.action === 'session';
   if (String(path).endsWith('/api/ar-student-360')) return true;
+  if (String(path).endsWith('/api/ar-student-sync')) return payload?.action === 'check' || payload?.action === 'review';
   return false;
 }
 
@@ -373,6 +374,13 @@ export const supabase = {
         return { data: { available: false, error: res.error.message }, error: res.error };
       }
       return { data: res._raw || { available: false }, error: null };
+    },
+
+    /** Admin Student Data Sync, run by Finance A/R: action is 'check', 'review' or 'apply'. */
+    async studentSync(action, workspace = 'all', confirm = false) {
+      const res = await apiFetch('/api/ar-student-sync', { action, workspace, confirm: confirm === true });
+      if (res.error) return { data: null, error: res.error };
+      return { data: res._raw || null, error: null };
     }
   }
 };

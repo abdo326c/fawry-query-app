@@ -11,6 +11,9 @@ import {
 } from './rules.js';
 import { renderIcons, ensureXlsx, formatMoney, formatDateTime, Toast } from './app-utils.js';
 
+// Admin page sections (data-admin-subtab / admin-panel-<id>).
+const ADMIN_SUBTABS = ['access', 'governance', 'storage', 'student-sync', 'audit'];
+
 class AdminAuditMixin {
     initUsersAndRoles() {
         this.allUserRoles = [];
@@ -223,7 +226,7 @@ class AdminAuditMixin {
                 const next = !this.adminShowAllSections;
                 setShowAllUi(next);
                 if (next) {
-                    ['access', 'governance', 'storage', 'audit'].forEach(id => {
+                    ADMIN_SUBTABS.forEach(id => {
                         document.getElementById(`admin-panel-${id}`)?.classList.remove('hidden');
                     });
                 } else {
@@ -241,11 +244,122 @@ class AdminAuditMixin {
             });
         });
 
+        this.initStudentSyncPanel();
         this.switchAdminSubtab(this.activeAdminSubtab || 'access');
     }
 
+    /** Admin → Student Data Sync: Finance A/R checks and fixes, this app shows the result. */
+    initStudentSyncPanel() {
+        const btnCheck = document.getElementById('btn-student-sync-check');
+        const btnDownload = document.getElementById('btn-student-sync-download');
+        const btnApply = document.getElementById('btn-student-sync-apply');
+        const selWs = document.getElementById('student-sync-workspace');
+        const out = document.getElementById('student-sync-result');
+        if (!btnCheck || !out || btnCheck.dataset.bound === '1') return;
+        btnCheck.dataset.bound = '1';
+
+        const workspace = () => String(selWs?.value || 'all');
+        const setBusy = (busy) => {
+            [btnCheck, selWs].forEach(el => { if (el) el.disabled = busy; });
+            if (busy) [btnDownload, btnApply].forEach(el => { if (el) el.disabled = true; });
+        };
+        const showError = (msg) => {
+            out.innerHTML = `<span style="color: var(--danger, #ef4444);">${escapeHTML(msg)}</span>`;
+        };
+
+        const render = (data) => {
+            const rows = Array.isArray(data?.rows) ? data.rows : [];
+            const summary = Array.isArray(data?.summary) ? data.summary : [];
+            const fixable = summary.filter(s => s.kind !== 'bare_tag').reduce((n, s) => n + Number(s.rows || 0), 0);
+            if (btnDownload) btnDownload.disabled = !Number(data?.total_rows || 0);
+            if (btnApply) btnApply.disabled = fixable === 0;
+            if (!Number(data?.total_rows || 0)) {
+                out.innerHTML = '<strong style="color: var(--success, #10b981);">Finance A/R and Student Payments agree. Nothing to do.</strong>';
+                return;
+            }
+            const sumRows = summary.map(s => `<tr><td>${escapeHTML(String(s.workspace || '').toUpperCase())}</td><td>${escapeHTML(s.label || s.kind)}</td><td style="text-align:right;">${Number(s.students || 0)}</td><td style="text-align:right;">${Number(s.rows || 0)}</td></tr>`).join('');
+            const detail = rows.map(r => `<tr><td>${escapeHTML(String(r.workspace || '').toUpperCase())}</td><td>${escapeHTML(String(r.student_id))}</td><td>${escapeHTML(r.field || '—')}</td><td>${escapeHTML(r.ar_value || '—')}</td><td>${escapeHTML(r.master_value || '—')}</td><td>${escapeHTML(r.action || '')}</td></tr>`).join('');
+            out.innerHTML = `
+                <div style="margin-bottom: 0.6rem;"><strong>${Number(data.total_rows)}</strong> difference(s) for <strong>${Number(data.total_students || 0)}</strong> student(s).</div>
+                <div class="table-container"><table class="data-table" style="font-size: 0.82rem;">
+                    <thead><tr><th>Module</th><th>What</th><th style="text-align:right;">Students</th><th style="text-align:right;">Items</th></tr></thead>
+                    <tbody>${sumRows}</tbody></table></div>
+                <div class="table-container" style="margin-top: 0.75rem; max-height: 380px; overflow-y: auto;"><table class="data-table" style="font-size: 0.8rem;">
+                    <thead><tr><th>Module</th><th>Student ID</th><th>Field</th><th>Finance A/R</th><th>Student Payments</th><th>Action</th></tr></thead>
+                    <tbody>${detail}</tbody></table></div>
+                ${data.truncated ? `<div style="margin-top: 0.4rem; color: var(--text-muted);">Showing the first ${rows.length}. Download the review file for all of them.</div>` : ''}`;
+        };
+
+        const runCheck = async () => {
+            setBusy(true);
+            out.textContent = 'Checking with Finance A/R…';
+            try {
+                const { data, error } = await supabase.ar.studentSync('check', workspace());
+                if (error) throw error;
+                render(data);
+            } catch (err) {
+                showError('Check failed: ' + (err?.message || 'Finance A/R is unavailable.'));
+            } finally {
+                [btnCheck, selWs].forEach(el => { if (el) el.disabled = false; });
+            }
+        };
+
+        btnCheck.addEventListener('click', runCheck);
+        selWs?.addEventListener('change', () => {
+            out.textContent = '';
+            if (btnDownload) btnDownload.disabled = true;
+            if (btnApply) btnApply.disabled = true;
+        });
+
+        btnDownload?.addEventListener('click', async () => {
+            btnDownload.disabled = true;
+            try {
+                const { data, error } = await supabase.ar.studentSync('review', workspace());
+                if (error) throw error;
+                const bin = atob(String(data?.file_base64 || ''));
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = data?.filename || 'student_master_sync.xlsx';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                URL.revokeObjectURL(url);
+            } catch (err) {
+                Toast.show('Download failed: ' + (err?.message || 'Finance A/R is unavailable.'), 'error');
+            } finally {
+                btnDownload.disabled = false;
+            }
+        });
+
+        btnApply?.addEventListener('click', async () => {
+            const ok = window.confirm(
+                'Apply the student data sync?\n\n' +
+                'Finance A/R levels will follow the (PG)/(UG) tag here, empty fields here will be filled from Finance A/R, ' +
+                'students missing here will be added, and Finance A/R\'s old copies of identity fields will be cleared. ' +
+                'Programs that are only "(PG)" or "(UG)" are left for you to fix. The run is recorded in the Finance A/R audit log.'
+            );
+            if (!ok) return;
+            setBusy(true);
+            out.textContent = 'Applying in Finance A/R…';
+            try {
+                const { data, error } = await supabase.ar.studentSync('apply', workspace(), true);
+                if (error) throw error;
+                await this.invalidateStudentMasterLocalCache?.();
+                const left = Number(data?.remaining_rows || 0);
+                Toast.show(left ? `Applied. ${left} item(s) still need a manual fix.` : 'Applied. Finance A/R and Student Payments now agree.', 'success');
+                await runCheck();
+            } catch (err) {
+                showError('Apply failed: ' + (err?.message || 'Finance A/R is unavailable.'));
+                [btnCheck, selWs].forEach(el => { if (el) el.disabled = false; });
+            }
+        });
+    }
+
     switchAdminSubtab(subtabId = 'access') {
-        const validIds = ['access', 'governance', 'storage', 'audit'];
+        const validIds = ADMIN_SUBTABS;
         const target = validIds.includes(subtabId) ? subtabId : 'access';
         this.activeAdminSubtab = target;
 

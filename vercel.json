@@ -1,5 +1,6 @@
 {
   "regions": ["fra1"],
+  "functions": { "api/ar-student-sync.js": { "maxDuration": 60 } },
   "headers": [
     {
       "source": "/(.*)",
