@@ -624,10 +624,44 @@ export class FawryProcessor {
                     });
                 }
 
+                // The Fawry dashboard export can carry two item lines for one reference: a
+                // 0.00 placeholder line and the line with the amount actually paid. A 0.00 line
+                // is never a payment, so it is not imported; it is listed in the import issues
+                // (with whether the paid line for the same reference was found in this file).
+                const paidRefs = new Set(
+                    transformedRows.filter(t => Number(t.item_price) !== 0).map(t => t.reference_number)
+                );
+                const payableRows = [];
+                let zeroSkipped = 0;
+                for (const t of transformedRows) {
+                    if (Number(t.item_price) !== 0) {
+                        payableRows.push(t);
+                        continue;
+                    }
+                    zeroSkipped++;
+                    this.importIssues.push({
+                        category: 'Skipped (Zero Item Price)',
+                        file_name: item.file.name,
+                        reference_number: t.reference_number,
+                        payment_date: t.payment_date || '',
+                        student_id: t.student_id || '',
+                        item_name: t.item_name || '',
+                        item_price: 0,
+                        bank: t.bank || '',
+                        status: t.payment_status || '',
+                        reason: paidRefs.has(t.reference_number)
+                            ? 'Zero-price duplicate line (the paid line for this reference was imported)'
+                            : 'Zero item price and no paid line for this reference in the file'
+                    });
+                }
+                if (zeroSkipped > 0) {
+                    this.log(`Skipped ${zeroSkipped} line(s) with a 0.00 item price.`);
+                }
+
                 // Deduplicate within the file based on Reference Number, Item Price, and Check Column
                 const uniqueTrans = [];
                 const seenTrans = new Set();
-                for (const t of transformedRows) {
+                for (const t of payableRows) {
                     const key = this.txKey(t);
                     if (!seenTrans.has(key)) {
                         seenTrans.add(key);
