@@ -327,6 +327,16 @@
                         <span class="checklist-label">Ready for Dynamics 365</span>
                         <strong class="checklist-value" id="checklist-erp-val">--</strong>
                     </button>
+                    <button type="button" class="checklist-pill is-loading hidden" data-checklist-action="ar_unposted" title="Settled Fawry Tuition payments and BM deposits not yet posted in Finance A/R">
+                        <span class="checklist-dot"></span>
+                        <span class="checklist-label">Posted in A/R</span>
+                        <strong class="checklist-value" id="checklist-ar-unposted-val">--</strong>
+                    </button>
+                    <button type="button" class="checklist-pill is-loading hidden" data-checklist-action="ar_daily_check" title="Result of this morning's automatic Fawry vs A/R check">
+                        <span class="checklist-dot"></span>
+                        <span class="checklist-label">A/R Daily Check</span>
+                        <strong class="checklist-value" id="checklist-ar-check-val">--</strong>
+                    </button>
                 </div>
 
                 <!-- Bento Treasury Hero (60/40 Asymmetric Grid) -->
@@ -778,6 +788,7 @@
                                         Settled? <i data-lucide="filter" class="header-filter-icon"></i>
                                     </div>
                                 </th>
+                                <th class="tx-ar-col" title="Is this payment posted in Finance A/R? Click a Posted badge to open the A/R statement.">A/R</th>
                             </tr>
                         </thead>
                         <tbody id="transactions-body">

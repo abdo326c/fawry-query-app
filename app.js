@@ -848,6 +848,88 @@ class App {
         });
     }
 
+    // ---- Finance A/R posting status (is a Fawry payment posted in A/R?) ----
+
+    getCachedArPosting(ref) {
+        const hit = this._arPostCache?.get(String(ref || ''));
+        if (!hit) return null;
+        if (Date.now() - hit.ts > 60000) return null;
+        return hit.info;
+    }
+
+    /** Ask A/R about refs not cached in the last minute. Resolves to false when A/R is unavailable. */
+    async fetchArPostingStatus(refs) {
+        if (!this.hasArAccess()) return false;
+        if (!this._arPostCache) this._arPostCache = new Map();
+        const missing = [...new Set((refs || []).map(r => String(r || '').trim()).filter(Boolean))]
+            .filter(r => this.getCachedArPosting(r) === null)
+            .slice(0, 200);
+        if (missing.length === 0) return true;
+        const { data } = await supabase.ar.getPostingStatus(missing);
+        const now = Date.now();
+        if (!data?.available) {
+            // Remember the outage briefly so a page of rows shows "?" instead of retrying per row.
+            missing.forEach(r => this._arPostCache.set(r, { ts: now - 45000, info: { unavailable: true } }));
+            return false;
+        }
+        const uncertain = new Set(data.workspace_errors || []);
+        for (const r of missing) {
+            const info = data.fawry?.[r] || { posted: false };
+            this._arPostCache.set(r, { ts: now, info: (!info.posted && uncertain.size) ? { ...info, uncertain: true } : info });
+        }
+        if (this._arPostCache.size > 3000) {
+            const drop = this._arPostCache.size - 2000;
+            let i = 0;
+            for (const k of this._arPostCache.keys()) { if (i++ >= drop) break; this._arPostCache.delete(k); }
+        }
+        return true;
+    }
+
+    async loadArPostingForRows(rows, requestId) {
+        if (!this.hasArAccess() || !Array.isArray(rows) || rows.length === 0) return;
+        const refs = rows.map(r => String(r.reference_number || '').trim()).filter(Boolean);
+        await this.fetchArPostingStatus(refs);
+        if (requestId !== undefined && requestId !== this.txRequestId) return;
+        const tbody = document.getElementById('transactions-body');
+        if (!tbody) return;
+        const byRef = new Map(rows.map(r => [String(r.reference_number || '').trim(), r]));
+        tbody.querySelectorAll('td[data-ar-post-ref]').forEach((td) => {
+            const ref = td.getAttribute('data-ar-post-ref');
+            td.innerHTML = this.renderArPostingChipHtml(this.getCachedArPosting(ref), byRef.get(ref));
+        });
+    }
+
+    /** Only settled Tuition payments are posted to A/R; anything else is "not applicable". */
+    isArPostable(tx) {
+        return String(tx?.mapping || '').trim().toLowerCase() === 'tuition';
+    }
+
+    renderArPostingChipHtml(info, tx, { long = false } = {}) {
+        if (!info) {
+            return `<span class="ar-post-chip is-pending" title="Checking Finance A/R…">…</span>`;
+        }
+        if (info.unavailable) {
+            return `<span class="ar-post-chip is-unknown" title="Finance A/R could not be reached">${long ? 'Unknown (A/R unavailable)' : '?'}</span>`;
+        }
+        if (info.posted) {
+            const ws = String(info.workspace || '').toUpperCase();
+            const how = info.kind === 'migrated' ? 'migrated history' : info.kind === 'copied' ? 'copied receipt' : 'Live Sync';
+            const label = long ? `Posted in ${ws} A/R (${how})` : `${ws} ✓`;
+            const title = `Posted in ${ws} A/R as ${how}${info.statement_path ? '. Click to open the A/R statement.' : ''}`;
+            return info.statement_path
+                ? `<button type="button" class="ar-post-chip is-posted" data-ar-open="${escapeHTML(info.statement_path)}" title="${escapeHTML(title)}">${escapeHTML(label)}</button>`
+                : `<span class="ar-post-chip is-posted" title="${escapeHTML(title)}">${escapeHTML(label)}</span>`;
+        }
+        if (tx && !this.isArPostable(tx)) {
+            return `<span class="ar-post-chip is-na" title="Only Tuition payments are posted to Finance A/R">${long ? 'Not applicable (not Tuition)' : '—'}</span>`;
+        }
+        if (tx && !tx.is_settled) {
+            return `<span class="ar-post-chip is-na" title="Posted to A/R after Fawry settles it">${long ? 'Not posted (waiting for settlement)' : 'Unsettled'}</span>`;
+        }
+        const note = info.uncertain ? ' (one A/R module could not be checked)' : '';
+        return `<span class="ar-post-chip is-unposted" title="Not posted in Finance A/R yet${escapeHTML(note)}. Post it from A/R → Bulk Operations → Fawry Live Sync.">${long ? `Not posted yet${escapeHTML(note)}` : 'Not posted'}</span>`;
+    }
+
     formatAr360BalanceLabel(entry) {
         const cur = String(entry?.currency || 'EGP').toUpperCase();
         const bal = Number(entry?.balance || 0);
@@ -2684,9 +2766,10 @@ class App {
 
     async loadTransactions() {
         this.renderFilterChips('transactions');
+        document.getElementById('transactions-table')?.classList.toggle('hide-ar-col', !this.hasArAccess());
         const requestId = (this.txRequestId = (this.txRequestId || 0) + 1);
         const tbody = document.getElementById('transactions-body');
-        tbody.innerHTML = Array(5).fill('<tr class="skeleton-row">' + '<td><div class="skeleton-cell" style="width:80%"></div></td>'.repeat(11) + '</tr>').join('');
+        tbody.innerHTML = Array(5).fill('<tr class="skeleton-row">' + '<td><div class="skeleton-cell" style="width:80%"></div></td>'.repeat(12) + '</tr>').join('');
 
         const filterKey = this.getTransactionsFilterKey();
         const reuseCount = this.currentPage > 1 && this._txCountCache?.key === filterKey && typeof this._txCountCache.count === 'number'
@@ -2748,7 +2831,7 @@ class App {
         }
 
         if (error) {
-            tbody.innerHTML = `<tr><td colspan="11" style="color: var(--danger);">${escapeHTML(error.message)}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="12" style="color: var(--danger);">${escapeHTML(error.message)}</td></tr>`;
             return;
         }
 
@@ -2756,7 +2839,7 @@ class App {
             if (elPageAmt) elPageAmt.textContent = 'EGP 0.00';
             if (elHealth) elHealth.textContent = '0 Valid';
             this.currentPageTransactions = [];
-            tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><i data-lucide="inbox" style="width:48px;height:48px;opacity:0.5;"></i><h3>No transactions found</h3><p>Try adjusting your filters or go to Import CSV to add data.</p></div></td></tr>';
+            tbody.innerHTML = '<tr><td colspan="12"><div class="empty-state"><i data-lucide="inbox" style="width:48px;height:48px;opacity:0.5;"></i><h3>No transactions found</h3><p>Try adjusting your filters or go to Import CSV to add data.</p></div></td></tr>';
             this.updateTxBulkSelectionUI();
             renderIcons(tbody);
             return;
@@ -2821,13 +2904,22 @@ class App {
                         </div>
                     </td>
                     <td>${t.is_settled ? '<span class="badge" style="background:#3b82f6;color:white;padding:0.2rem 0.4rem;font-size:0.7rem;">Yes</span>' : '<span style="color:var(--text-muted);font-size:0.8rem;">No</span>'}</td>
+                    <td class="tx-ar-col" data-ar-post-ref="${escapeHTML(refVal)}">${this.hasArAccess() ? this.renderArPostingChipHtml(this.getCachedArPosting(refVal), t) : ''}</td>
                 </tr>
             `;
         }).join('');
 
+        void this.loadArPostingForRows(data, requestId);
+
         if (!tbody.dataset.delegatedBound) {
             tbody.dataset.delegatedBound = '1';
             tbody.addEventListener('click', (e) => {
+                const arOpen = e.target.closest('[data-ar-open]');
+                if (arOpen) {
+                    e.stopPropagation();
+                    this.switchToArApp(arOpen.getAttribute('data-ar-open'));
+                    return;
+                }
                 const copyBtn = e.target.closest('[data-copy-text]');
                 if (copyBtn) {
                     e.stopPropagation();
@@ -3402,6 +3494,7 @@ class App {
                     <div>Merchant: <strong>${escapeHTML(tx.merchant_name || '-')}</strong></div>
                     <div>Settlement Batch: <strong>${escapeHTML(tx.settlement_batch || '-')}</strong></div>
                     <div>ERP Batch: <strong>${escapeHTML(tx.erp_batch_number || '-')}</strong></div>
+                    ${this.hasArAccess() ? `<div style="grid-column: 1 / -1;">Finance A/R: <span id="tx-detail-ar-posting" data-ar-post-ref="${escapeHTML(String(tx.reference_number || '').trim())}">${this.renderArPostingChipHtml(this.getCachedArPosting(String(tx.reference_number || '').trim()), tx, { long: true })}</span></div>` : ''}
                     ${multiItemSummaryHtml}
                 </div>
             </div>
@@ -3476,6 +3569,18 @@ class App {
 
         if (document.getElementById('tx-detail-ar-360')) {
             this.mountStudentAr360('tx-detail-ar-360', tx.student_id, { compact: true });
+        }
+        const postingEl = document.getElementById('tx-detail-ar-posting');
+        if (postingEl) {
+            const ref = String(tx.reference_number || '').trim();
+            void this.fetchArPostingStatus([ref]).then(() => {
+                const live = document.getElementById('tx-detail-ar-posting');
+                if (!live || live.dataset.arPostRef !== ref) return;
+                live.innerHTML = this.renderArPostingChipHtml(this.getCachedArPosting(ref), tx, { long: true });
+                live.querySelector('[data-ar-open]')?.addEventListener('click', (ev) => {
+                    this.switchToArApp(ev.currentTarget.getAttribute('data-ar-open'));
+                });
+            });
         }
     }
 

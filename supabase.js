@@ -378,6 +378,20 @@ export const supabase = {
       return { data: res._raw || { available: false }, error: null };
     },
 
+    /** Is each Fawry (and BM) reference posted in Finance A/R? Up to 200 at a time. */
+    async getPostingStatus(fawryRefs = [], bmRefs = []) {
+      const res = await apiFetch('/api/ar-payments-status', { action: 'posting-status', fawry_refs: fawryRefs, bm_refs: bmRefs });
+      if (res.error) return { data: { available: false, error: res.error.message }, error: res.error };
+      return { data: res._raw || { available: false }, error: null };
+    },
+
+    /** Per A/R module: payments waiting to be posted and the last automatic daily check. */
+    async getPaymentsSummary() {
+      const res = await apiFetch('/api/ar-payments-status', { action: 'summary' });
+      if (res.error) return { data: { available: false, error: res.error.message }, error: res.error };
+      return { data: res._raw || { available: false }, error: null };
+    },
+
     /** Admin Student Data Sync, run by Finance A/R: action is 'check', 'review' or 'apply'. */
     async studentSync(action, workspace = 'all', confirm = false) {
       const res = await apiFetch('/api/ar-student-sync', { action, workspace, confirm: confirm === true });

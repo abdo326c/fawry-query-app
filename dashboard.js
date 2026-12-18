@@ -1611,6 +1611,7 @@ class DashboardMixin {
     async loadMorningChecklist() {
         const container = document.getElementById('dashboard-morning-checklist');
         if (!container || typeof supabase.rpc !== 'function') return null;
+        void this.loadArChecklist();
         try {
             const { data, error } = await supabase.rpc('get_operational_checklist');
             if (error || !data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -1665,7 +1666,118 @@ class DashboardMixin {
         }
     }
 
+    /**
+     * Finance A/R pills: payments still to post (all A/R modules the user can see)
+     * and the last automatic daily check. Loaded on their own, so a slow A/R never
+     * holds up the rest of the checklist.
+     */
+    async loadArChecklist() {
+        const container = document.getElementById('dashboard-morning-checklist');
+        const pills = ['ar_unposted', 'ar_daily_check']
+            .map(a => container?.querySelector(`[data-checklist-action="${a}"]`))
+            .filter(Boolean);
+        const hasAr = typeof this.hasArAccess === 'function' && this.hasArAccess();
+        pills.forEach(p => p.classList.toggle('hidden', !hasAr));
+        if (!hasAr || pills.length === 0) return null;
+
+        const setPill = (action, stateClass, valueText, titleText) => {
+            const pill = container.querySelector(`[data-checklist-action="${action}"]`);
+            if (!pill) return;
+            pill.classList.remove('is-loading', 'is-ok', 'is-warn', 'is-alert', 'is-ready');
+            if (stateClass) pill.classList.add(stateClass);
+            if (titleText) pill.title = titleText;
+            const valEl = pill.querySelector('.checklist-value');
+            if (valEl) valEl.textContent = valueText;
+        };
+
+        let data;
+        try {
+            ({ data } = await supabase.ar.getPaymentsSummary());
+        } catch (_e) {
+            data = null;
+        }
+        if (!data?.available || !data.modules) {
+            const why = data?.error || 'Finance A/R could not be reached.';
+            setPill('ar_unposted', null, 'A/R offline', why);
+            setPill('ar_daily_check', null, 'A/R offline', why);
+            this._lastArChecklist = null;
+            return null;
+        }
+        this._lastArChecklist = data;
+
+        const modules = Object.values(data.modules);
+        let fawry = 0;
+        let bm = 0;
+        let fawryEgp = 0;
+        const parts = [];
+        let worstWs = null;
+        let worstCount = -1;
+        for (const m of modules) {
+            if (m.error) {
+                parts.push(`${String(m.workspace).toUpperCase()}: could not be read`);
+                continue;
+            }
+            const f = Number(m.unposted_fawry_count || 0);
+            const b = Number(m.unposted_bm_count || 0);
+            fawry += f;
+            bm += b;
+            fawryEgp += Number(m.unposted_fawry_amount_egp || 0);
+            parts.push(`${String(m.workspace).toUpperCase()}: ${f} Fawry, ${b} BM`);
+            if (f + b > worstCount) { worstCount = f + b; worstWs = m.workspace; }
+        }
+        this._arChecklistWs = worstWs;
+        const total = fawry + bm;
+        const anyError = modules.some(m => m.error);
+        setPill(
+            'ar_unposted',
+            total > 0 ? 'is-warn' : (anyError ? null : 'is-ok'),
+            total > 0 ? `${total.toLocaleString()} to post${fawryEgp > 0 ? ` (EGP ${formatMoney(fawryEgp)})` : ''}` : (anyError ? 'Partly unknown' : 'All posted ✓'),
+            `Not yet posted in Finance A/R. ${parts.join(' · ')}. Click to open A/R Fawry Live Sync.`
+        );
+
+        // Daily check: the worst result across modules; a check that could not run counts as worst.
+        const runs = modules.map(m => ({ ws: m.workspace, run: m.daily_check })).filter(x => x.run);
+        if (runs.length === 0) {
+            setPill('ar_daily_check', null, 'Not run yet', 'No automatic Fawry vs A/R check has been recorded.');
+            return data;
+        }
+        const failed = runs.find(x => x.run.error);
+        const gaps = runs.filter(x => !x.run.error && !x.run.ok);
+        const newest = runs.map(x => x.run.run_at).sort().pop();
+        const when = newest ? new Date(newest) : null;
+        const whenText = when && !Number.isNaN(when.getTime())
+            ? when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+            : '';
+        const staleMs = when ? Date.now() - when.getTime() : 0;
+        const stale = staleMs > 36 * 3600 * 1000;
+        if (failed) {
+            this._arCheckWs = failed.ws;
+            setPill('ar_daily_check', 'is-alert', 'Could not run', `The last automatic check (${whenText}) could not run. Click to open A/R Reconciliation.`);
+        } else if (gaps.length) {
+            this._arCheckWs = gaps[0].ws;
+            const n = gaps.reduce((s, x) => s + Number(x.run.unposted_count || 0) + Number(x.run.bm_unposted_count || 0), 0);
+            const days = gaps.reduce((s, x) => s + Number(x.run.unposted_day_count || 0), 0);
+            setPill('ar_daily_check', 'is-alert', n > 0 ? `${n} gap(s)` : 'Needs attention',
+                `Last automatic check (${whenText}): ${n} payment(s) not posted on ${days} day(s). Click to open A/R Reconciliation.`);
+        } else {
+            this._arCheckWs = runs[0].ws;
+            setPill('ar_daily_check', stale ? 'is-warn' : 'is-ok', stale ? 'Out of date' : 'Clean ✓',
+                stale ? `The last automatic check ran ${whenText}; it should run every morning.` : `Last automatic check (${whenText}): everything posted.`);
+        }
+        return data;
+    }
+
     handleChecklistAction(action) {
+        if (action === 'ar_unposted') {
+            const ws = this._arChecklistWs ? `&workspace=${encodeURIComponent(this._arChecklistWs)}` : '';
+            this.switchToArApp(`/bulk?tab=fawry-sync${ws}`);
+            return;
+        }
+        if (action === 'ar_daily_check') {
+            const ws = this._arCheckWs ? `?workspace=${encodeURIComponent(this._arCheckWs)}` : '';
+            this.switchToArApp(`/reconciliation${ws}`);
+            return;
+        }
         if (action === 'invalid_ids') {
             const d = this._lastChecklistData || {};
             if (Number(d.unresolved_fawry_count || 0) === 0 && Number(d.unresolved_foreign_count || 0) > 0) {
