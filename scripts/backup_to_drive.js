@@ -62,6 +62,8 @@ export const BACKUP_TABLES = [
     { table: 'transactions_archive', file: 'transactions_archive.jsonl', key: ['id'], optional: true },
     { table: 'foreign_transactions', file: 'foreign_transactions.json', key: ['id'], optional: true },
     { table: 'manual_fixes', file: 'manual_fixes.json', key: ['id'] },
+    { table: 'notifications', file: 'notifications.json', key: ['id'], optional: true },
+    { table: 'notification_reads', file: 'notification_reads.json', key: ['email'], optional: true },
     { table: 'audit_logs', file: 'audit_logs_full.jsonl', key: ['id'] }
 ];
 

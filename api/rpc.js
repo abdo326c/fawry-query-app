@@ -15,6 +15,7 @@ import {
   resolveStudentLevelsBatch,
   roleLevel
 } from './_lib/rbac.js';
+import { ensureNotificationsSchema, notificationStatement } from './_lib/notifications.js';
 
 /** Most elements any array argument of an RPC may have (413 above). */
 export const MAX_RPC_ARRAY = 5000;
@@ -798,7 +799,21 @@ export default async function handler(req, res) {
           }
           : null;
 
+        await ensureNotificationsSchema(db);
         await withDbWriteRetry(() => db.batch([
+          notificationStatement({
+            source: 'payments',
+            category: 'period',
+            severity: isClosed ? 'info' : 'warning',
+            audience: 'all',
+            title: isClosed ? `Accounting period ${periodMonth} closed` : `Accounting period ${periodMonth} reopened`,
+            body: isClosed
+              ? `Payments dated in ${periodMonth} can no longer be changed.${notes ? ` Note: ${notes}` : ''}`
+              : `Reason: ${notes}`,
+            linkApp: 'payments',
+            linkPath: '#users',
+            actor: user.email
+          }),
           {
             sql: `INSERT INTO closed_periods (period_month, is_closed, closed_by, closed_at, reopened_by, reopened_at, notes, updated_at)
                   VALUES (?, ?, CASE WHEN ? = 1 THEN ? ELSE NULL END, CASE WHEN ? = 1 THEN datetime('now') ELSE NULL END,

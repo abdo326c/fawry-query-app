@@ -365,6 +365,19 @@ export const supabase = {
     return Promise.resolve('ok');
   },
 
+  /** Shared notification center (also shown in Finance A/R). */
+  notifications: {
+    async list({ limit = 20, beforeId = null } = {}) {
+      const res = await apiFetch('/api/notifications', { action: 'list', limit, before_id: beforeId });
+      if (res.error) return { data: null, error: res.error };
+      return { data: res._raw || null, error: null };
+    },
+    async markSeen(upToId) {
+      const res = await apiFetch('/api/notifications', { action: 'mark-seen', up_to_id: upToId });
+      return { data: res._raw || null, error: res.error };
+    }
+  },
+
   ar: {
     async getStudent360(studentId) {
       const sid = String(studentId || '').trim();

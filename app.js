@@ -46,6 +46,7 @@ import {
     Toast
 } from './app-utils.js';
 import { applyDashboardMixin } from './dashboard.js';
+import { applyNotificationsMixin } from './notifications-ui.js';
 import { applyAutoMatcherMixin } from './auto-matcher.js';
 import { applyErpExportMixin } from './erp-export.js';
 import { applyAdminAuditMixin } from './admin-audit.js';
@@ -267,6 +268,7 @@ class App {
                 document.getElementById('user-profile-section').style.display = 'none';
                 const switchBtn = document.getElementById('btn-switch-to-ar');
                 if (switchBtn) switchBtn.style.display = 'none';
+                this.stopNotifications?.();
                 if (this.realtimeChannel) {
                     supabase.removeChannel(this.realtimeChannel);
                     this.realtimeChannel = null;
@@ -753,6 +755,7 @@ class App {
         }
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
+        this.startNotifications();
     }
 
     hasArAccess() {
@@ -1434,6 +1437,7 @@ class App {
         const navigateFromLocation = () => {
             const { tab: hashTab, params } = this.parseHashRoute();
             if (!hashTab) return;
+            if (this.openSpecialRoute(hashTab)) return;
             if (params) this.applyRouteParams(hashTab, params);
             const targetLink = this.findNavLinkForTab(hashTab);
             if (targetLink && targetLink.style.display !== 'none' && !targetLink.classList.contains('active')) {
@@ -1579,6 +1583,18 @@ class App {
             .find(link => link.getAttribute('data-tab') === id) || null;
     }
 
+    /** Routes that open a dialog rather than a tab (used by notification links). */
+    openSpecialRoute(tab) {
+        if (tab !== 'import-history') return false;
+        const txLink = this.findNavLinkForTab('transactions');
+        if (txLink && !txLink.classList.contains('active')) {
+            this._suppressHistoryPush = true;
+            try { txLink.click(); } finally { this._suppressHistoryPush = false; }
+        }
+        document.getElementById('btn-show-history')?.click();
+        return true;
+    }
+
     restoreActiveTabFromUrl() {
         let desiredTab = '';
         let routeParams = null;
@@ -1593,6 +1609,7 @@ class App {
         if (desiredTab && routeParams) {
             this.applyRouteParams(desiredTab, routeParams);
         }
+        if (this.openSpecialRoute(desiredTab)) return true;
         if (!desiredTab || desiredTab === 'transactions') return false;
         const targetLink = this.findNavLinkForTab(desiredTab);
         if (targetLink && targetLink.style.display !== 'none') {
@@ -4279,6 +4296,7 @@ class App {
 }
 
 applyDashboardMixin(App);
+applyNotificationsMixin(App);
 applyAutoMatcherMixin(App);
 applyErpExportMixin(App);
 applyAdminAuditMixin(App);

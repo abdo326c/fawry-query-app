@@ -508,3 +508,58 @@ BEFORE DELETE ON transactions_archive
 BEGIN
   SELECT RAISE(ABORT, 'Archived transactions cannot be deleted.');
 END;
+
+-- 16. Shared notification center (Student Payments + Finance A/R). Same definitions as
+--     api/_lib/notifications.js, which also creates them on first use.
+CREATE TABLE IF NOT EXISTS notifications (
+ id          INTEGER PRIMARY KEY AUTOINCREMENT,
+ created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+ source      TEXT NOT NULL,
+ category    TEXT NOT NULL,
+ severity    TEXT NOT NULL DEFAULT 'info',
+ audience    TEXT NOT NULL DEFAULT 'all',
+ title       TEXT NOT NULL,
+ body        TEXT,
+ link_app    TEXT,
+ link_path   TEXT,
+ actor       TEXT,
+ dedupe_key  TEXT UNIQUE
+  );
+
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(id DESC);
+
+CREATE TABLE IF NOT EXISTS notification_reads (
+ email         TEXT PRIMARY KEY,
+ last_seen_id  INTEGER NOT NULL DEFAULT 0,
+ updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+CREATE TRIGGER IF NOT EXISTS trg_import_batches_notify_ins
+AFTER INSERT ON import_batches
+WHEN NEW.status IN ('success', 'partial', 'failed')
+BEGIN
+  INSERT OR IGNORE INTO notifications (source, category, severity, audience, title, body, link_app, link_path, actor, dedupe_key)
+  SELECT 'payments', 'import',
+         CASE NEW.status WHEN 'failed' THEN 'error' WHEN 'partial' THEN 'warning' ELSE 'info' END,
+         'all',
+         CASE NEW.status WHEN 'failed' THEN 'Import failed: ' WHEN 'partial' THEN 'Import partly saved: ' ELSE 'New Fawry import: ' END
+           || COALESCE(NEW.file_name, 'file'),
+         COALESCE(NEW.records_inserted, 0) || ' of ' || COALESCE(NEW.records_processed, 0) || ' record(s) saved.',
+         'payments', '#import-history', NEW.user_email, 'import:' || NEW.id
+  WHERE NEW.status <> 'success' OR (CASE WHEN json_valid(NEW.details) THEN json_extract(NEW.details, '$.type') END) = 'transactions';
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_import_batches_notify_upd
+AFTER UPDATE OF status ON import_batches
+WHEN NEW.status IN ('success', 'partial', 'failed') AND COALESCE(OLD.status, '') <> NEW.status
+BEGIN
+  INSERT OR IGNORE INTO notifications (source, category, severity, audience, title, body, link_app, link_path, actor, dedupe_key)
+  SELECT 'payments', 'import',
+         CASE NEW.status WHEN 'failed' THEN 'error' WHEN 'partial' THEN 'warning' ELSE 'info' END,
+         'all',
+         CASE NEW.status WHEN 'failed' THEN 'Import failed: ' WHEN 'partial' THEN 'Import partly saved: ' ELSE 'New Fawry import: ' END
+           || COALESCE(NEW.file_name, 'file'),
+         COALESCE(NEW.records_inserted, 0) || ' of ' || COALESCE(NEW.records_processed, 0) || ' record(s) saved.',
+         'payments', '#import-history', NEW.user_email, 'import:' || NEW.id
+  WHERE NEW.status <> 'success' OR (CASE WHEN json_valid(NEW.details) THEN json_extract(NEW.details, '$.type') END) = 'transactions';
+END;

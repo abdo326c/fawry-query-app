@@ -27,6 +27,7 @@ import {
   TABLE_JSON_COLS,
   VALID_APP_ROLES
 } from './_lib/rbac.js';
+import { ensureNotificationsSchema } from './_lib/notifications.js';
 
 /** Most rows one select returns (also clamps limit/range). Clients page with fetchAll (≤ 4000). */
 export const MAX_SELECT_ROWS = 5000;
@@ -545,6 +546,10 @@ export default async function handler(req, res) {
     assertTableAccess(user, table, operation);
     if (table === 'user_roles') {
       await ensureAppRoleColumns(db);
+    }
+    if (table === 'import_batches' && operation !== 'select') {
+      // Installs the triggers that turn finished imports into notifications.
+      await ensureNotificationsSchema(db);
     }
 
     if (operation === 'select') {

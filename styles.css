@@ -2600,3 +2600,85 @@ button.ar-post-chip.is-posted:hover { background: rgba(16, 185, 129, 0.24); }
 }
 
 .ar-post-chip.is-unknown { border-color: var(--border-color); border-style: dashed; }
+
+/* Shared notification center (bell + panel) */
+.notif-bell { position: relative; }
+.notif-badge {
+    position: absolute;
+    top: -4px;
+    right: -5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--danger, #ef4444);
+    color: #fff;
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+}
+.notif-panel {
+    position: fixed;
+    top: 62px;
+    right: 20px;
+    width: 380px;
+    max-width: calc(100vw - 24px);
+    max-height: min(560px, calc(100vh - 90px));
+    display: flex;
+    flex-direction: column;
+    z-index: 950;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.notif-panel.hidden { display: none; }
+.notif-panel-header {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0.8rem 1rem 0.6rem;
+    border-bottom: 1px solid var(--border-color);
+}
+.notif-panel-sub { font-size: 0.72rem; color: var(--text-muted); }
+.notif-list { overflow-y: auto; flex: 1; padding: 0.35rem; }
+.notif-empty { padding: 1.4rem 1rem; text-align: center; font-size: 0.82rem; color: var(--text-muted); }
+.notif-item {
+    display: flex;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0.6rem 0.65rem;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+button.notif-item { cursor: pointer; }
+button.notif-item:hover, button.notif-item:focus-visible { background: var(--bg-subtle); }
+.notif-item.is-unread { background: rgba(56, 189, 248, 0.07); }
+.notif-icon { flex: 0 0 auto; margin-top: 1px; }
+.notif-icon i, .notif-icon svg { width: 16px; height: 16px; }
+.notif-item.is-error .notif-icon { color: #ef4444; }
+.notif-item.is-warning .notif-icon { color: #f59e0b; }
+.notif-item.is-success .notif-icon { color: #10b981; }
+.notif-item.is-info .notif-icon { color: #38bdf8; }
+.notif-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.notif-title { font-size: 0.84rem; font-weight: 600; }
+.notif-item.is-unread .notif-title::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 6px 2px 0;
+    border-radius: 50%;
+    background: #38bdf8;
+    vertical-align: middle;
+}
+.notif-body { font-size: 0.78rem; color: var(--text-secondary, var(--text-muted)); overflow-wrap: anywhere; }
+.notif-meta { font-size: 0.7rem; color: var(--text-muted); }
+.notif-panel-footer { padding: 0.45rem; display: flex; justify-content: center; border-top: 1px solid var(--border-color); }
+.notif-panel-footer:has(.hidden:only-child) { display: none; }

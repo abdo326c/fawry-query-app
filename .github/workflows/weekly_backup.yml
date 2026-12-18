@@ -78,3 +78,13 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "The scheduled run failed ($DETAIL): $RUN_URL"
           fi
+
+      - name: Add a notification in both apps (scheduled runs)
+        if: failure() && github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          TITLE: 'Scheduled job failed: Weekly backup'
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/notify_job_failure.mjs
