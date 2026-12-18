@@ -165,6 +165,43 @@ export function saveFxStore(store, storage = typeof localStorage !== 'undefined'
 /**
  * Extracts USD -> EGP numeric rate from supported JSON FX API payloads.
  */
+// A public feed (or a hijacked package behind it) must not be able to store any rate it likes:
+// these values price every USD bank deposit.
+export const FX_RATE_MIN = 1;
+export const FX_RATE_MAX = 1000;
+// Largest day-to-day move accepted automatically. A real jump beyond this (a devaluation) is
+// entered as a manual rate.
+export const FX_MAX_DAILY_CHANGE = 0.10;
+
+/**
+ * True when `rate` is a usable USD -> EGP rate: finite, within FX_RATE_MIN..FX_RATE_MAX, and, when
+ * a recent `referenceRate` is known, within FX_MAX_DAILY_CHANGE of it.
+ */
+export function isPlausibleUsdEgpRate(rate, referenceRate = null) {
+    const r = Number(rate);
+    if (!Number.isFinite(r) || r < FX_RATE_MIN || r > FX_RATE_MAX) return false;
+    const ref = Number(referenceRate);
+    if (Number.isFinite(ref) && ref > 0) {
+        return Math.abs(r - ref) / ref <= FX_MAX_DAILY_CHANGE;
+    }
+    return true;
+}
+
+/** The most recent known rate on or before `dateStr`, within `maxAgeDays` (for the daily-change check). */
+export function recentReferenceRate(store, dateStr, maxAgeDays = 7) {
+    const ratesByDate = store?.ratesByDate || {};
+    const target = toDateOnly(dateStr);
+    if (!target) return null;
+    const limit = toDateOnly(new Date(Date.parse(`${target}T00:00:00Z`) - maxAgeDays * 86400000));
+    const recent = Object.keys(ratesByDate)
+        .filter(d => d < target && d >= limit && ratesByDate[d]?.rate > 0)
+        .sort();
+    if (recent.length) return Number(ratesByDate[recent[recent.length - 1]].rate);
+    const latest = store?.latest;
+    if (latest?.rate > 0 && latest.date && latest.date >= limit && latest.date <= target) return Number(latest.rate);
+    return null;
+}
+
 export function extractUsdEgpFromPayload(data) {
     if (!data || typeof data !== 'object') return null;
     const raw = data?.usd?.egp ?? data?.USD?.EGP ?? data?.rates?.EGP ?? data?.rates?.egp;
@@ -192,7 +229,7 @@ async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = 4500) {
  * Fetches USD -> EGP exchange rate from CORS-friendly public FX feeds
  * for a given 'YYYY-MM-DD' date or 'latest'. Returns null when unavailable.
  */
-export async function fetchUsdToEgpRateForDate(dateOrLatest = 'latest', fetchImpl = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null, todayStr = toDateOnly(new Date())) {
+export async function fetchUsdToEgpRateForDate(dateOrLatest = 'latest', fetchImpl = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null, todayStr = toDateOnly(new Date()), { referenceRate = null } = {}) {
     const isLatestReq = !dateOrLatest || dateOrLatest === 'latest';
     const targetDate = isLatestReq ? null : toDateOnly(dateOrLatest);
     if (!isLatestReq && !targetDate) return null;
@@ -216,7 +253,8 @@ export async function fetchUsdToEgpRateForDate(dateOrLatest = 'latest', fetchImp
     for (const c of candidates) {
         const payload = await fetchJsonWithTimeout(c.url, fetchImpl);
         const rate = extractUsdEgpFromPayload(payload);
-        if (rate) {
+        // An implausible value from one feed is skipped; the next feed may still be right.
+        if (rate && isPlausibleUsdEgpRate(rate, referenceRate)) {
             const payloadDate = toDateOnly(payload?.date) || targetDate || todayStr || '';
             return {
                 rate,
@@ -399,7 +437,9 @@ export async function syncMissingFxRates(dates = [], store, { fetchImpl = typeof
         : isRateStaleForEgyptNoon(targetStore.latest, validNow);
     const shouldRefreshLatest = forceLatest || (!isLatestManualToday && staleForSchedule);
     if (shouldRefreshLatest) {
-        const latestRes = await fetchUsdToEgpRateForDate('latest', fetchImpl, effectiveTodayStr);
+        const latestRes = await fetchUsdToEgpRateForDate('latest', fetchImpl, effectiveTodayStr, {
+            referenceRate: recentReferenceRate(targetStore, effectiveTodayStr)
+        });
         if (latestRes && latestRes.rate > 0) {
             const latestDate = effectiveTodayStr || latestRes.date;
             const fetchTimestampIso = validNow.toISOString();

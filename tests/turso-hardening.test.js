@@ -9,7 +9,7 @@ import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vi
 import { createClient } from '@libsql/client';
 import { setDbClient } from '../api/_lib/db.js';
 import { getJwtSecret, hashPassword, TOKEN_TTL_SECONDS } from '../api/_lib/auth.js';
-import authHandler, { LOGIN_MAX_FAILURES_PER_EMAIL, LOGIN_MAX_FAILURES_PER_IP } from '../api/auth.js';
+import authHandler, { LOGIN_MAX_FAILURES_PER_ACCOUNT, LOGIN_MAX_FAILURES_PER_EMAIL, LOGIN_MAX_FAILURES_PER_IP } from '../api/auth.js';
 import queryHandler, { MAX_SELECT_ROWS, parseInList } from '../api/query.js';
 import rpcHandler from '../api/rpc.js';
 
@@ -221,14 +221,34 @@ describe('Security hardening', () => {
   });
 
   // ---------------------------------------------------------------- 3. login throttling
-  test('5 failed logins for one email lock it (429 + Retry-After), even for the right password', async () => {
+  test('5 failed logins for one email from one IP lock that pair (429 + Retry-After), even for the right password', async () => {
     await makeUser('lock@nu.edu.eg', 'LockPass123!', 'viewer');
     for (let i = 0; i < LOGIN_MAX_FAILURES_PER_EMAIL; i++) {
-      expect((await login('lock@nu.edu.eg', 'wrong-password')).status).toBe(401);
+      expect((await login('lock@nu.edu.eg', 'wrong-password', '198.51.100.5')).status).toBe(401);
     }
-    const locked = await login('lock@nu.edu.eg', 'LockPass123!');
+    const locked = await login('lock@nu.edu.eg', 'LockPass123!', '198.51.100.5');
     expect(locked.status).toBe(429);
     expect(Number(locked.headers['retry-after'])).toBeGreaterThan(0);
+    // A stranger's failed guesses elsewhere cannot lock the owner out
+    expect((await login('lock@nu.edu.eg', 'LockPass123!', '198.51.100.6')).status).toBe(200);
+  });
+
+  test(`one email is locked everywhere only after ${LOGIN_MAX_FAILURES_PER_ACCOUNT} failures across IPs`, async () => {
+    await makeUser('spread@nu.edu.eg', 'SpreadPass123!', 'viewer');
+    for (let i = 0; i < LOGIN_MAX_FAILURES_PER_ACCOUNT; i++) {
+      expect((await login('spread@nu.edu.eg', 'wrong-password')).status).toBe(401);
+    }
+    expect((await login('spread@nu.edu.eg', 'SpreadPass123!')).status).toBe(429);
+  });
+
+  test('parallel guesses are all counted (no read-then-write race)', async () => {
+    await makeUser('burst@nu.edu.eg', 'BurstPass123!', 'viewer');
+    const results = await Promise.all(Array.from({ length: 12 }, () => login('burst@nu.edu.eg', 'wrong-password', '198.51.100.7')));
+    const row = (await db.execute({ sql: 'SELECT count FROM login_attempts WHERE key = ?', args: ['pair:burst@nu.edu.eg|198.51.100.7'] })).rows[0];
+    expect(Number(row.count)).toBe(12);
+    // Only the first 5 were even checked; the rest were refused before the password check
+    expect(results.filter(r => r.status === 401)).toHaveLength(LOGIN_MAX_FAILURES_PER_EMAIL);
+    expect(results.filter(r => r.status === 429)).toHaveLength(12 - LOGIN_MAX_FAILURES_PER_EMAIL);
   });
 
   test('a successful login resets the email counter', async () => {

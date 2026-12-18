@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { getDb, readJsonBody, sendJson, sendServerError, withDbRetry } from './_lib/db.js';
 import {
   APP_ROLES,
+  appRolesOf,
   buildSessionCookie,
   bumpTokenVersion,
   clearRoleCache,
@@ -16,18 +17,27 @@ import {
   isLegacyBcryptHash,
   PRIMARY_ADMIN_EMAIL,
   resolveEffectiveAppRoles,
+  userManagementDenial,
   VALID_ROLES,
-  verifyPassword,
-  verifySsoTicket
+  verifyPassword
 } from './_lib/auth.js';
 import { roleLevel } from './_lib/rbac.js';
 
-// Login throttling: failed attempts per email and per client IP in a sliding 15-minute window.
+// Login throttling in a 15-minute window. Every attempt is counted atomically before the
+// password is checked (so a burst of parallel guesses cannot slip through), and a successful
+// sign-in gives its slot back. Limits:
+//   - one email from one IP: 5 (the usual "wrong password" lock; a stranger elsewhere cannot
+//     use it to lock someone out)
+//   - one IP across all emails: 20
+//   - one email across all IPs: 50 (slows distributed guessing without letting 5 tries lock
+//     an admin out)
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_MAX_FAILURES_PER_EMAIL = 5;
 export const LOGIN_MAX_FAILURES_PER_IP = 20;
+export const LOGIN_MAX_FAILURES_PER_ACCOUNT = 50;
 export const RESET_MAX_PER_EMAIL = 3;
 export const RESET_MAX_PER_IP = 10;
+export const SSO_MAX_PER_IP = 200;
 
 const ssoTableEnsuredDbs = new WeakSet();
 const resetTableEnsuredDbs = new WeakSet();
@@ -61,17 +71,26 @@ async function ensurePasswordResetTable(db) {
   resetTableEnsuredDbs.add(db);
 }
 
-function resolveFawryAppBaseUrl(req) {
+export const DEFAULT_FAWRY_APP_URL = 'https://fawry-query-app.vercel.app';
+
+/**
+ * Address used in password reset emails. Only server configuration counts: building it from the
+ * request (Origin / Host headers) would let anyone send a genuine reset email whose link points
+ * at their own site.
+ */
+export function resolveFawryAppBaseUrl() {
   const envUrl = String(process.env.FAWRY_APP_URL || '').trim().replace(/\/+$/, '');
-  if (envUrl) return envUrl;
-  const origin = String(req?.headers?.origin || '').trim().replace(/\/+$/, '');
-  if (origin && /^https?:\/\//i.test(origin)) return origin;
-  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim();
-  if (host) {
-    const proto = String(req?.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
-    return `${proto}://${host}`;
-  }
-  return 'https://fawry-query-app.vercel.app';
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(envUrl)) return envUrl;
+  return DEFAULT_FAWRY_APP_URL;
+}
+
+function escapeEmailHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function isResetEmailConfigured() {
@@ -82,6 +101,7 @@ function isResetEmailConfigured() {
 }
 
 async function sendResetEmail({ to, resetUrl }) {
+  const safeUrl = escapeEmailHtml(resetUrl);
   const subject = 'Reset your NU Finance password';
   const text = [
     'Hello,',
@@ -96,9 +116,9 @@ async function sendResetEmail({ to, resetUrl }) {
     '<div style="font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #1e293b;">',
     '<h2 style="margin: 0 0 12px; color: #0f172a;">Reset your NU Finance password</h2>',
     '<p style="margin: 0 0 16px; line-height: 1.5;">We received a request to reset your password for your NU Finance account (Student Payments Database &amp; Finance A/R).</p>',
-    `<p style="margin: 24px 0;"><a href="${resetUrl}" style="display: inline-block; background: #ea580c; color: #ffffff; text-decoration: none; font-weight: 600; padding: 12px 22px; border-radius: 8px;">Reset Password</a></p>`,
+    `<p style="margin: 24px 0;"><a href="${safeUrl}" style="display: inline-block; background: #ea580c; color: #ffffff; text-decoration: none; font-weight: 600; padding: 12px 22px; border-radius: 8px;">Reset Password</a></p>`,
     '<p style="margin: 0 0 10px; font-size: 13px; color: #475569;">This link expires in <strong>15 minutes</strong> and can only be used once. All active sessions will be signed out after resetting.</p>',
-    `<p style="margin: 0; font-size: 12px; color: #64748b;">If the button does not work, copy and paste this link into your browser:<br/><span style="word-break: break-all;">${resetUrl}</span></p>`,
+    `<p style="margin: 0; font-size: 12px; color: #64748b;">If the button does not work, copy and paste this link into your browser:<br/><span style="word-break: break-all;">${safeUrl}</span></p>`,
     '</div>'
   ].join('');
 
@@ -171,6 +191,25 @@ export function clientIp(req) {
   return first || String(req.headers?.['x-real-ip'] || req.socket?.remoteAddress || 'unknown').trim();
 }
 
+/** The raw user_roles row for an email (null when there is none). */
+async function readUserRoleRow(db, email) {
+  try {
+    const r = await withDbRetry(() => db.execute({
+      sql: `SELECT email, role, ar_role, pg_role, ug_role, payments_role, is_active
+            FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1`,
+      args: [email]
+    }));
+    return r.rows[0] || null;
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+    const r = await withDbRetry(() => db.execute({
+      sql: 'SELECT email, role, is_active FROM user_roles WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+      args: [email]
+    }));
+    return r.rows[0] || null;
+  }
+}
+
 function isMissingColumnError(err) {
   return /no such column/i.test(String(err?.message || ''));
 }
@@ -197,40 +236,57 @@ function isMissingTableError(err) {
   return /no such table/i.test(String(err?.message || ''));
 }
 
-/** Returns seconds until the key may try again, or 0 if it is not locked. */
-function lockSecondsLeft(row, max, now) {
-  if (!row) return 0;
-  const lockedUntil = row.locked_until ? Date.parse(row.locked_until) : NaN;
-  if (Number.isFinite(lockedUntil) && lockedUntil > now) return Math.ceil((lockedUntil - now) / 1000);
-  const windowStart = Date.parse(row.window_start);
-  if (Number.isFinite(windowStart) && now - windowStart < LOGIN_WINDOW_MS && Number(row.count) >= max) {
-    return Math.ceil((windowStart + LOGIN_WINDOW_MS - now) / 1000);
+function attemptKeys(email, ip) {
+  return [
+    { key: `pair:${email}|${ip}`, max: LOGIN_MAX_FAILURES_PER_EMAIL },
+    { key: `ip:${ip}`, max: LOGIN_MAX_FAILURES_PER_IP },
+    { key: `email:${email}`, max: LOGIN_MAX_FAILURES_PER_ACCOUNT }
+  ];
+}
+
+/**
+ * Counts one attempt on every key (atomic increment, window restarts when it has passed) and
+ * returns the seconds to wait when any key is over its limit, else 0. Returns null when the
+ * login_attempts table is missing (not migrated yet), in which case throttling is skipped.
+ */
+export async function reserveAttempt(db, entries, now = Date.now()) {
+  const nowIso = new Date(now).toISOString();
+  const cutoffIso = new Date(now - LOGIN_WINDOW_MS).toISOString();
+  let results;
+  try {
+    results = await withDbRetry(() => db.batch(entries.map(({ key }) => ({
+      sql: `INSERT INTO login_attempts (key, count, window_start, locked_until) VALUES (?, 1, ?, NULL)
+            ON CONFLICT(key) DO UPDATE SET
+              count = CASE WHEN login_attempts.window_start < ? THEN 1 ELSE login_attempts.count + 1 END,
+              window_start = CASE WHEN login_attempts.window_start < ? THEN excluded.window_start ELSE login_attempts.window_start END,
+              locked_until = NULL
+            RETURNING count, window_start`,
+      args: [key, nowIso, cutoffIso, cutoffIso]
+    })), 'write'));
+  } catch (err) {
+    // Fail open only while the table has not been migrated yet (deploy ordering).
+    if (!isMissingTableError(err)) throw err;
+    console.error('[auth] login_attempts table missing; run scripts/turso_setup.mjs to enable login throttling.');
+    return null;
   }
-  return 0;
-}
-
-async function readAttempts(db, keys) {
-  const res = await withDbRetry(() => db.execute({
-    sql: `SELECT key, count, window_start, locked_until FROM login_attempts WHERE key IN (${keys.map(() => '?').join(', ')})`,
-    args: keys
-  }));
-  return new Map(res.rows.map(r => [r.key, r]));
-}
-
-async function recordFailure(db, entries, now) {
-  const stmts = entries.map(({ key, max, row }) => {
-    const windowStart = row ? Date.parse(row.window_start) : NaN;
-    const inWindow = Number.isFinite(windowStart) && now - windowStart < LOGIN_WINDOW_MS;
-    const start = inWindow ? windowStart : now;
-    const count = inWindow ? Number(row.count || 0) + 1 : 1;
-    const lockedUntil = count >= max ? new Date(start + LOGIN_WINDOW_MS).toISOString() : null;
-    return {
-      sql: `INSERT INTO login_attempts (key, count, window_start, locked_until) VALUES (?, ?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET count = excluded.count, window_start = excluded.window_start, locked_until = excluded.locked_until`,
-      args: [key, count, new Date(start).toISOString(), lockedUntil]
-    };
+  let wait = 0;
+  results.forEach((r, i) => {
+    const row = r.rows[0];
+    if (row && Number(row.count) > entries[i].max) {
+      const start = Date.parse(row.window_start);
+      const left = Number.isFinite(start) ? Math.ceil((start + LOGIN_WINDOW_MS - now) / 1000) : 1;
+      wait = Math.max(wait, left, 1);
+    }
   });
-  await withDbRetry(() => db.batch(stmts, 'write'));
+  return wait;
+}
+
+/** After a successful sign-in: clear this email's counters and give the IP its slot back. */
+async function releaseAttempt(db, entries) {
+  const stmts = entries.map(({ key }) => (key.startsWith('ip:')
+    ? { sql: 'UPDATE login_attempts SET count = MAX(count - 1, 0) WHERE key = ?', args: [key] }
+    : { sql: 'DELETE FROM login_attempts WHERE key = ?', args: [key] }));
+  await withDbRetry(() => db.batch(stmts, 'write')).catch(() => {});
 }
 
 export default async function handler(req, res) {
@@ -286,26 +342,11 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { error: 'Email and password are required.' });
       }
 
-      const now = Date.now();
-      const emailKey = `email:${email}`;
-      const ipKey = `ip:${clientIp(req)}`;
-      let attempts = null;
-      try {
-        attempts = await readAttempts(db, [emailKey, ipKey]);
-      } catch (err) {
-        // Fail open only while the table has not been migrated yet (deploy ordering).
-        if (!isMissingTableError(err)) throw err;
-        console.error('[auth] login_attempts table missing; run scripts/turso_setup.mjs to enable login throttling.');
-      }
-      if (attempts) {
-        const wait = Math.max(
-          lockSecondsLeft(attempts.get(emailKey), LOGIN_MAX_FAILURES_PER_EMAIL, now),
-          lockSecondsLeft(attempts.get(ipKey), LOGIN_MAX_FAILURES_PER_IP, now)
-        );
-        if (wait > 0) {
-          res.setHeader('Retry-After', String(wait));
-          return sendJson(res, 429, { error: 'Too many failed sign-in attempts. Try again later.' });
-        }
+      const throttleKeys = attemptKeys(email, clientIp(req));
+      const wait = await reserveAttempt(db, throttleKeys);
+      if (wait > 0) {
+        res.setHeader('Retry-After', String(wait));
+        return sendJson(res, 429, { error: 'Too many failed sign-in attempts. Try again later.' });
       }
 
       const userRes = await withDbRetry(() => db.execute({
@@ -316,19 +357,9 @@ export default async function handler(req, res) {
       // Unknown email still runs a full (dummy) scrypt verify so timing does not reveal accounts.
       const passwordOk = await verifyPassword(password, userRes.rows[0]?.password_hash || null);
       if (!userRes.rows.length || !passwordOk) {
-        if (attempts) {
-          await recordFailure(db, [
-            { key: emailKey, max: LOGIN_MAX_FAILURES_PER_EMAIL, row: attempts.get(emailKey) },
-            { key: ipKey, max: LOGIN_MAX_FAILURES_PER_IP, row: attempts.get(ipKey) }
-          ], now);
-        }
         return sendJson(res, 401, { error: 'Invalid login credentials.' });
       }
-      if (attempts && attempts.has(emailKey)) {
-        // Only the email counter resets: one valid account must not let an IP clear its own
-        // counter between guesses at other accounts.
-        await withDbRetry(() => db.execute({ sql: 'DELETE FROM login_attempts WHERE key = ?', args: [emailKey] })).catch(() => {});
-      }
+      if (wait !== null) await releaseAttempt(db, throttleKeys);
 
       const dbUser = userRes.rows[0];
       clearRoleCache(email);
@@ -384,7 +415,11 @@ export default async function handler(req, res) {
         return sendJson(res, 401, { error: 'Authentication required.' });
       }
       const target = String(body.target || 'ar').trim().toLowerCase() || 'ar';
-      if (target === 'ar' && roleLevel(user.arRole || user.ar_role || user.role) < 1) {
+      // This app only hands sessions to Finance A/R.
+      if (target !== 'ar') {
+        return sendJson(res, 400, { error: 'Unknown handoff target.' });
+      }
+      if (roleLevel(user.arRole || user.ar_role || user.role) < 1) {
         return sendJson(res, 403, {
           error: 'Your account does not have access to Finance A/R. Contact an administrator.'
         });
@@ -404,6 +439,36 @@ export default async function handler(req, res) {
         .trim()
         .replace(/\/+$/, '');
       return sendJson(res, 200, { ticket: rawTicket, target_url: targetUrl });
+    }
+
+    if (action === 'sso_peek' || action === 'sso_exchange') {
+      // Tickets are 256-bit random values, so this only keeps a client from hammering the table.
+      const ipWait = await reserveAttempt(db, [{ key: `sso_ip:${clientIp(req)}`, max: SSO_MAX_PER_IP }]);
+      if (ipWait > 0) {
+        res.setHeader('Retry-After', String(ipWait));
+        return sendJson(res, 429, { error: 'Too many sign-in handoffs. Try again later.' });
+      }
+    }
+
+    if (action === 'sso_peek') {
+      // Says whose ticket this is without using it up, so a browser that is already signed in
+      // as someone else can ask before switching accounts (a handoff link from another person
+      // must not silently replace the session).
+      const rawTicket = String(body.ticket || '').trim();
+      if (!rawTicket) {
+        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+      }
+      await ensureSsoTicketsTable(db);
+      const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+      const peekRes = await withDbRetry(() => db.execute({
+        sql: `SELECT email FROM sso_tickets
+              WHERE token_hash = ? AND target = 'fawry' AND expires_at >= datetime('now') LIMIT 1`,
+        args: [tokenHash]
+      }));
+      if (!peekRes.rows.length) {
+        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+      }
+      return sendJson(res, 200, { email: String(peekRes.rows[0].email).trim().toLowerCase() });
     }
 
     if (action === 'sso_exchange') {
@@ -428,9 +493,6 @@ export default async function handler(req, res) {
           email: String(row.email).trim().toLowerCase(),
           tv: Number(row.tv || 0)
         };
-      } else if (rawTicket.split('.').length === 3) {
-        // Backward-compatible HS256 JWT fallback during rolling deploys
-        payload = verifySsoTicket(rawTicket, 'fawry');
       }
 
       if (!payload) {
@@ -493,24 +555,11 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { error: 'New password must be different from your current password.' });
       }
 
-      const now = Date.now();
-      const emailKey = `email:${user.email}`;
-      const ipKey = `ip:${clientIp(req)}`;
-      let attempts = null;
-      try {
-        attempts = await readAttempts(db, [emailKey, ipKey]);
-      } catch (err) {
-        if (!isMissingTableError(err)) throw err;
-      }
-      if (attempts) {
-        const wait = Math.max(
-          lockSecondsLeft(attempts.get(emailKey), LOGIN_MAX_FAILURES_PER_EMAIL, now),
-          lockSecondsLeft(attempts.get(ipKey), LOGIN_MAX_FAILURES_PER_IP, now)
-        );
-        if (wait > 0) {
-          res.setHeader('Retry-After', String(wait));
-          return sendJson(res, 429, { error: 'Too many failed password attempts. Try again later.' });
-        }
+      const throttleKeys = attemptKeys(user.email, clientIp(req));
+      const wait = await reserveAttempt(db, throttleKeys);
+      if (wait > 0) {
+        res.setHeader('Retry-After', String(wait));
+        return sendJson(res, 429, { error: 'Too many failed password attempts. Try again later.' });
       }
 
       const userRes = await withDbRetry(() => db.execute({
@@ -518,17 +567,9 @@ export default async function handler(req, res) {
         args: [user.email]
       }));
       if (!userRes.rows.length || !(await verifyPassword(currentPassword, userRes.rows[0].password_hash))) {
-        if (attempts) {
-          await recordFailure(db, [
-            { key: emailKey, max: LOGIN_MAX_FAILURES_PER_EMAIL, row: attempts.get(emailKey) },
-            { key: ipKey, max: LOGIN_MAX_FAILURES_PER_IP, row: attempts.get(ipKey) }
-          ], now);
-        }
         return sendJson(res, 401, { error: 'Current password is incorrect.' });
       }
-      if (attempts && attempts.has(emailKey)) {
-        await withDbRetry(() => db.execute({ sql: 'DELETE FROM login_attempts WHERE key = ?', args: [emailKey] })).catch(() => {});
-      }
+      if (wait !== null) await releaseAttempt(db, throttleKeys);
 
       const newHash = await hashPasswordAsync(newPassword);
       await withDbRetry(() => db.execute({
@@ -597,9 +638,19 @@ export default async function handler(req, res) {
       }
       const legacyRole = computeLegacyRole(paymentsRole, effAr);
 
+      const existing = await getTokenVersion(db, targetEmail);
+      // "Create" over an existing login also sets its password and reactivates it.
+      const rawRoleRow = await readUserRoleRow(db, targetEmail);
+      const denial = userManagementDenial(
+        actor,
+        appRolesOf(targetEmail, rawRoleRow),
+        { payments: paymentsRole, pg: effPg, ug: effUg },
+        { credentials: existing !== null || Boolean(rawRoleRow) }
+      );
+      if (denial) return sendJson(res, 403, { error: denial });
+
       const id = crypto.randomUUID();
       const hash = await hashPasswordAsync(password);
-      const existing = await getTokenVersion(db, targetEmail);
       const userStmt = {
         sql: `INSERT INTO app_users (id, email, password_hash)
               VALUES (?, ?, ?)
@@ -666,6 +717,9 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { error: 'Valid email and password (8+ chars) are required.' });
       }
       if (refusePrimaryAdminTarget(res, actor, targetEmail)) return;
+      const targetRoles = appRolesOf(targetEmail, await readUserRoleRow(db, targetEmail));
+      const denial = userManagementDenial(actor, targetRoles, targetRoles, { credentials: true });
+      if (denial) return sendJson(res, 403, { error: denial });
       const hash = await hashPasswordAsync(newPassword);
       const resUpd = await withDbRetry(() => db.execute({
         sql: 'UPDATE app_users SET password_hash = ? WHERE LOWER(TRIM(email)) = ?',
@@ -695,25 +749,16 @@ export default async function handler(req, res) {
       }
 
       const genericMsg = 'If an active account exists for that email, a password reset link has been sent. Please check your inbox.';
-      const now = Date.now();
-      const emailKey = `reset_email:${email}`;
-      const ipKey = `reset_ip:${clientIp(req)}`;
-      let attempts = null;
-      try {
-        attempts = await readAttempts(db, [emailKey, ipKey]);
-      } catch (err) {
-        if (!isMissingTableError(err)) throw err;
+      // Every request counts (atomically) per IP; per email, requests beyond the limit get the
+      // same generic answer without another email being sent.
+      const ipWait = await reserveAttempt(db, [{ key: `reset_ip:${clientIp(req)}`, max: RESET_MAX_PER_IP }]);
+      if (ipWait > 0) {
+        res.setHeader('Retry-After', String(ipWait));
+        return sendJson(res, 429, { error: 'Too many password reset requests. Try again later.' });
       }
-      if (attempts) {
-        const ipWait = lockSecondsLeft(attempts.get(ipKey), RESET_MAX_PER_IP, now);
-        if (ipWait > 0) {
-          res.setHeader('Retry-After', String(ipWait));
-          return sendJson(res, 429, { error: 'Too many password reset requests. Try again later.' });
-        }
-        const emailWait = lockSecondsLeft(attempts.get(emailKey), RESET_MAX_PER_EMAIL, now);
-        if (emailWait > 0) {
-          return sendJson(res, 200, { ok: true, message: genericMsg });
-        }
+      const emailWait = await reserveAttempt(db, [{ key: `reset_email:${email}`, max: RESET_MAX_PER_EMAIL }]);
+      if (emailWait > 0) {
+        return sendJson(res, 200, { ok: true, message: genericMsg });
       }
 
       const login = await withDbRetry(() => getLoginAndRoleState(db, email));
@@ -741,7 +786,7 @@ export default async function handler(req, res) {
           }
         ], 'write'));
 
-        const baseUrl = resolveFawryAppBaseUrl(req);
+        const baseUrl = resolveFawryAppBaseUrl();
         const resetUrl = `${baseUrl}/#reset=${rawToken}`;
         try {
           await sendResetEmail({ to: email, resetUrl });
@@ -751,17 +796,6 @@ export default async function handler(req, res) {
             error: 'Failed to send password reset email. Please try again later or contact an administrator.'
           });
         }
-
-        if (attempts) {
-          await recordFailure(db, [
-            { key: emailKey, max: RESET_MAX_PER_EMAIL, row: attempts.get(emailKey) },
-            { key: ipKey, max: RESET_MAX_PER_IP, row: attempts.get(ipKey) }
-          ], now).catch(() => {});
-        }
-      } else if (attempts) {
-        await recordFailure(db, [
-          { key: ipKey, max: RESET_MAX_PER_IP, row: attempts.get(ipKey) }
-        ], now).catch(() => {});
       }
 
       return sendJson(res, 200, { ok: true, message: genericMsg });
@@ -816,6 +850,7 @@ export default async function handler(req, res) {
         args: [newHash, login.id]
       }));
       await bumpTokenVersion(db, email);
+      clearRoleCache(email);
 
       return sendJson(res, 200, {
         ok: true,

@@ -323,6 +323,13 @@ export const supabase = {
       return { data: res._raw || null, error: res.error };
     },
 
+    /** Whose handoff ticket this is, without using it up (see app.js: ask before switching accounts). */
+    async peekSsoTicket(ticket) {
+      const res = await apiFetch('/api/auth', { action: 'sso_peek', ticket });
+      if (res.error) return { data: null, error: res.error };
+      return { data: { email: res._raw?.email || null }, error: null };
+    },
+
     async exchangeSsoTicket(ticket) {
       const res = await apiFetch('/api/auth', { action: 'sso_exchange', ticket });
       if (res.error) {

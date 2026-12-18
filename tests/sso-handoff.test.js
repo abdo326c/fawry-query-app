@@ -7,12 +7,12 @@ import { describe, test, expect, beforeAll, vi } from 'vitest';
 import { createClient } from '@libsql/client';
 import { setDbClient } from '../api/_lib/db.js';
 import {
-  createSsoTicket,
+  createBridgeToken,
+  deriveSsoSecret,
   getSsoSecret,
   hashPassword,
   SSO_PURPOSE,
-  verifyJwt,
-  verifySsoTicket
+  verifyJwt
 } from '../api/_lib/auth.js';
 import authHandler from '../api/auth.js';
 import queryHandler from '../api/query.js';
@@ -132,7 +132,7 @@ describe('SSO handoff tickets', () => {
     expect((await callAuth({ action: 'sso_exchange', ticket: expTicket })).status).toBe(401);
   });
 
-  test('legacy HS256 JWT fallback still works and rejects expired, wrong-target, and revoked tv', async () => {
+  test('signed JWT tickets are no longer accepted (only one-time DB tickets are)', async () => {
     const validJwt = signCustomTicket({
       purpose: SSO_PURPOSE,
       sub: accountantId,
@@ -143,24 +143,64 @@ describe('SSO handoff tickets', () => {
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 45
     });
-    expect((await callAuth({ action: 'sso_exchange', ticket: validJwt })).status).toBe(200);
+    expect((await callAuth({ action: 'sso_exchange', ticket: validJwt })).status).toBe(401);
+  });
 
-    const wrongTarget = createSsoTicket({ id: accountantId, email: 'acct@nu.edu.eg', tokenVersion: 0 }, 'ar');
-    expect(verifySsoTicket(wrongTarget, 'fawry')).toBeNull();
-    expect((await callAuth({ action: 'sso_exchange', ticket: wrongTarget })).status).toBe(401);
-
-    await callAuth({ action: 'logout' }, accountantToken);
-    const staleTv = signCustomTicket({
-      purpose: SSO_PURPOSE,
-      sub: accountantId,
-      email: 'acct@nu.edu.eg',
-      tv: 0,
-      from: 'ar',
-      to: 'fawry',
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 45
+  test('a DB ticket issued before a logout (old token version) is refused', async () => {
+    const login = await callAuth({ action: 'login', email: 'acct@nu.edu.eg', password: 'AcctPass123!' });
+    const tv = Number(JSON.parse(Buffer.from(login.body.session.access_token.split('.')[1], 'base64url')).tv);
+    const raw = crypto.randomBytes(32).toString('hex');
+    await db.execute({
+      sql: "INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at) VALUES (?, ?, 'acct@nu.edu.eg', ?, 'fawry', datetime('now', '+120 seconds'))",
+      args: [crypto.createHash('sha256').update(raw).digest('hex'), accountantId, tv]
     });
-    expect((await callAuth({ action: 'sso_exchange', ticket: staleTv })).status).toBe(401);
+    await callAuth({ action: 'logout' }, login.body.session.access_token);
+    expect((await callAuth({ action: 'sso_exchange', ticket: raw })).status).toBe(401);
+    accountantToken = (await callAuth({ action: 'login', email: 'acct@nu.edu.eg', password: 'AcctPass123!' })).body.session.access_token;
+  });
+
+  test('sso_issue only hands off to Finance A/R', async () => {
+    const res = await callAuth({ action: 'sso_issue', target: 'evil' }, accountantToken);
+    expect(res.status).toBe(400);
+  });
+
+  test('sso_peek names the ticket owner without using the ticket up', async () => {
+    const raw = crypto.randomBytes(32).toString('hex');
+    await db.execute({
+      sql: "INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at) VALUES (?, ?, 'acct@nu.edu.eg', 0, 'fawry', datetime('now', '+120 seconds'))",
+      args: [crypto.createHash('sha256').update(raw).digest('hex'), accountantId]
+    });
+    const peek = await callAuth({ action: 'sso_peek', ticket: raw });
+    expect(peek).toEqual({ status: 200, body: { email: 'acct@nu.edu.eg' } });
+    expect((await callAuth({ action: 'sso_peek', ticket: raw })).status).toBe(200);
+    expect((await callAuth({ action: 'sso_peek', ticket: 'nope' })).status).toBe(401);
+    // A ticket meant for Finance A/R is not visible here
+    const forAr = await callAuth({ action: 'sso_issue', target: 'ar' }, accountantToken);
+    expect((await callAuth({ action: 'sso_peek', ticket: forAr.body.ticket })).status).toBe(401);
+  });
+
+  test('tokens signed for a purpose (bridge tokens) never pass as a session', async () => {
+    const bridge = createBridgeToken({ id: accountantId, email: 'acct@nu.edu.eg', tokenVersion: 0 }, 'fawry-bridge-360', 60);
+    expect(JSON.parse(Buffer.from(bridge.split('.')[1], 'base64url')).aud).toBe('ar-api');
+    expect(verifyJwt(bridge)).toBeNull();
+    // Even when signed with the session key
+    const sameKey = signCustomTicket({ purpose: 'fawry-bridge-360', sub: accountantId, email: 'acct@nu.edu.eg', tv: 0,
+      exp: Math.floor(Date.now() / 1000) + 60 }, process.env.JWT_SECRET || 'fawry-local-dev-jwt-secret-change-in-prod');
+    expect(verifyJwt(sameKey)).toBeNull();
+    expect((await callAuth({ action: 'session' }, sameKey)).body.session).toBeNull();
+  });
+
+  test('the handoff key is derived from the JWT secret when SSO_HANDOFF_SECRET is unset (same vector as Finance A/R)', () => {
+    expect(deriveSsoSecret('test-secret')).toBe('3c236ec745d4afaabfe9af4300c5cfc917a2886eca62c7b96c039815283ea60d');
+    const saved = process.env.SSO_HANDOFF_SECRET;
+    delete process.env.SSO_HANDOFF_SECRET;
+    try {
+      const jwtSecret = process.env.JWT_SECRET || 'fawry-local-dev-jwt-secret-change-in-prod';
+      expect(getSsoSecret()).toBe(deriveSsoSecret(jwtSecret));
+      expect(getSsoSecret()).not.toBe(jwtSecret);
+    } finally {
+      process.env.SSO_HANDOFF_SECRET = saved;
+    }
   });
 
   test('per-app dissected roles enforce isolation between Payments and Finance A/R', async () => {

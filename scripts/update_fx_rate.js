@@ -17,8 +17,10 @@ import { createClient } from '@libsql/client';
 import { withDbRetry, withDbWriteRetry } from '../api/_lib/db.js';
 import {
     EGYPT_DAILY_FX_HOUR,
+    FX_MAX_DAILY_CHANGE,
     fetchUsdToEgpRateForDate,
-    getEgyptDateTimeParts
+    getEgyptDateTimeParts,
+    isPlausibleUsdEgpRate
 } from '../fx-rates.js';
 
 /**
@@ -53,7 +55,7 @@ export async function runFxUpdate({
     now = new Date(),
     force = false,
     overwriteManual = false,
-    fetchRate = (dateStr) => fetchUsdToEgpRateForDate('latest', fetch, dateStr)
+    fetchRate = (dateStr, referenceRate) => fetchUsdToEgpRateForDate('latest', fetch, dateStr, { referenceRate })
 }) {
     const egyptNow = getEgyptDateTimeParts(now);
     const clock = `${egyptNow.dateStr} ${String(egyptNow.hour).padStart(2, '0')}:${String(egyptNow.minute).padStart(2, '0')} Africa/Cairo`;
@@ -78,9 +80,26 @@ export async function runFxUpdate({
         return { updated: false, reason: decision.reason };
     }
 
-    const res = await fetchRate(egyptNow.dateStr);
+    // The latest stored rate of the past week is the yardstick for today's (see FX_MAX_DAILY_CHANGE).
+    const prevRes = await withDbRetry(() => db.execute({
+        sql: `SELECT rate FROM exchange_rates
+              WHERE currency_pair = 'USD_EGP' AND rate_date < ? AND rate_date >= date(?, '-7 days') AND rate > 0
+              ORDER BY rate_date DESC LIMIT 1`,
+        args: [egyptNow.dateStr, egyptNow.dateStr]
+    }));
+    const referenceRate = prevRes.rows.length ? Number(prevRes.rows[0].rate) : null;
+
+    const res = await fetchRate(egyptNow.dateStr, referenceRate);
     if (!res || !(res.rate > 0)) {
-        throw new Error('Failed to fetch a valid USD -> EGP exchange rate from all upstream providers.');
+        throw new Error('Failed to fetch a plausible USD -> EGP exchange rate from all upstream providers '
+            + `(each must be within ${FX_MAX_DAILY_CHANGE * 100}% of the last rate${referenceRate ? ` ${referenceRate}` : ''}). `
+            + 'If the rate really moved that much, enter it as a manual rate.');
+    }
+    if (!isPlausibleUsdEgpRate(res.rate, referenceRate)) {
+        // Not saved; the job fails so the admins are told (scheduled-job notification).
+        throw new Error(`Refusing USD -> EGP rate ${res.rate} from ${res.provider || 'the feed'}: `
+            + `more than ${FX_MAX_DAILY_CHANGE * 100}% away from the last rate (${referenceRate}) or out of range. `
+            + 'If the rate really moved that much, enter it as a manual rate.');
     }
 
     const write = await withDbWriteRetry(() => db.execute({

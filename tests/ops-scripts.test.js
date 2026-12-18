@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import { describe, test, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createClient } from '@libsql/client';
 import {
   BACKUP_TABLES,
   EXCLUDED_TABLES,
+  checkBackupEncryption,
+  getGoogleCredentials,
   createLocalBackup,
   readZip,
   writeZip,
@@ -86,6 +88,34 @@ describe('backup coverage', () => {
     // transactions must be read before transactions_archive (archive moves rows between them)
     const order = BACKUP_TABLES.map(t => t.table);
     expect(order.indexOf('transactions')).toBeLessThan(order.indexOf('transactions_archive'));
+  });
+
+  test('uploads must be encrypted: no key fails in CI and needs --allow-plaintext elsewhere', () => {
+    const warn = vi.fn();
+    expect(() => checkBackupEncryption({ localOnly: false, encryptionKey: '', env: { CI: 'true' }, warn })).toThrow(/must be encrypted/);
+    expect(() => checkBackupEncryption({ localOnly: false, encryptionKey: '', allowPlaintext: true, env: { GITHUB_ACTIONS: 'true' }, warn })).toThrow(/must be encrypted/);
+    expect(() => checkBackupEncryption({ localOnly: false, encryptionKey: '', env: {}, warn })).toThrow(/--allow-plaintext/);
+    expect(() => checkBackupEncryption({ localOnly: false, encryptionKey: '', allowPlaintext: true, env: {}, warn })).not.toThrow();
+    expect(() => checkBackupEncryption({ localOnly: true, encryptionKey: '', env: { CI: 'true' }, warn })).not.toThrow();
+    warn.mockClear();
+    checkBackupEncryption({ localOnly: false, encryptionKey: 'short-key-123', env: { CI: 'true' }, warn });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/shorter than 32/));
+    warn.mockClear();
+    checkBackupEncryption({ localOnly: false, encryptionKey: 'x'.repeat(40), env: { CI: 'true' }, warn });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test('a malformed Drive token is reported without quoting it', () => {
+    const prev = process.env.GDRIVE_TOKEN_JSON;
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      process.env.GDRIVE_TOKEN_JSON = '{"refresh_token": "1//secret-part-of-token" oops';
+      getGoogleCredentials();
+      expect(spy.mock.calls.flat().join(' ')).not.toContain('secret-part');
+    } finally {
+      spy.mockRestore();
+      if (prev === undefined) delete process.env.GDRIVE_TOKEN_JSON; else process.env.GDRIVE_TOKEN_JSON = prev;
+    }
   });
 
   test('backup script never deletes the repo backups/ folder', () => {
@@ -324,12 +354,39 @@ describe('daily FX rate job', () => {
   });
 });
 
+describe('FX sanity bounds', () => {
+  test('a rate far from the last one (or absurd) is refused and nothing is saved', async () => {
+    const db = await makeDb('fx-bounds');
+    await db.execute("INSERT INTO exchange_rates (rate_date, currency_pair, rate, source) VALUES ('2026-11-21', 'USD_EGP', 50, 'auto')");
+    const now = new Date('2026-11-22T10:30:00Z'); // 12:30 Cairo
+    await expect(runFxUpdate({ db, now, fetchRate: async () => ({ rate: 1, provider: 'evil' }) })).rejects.toThrow(/Refusing/);
+    await expect(runFxUpdate({ db, now, fetchRate: async () => ({ rate: 56, provider: 'evil' }) })).rejects.toThrow(/Refusing/);
+    await expect(runFxUpdate({ db, now, fetchRate: async () => ({ rate: NaN, provider: 'evil' }) })).rejects.toThrow();
+    expect((await db.execute("SELECT COUNT(*) AS n FROM exchange_rates WHERE rate_date = '2026-11-22'")).rows[0].n).toBe(0);
+    const ok = await runFxUpdate({ db, now, fetchRate: async (_d, ref) => ({ rate: ref * 1.05, provider: 'ok' }) });
+    expect(ok.updated).toBe(true);
+  });
+
+  test('the feeds: an implausible provider is skipped for the next one', async () => {
+    const { fetchUsdToEgpRateForDate, isPlausibleUsdEgpRate } = await import('../fx-rates.js');
+    expect(isPlausibleUsdEgpRate(50, 49)).toBe(true);
+    expect(isPlausibleUsdEgpRate(60, 49)).toBe(false);
+    expect(isPlausibleUsdEgpRate(5000)).toBe(false);
+    const payloads = [{ usd: { egp: 5 } }, { rates: { EGP: 50.2 } }];
+    const fetchImpl = async () => ({ ok: true, json: async () => payloads.shift() });
+    const res = await fetchUsdToEgpRateForDate('latest', fetchImpl, '2026-11-22', { referenceRate: 50 });
+    expect(res).toMatchObject({ rate: 50.2, provider: 'open-er-api' });
+  });
+});
+
 describe('workflows', () => {
   const wfDir = path.join(rootDir, '.github', 'workflows');
   const workflows = fs.readdirSync(wfDir).filter(f => f.endsWith('.yml')).map(f => [f, fs.readFileSync(path.join(wfDir, f), 'utf8')]);
 
   test.each(workflows)('%s uses pinned actions, .nvmrc, npm ci, timeouts and concurrency', (_name, src) => {
     expect(src).not.toMatch(/actions\/checkout@v4|actions\/setup-node@v4/);
+    // Every action is pinned to a full commit SHA (a moved tag cannot change what runs)
+    for (const m of src.matchAll(/uses:\s*([^\s#]+)/g)) expect(m[1]).toMatch(/@[0-9a-f]{40}$/);
     expect(src).not.toContain('npm ci ||');
     expect(src).not.toMatch(/node-version:\s/);
     expect(src).toContain("node-version-file: '.nvmrc'");

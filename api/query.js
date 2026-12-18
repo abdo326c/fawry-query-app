@@ -2,12 +2,14 @@ import crypto from 'node:crypto';
 import { getDb, readJsonBody, sendJson, sendServerError, withDbRetry, withDbWriteRetry } from './_lib/db.js';
 import {
   APP_ROLES,
+  appRolesOf,
   bumpTokenVersionStmt,
   clearRoleCache,
   computeLegacyRole,
   ensureAppRoleColumns,
   getAuthUser,
-  PRIMARY_ADMIN_EMAIL
+  PRIMARY_ADMIN_EMAIL,
+  userManagementDenial
 } from './_lib/auth.js';
 import {
   assertPeriodsUnlocked,
@@ -21,6 +23,7 @@ import {
   studentIdLookupVariants,
   roleLevel,
   sanitizeAuditLogRow,
+  ATTRIBUTION_COLUMNS,
   TABLE_BOOLEAN_COLS,
   TABLE_COLUMNS,
   TABLE_DEFAULT_CONFLICT,
@@ -28,6 +31,7 @@ import {
   VALID_APP_ROLES
 } from './_lib/rbac.js';
 import { ensureNotificationsSchema } from './_lib/notifications.js';
+import { ensureWriteLogSchema, recordApiWrite } from './_lib/write-log.js';
 
 /** Most rows one select returns (also clamps limit/range). Clients page with fetchAll (≤ 4000). */
 export const MAX_SELECT_ROWS = 5000;
@@ -500,6 +504,22 @@ function sanitizeUserRolePayloadRow(raw, existingRow) {
   return row;
 }
 
+/** Throws 403 when `user` may not turn `existingRow` into `existingRow` + `changes` (see userManagementDenial). */
+function denyUserRoleChange(user, email, existingRow, changes) {
+  const before = appRolesOf(email, existingRow);
+  const after = appRolesOf(email, { ...(existingRow || {}), ...changes, email });
+  const wasActive = existingRow ? !(existingRow.is_active === 0 || existingRow.is_active === false || existingRow.is_active === '0') : false;
+  const activeAfter = changes.is_active === undefined
+    ? wasActive || !existingRow
+    : !(changes.is_active === 0 || changes.is_active === false || changes.is_active === '0' || changes.is_active === 'false');
+  const denial = userManagementDenial(user, before, after, { credentials: Boolean(existingRow) && wasActive !== activeAfter });
+  if (denial) {
+    const err = new Error(denial);
+    err.status = 403;
+    throw err;
+  }
+}
+
 async function bumpTokensForEmails(db, emails) {
   const unique = [...new Set(emails.map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
   if (unique.length === 0) return;
@@ -546,6 +566,9 @@ export default async function handler(req, res) {
     assertTableAccess(user, table, operation);
     if (table === 'user_roles') {
       await ensureAppRoleColumns(db);
+    }
+    if (table === 'api_write_log') {
+      await ensureWriteLogSchema(db);
     }
     if (table === 'import_batches' && operation !== 'select') {
       // Installs the triggers that turn finished imports into notifications.
@@ -648,10 +671,11 @@ export default async function handler(req, res) {
       if (rows.length === 0) {
         return sendJson(res, 200, { data: [] });
       }
-      if (table === 'import_batches') {
-        // The uploader is whoever is signed in, never what the browser says: the row
-        // names them in Import History and in the notification it raises.
-        rows = rows.map(r => ({ ...r, user_email: user.email }));
+      const attribution = ATTRIBUTION_COLUMNS[table];
+      if (attribution) {
+        // "Who did this" is whoever is signed in, never what the browser says (it names them in
+        // Import History, the settlement list, the rate history and the notifications).
+        rows = rows.map(r => ({ ...r, [attribution.column]: user.email }));
       }
 
       let levelMap = null;
@@ -726,6 +750,7 @@ export default async function handler(req, res) {
             }
             row.role = baseRole;
           }
+          denyUserRoleChange(user, normEmail, existingUserRoles?.get(normEmail) || null, row);
         }
         processedRows.push(row);
       }
@@ -801,6 +826,8 @@ export default async function handler(req, res) {
         }
       }
 
+      await recordApiWrite(db, req, user, { table, operation, rowCount: processedRows.length });
+
       if (table === 'user_roles') {
         await bumpTokensForEmails(db, processedRows.map(r => r.email));
         clearRoleCache();
@@ -814,10 +841,15 @@ export default async function handler(req, res) {
 
     if (operation === 'update') {
       const updates = body.values && typeof body.values === 'object' ? { ...body.values } : {};
-      if (table === 'import_batches') delete updates.user_email; // set on insert, never rewritten
+      const attribution = ATTRIBUTION_COLUMNS[table];
+      if (attribution) {
+        // Set on insert and never rewritten ('keep'), or always the person making this change ('set').
+        if (attribution.onUpdate === 'keep') delete updates[attribution.column];
+        else updates[attribution.column] = user.email;
+      }
       const allowedCols = TABLE_COLUMNS[table];
       const setCols = Object.keys(updates).filter(c => allowedCols.has(c) && updates[c] !== undefined);
-      if (setCols.length === 0) {
+      if (setCols.length === 0 || (attribution && setCols.every(c => c === attribution.column))) {
         return sendJson(res, 400, { error: 'No valid columns provided for update.' });
       }
 
@@ -846,14 +878,20 @@ export default async function handler(req, res) {
         if (affectedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
           sanitizeUserRolePayloadRow({ ...updates, email: PRIMARY_ADMIN_EMAIL }, existingMap.get(PRIMARY_ADMIN_EMAIL));
         }
+        // One user per request, so every change goes through the role checks below.
+        if (affectedRoleEmails.length > 1) {
+          return sendJson(res, 400, { error: 'Change one user at a time.' });
+        }
         if (affectedRoleEmails.length === 1) {
-          const normalized = sanitizeUserRolePayloadRow(updates, existingMap.get(affectedRoleEmails[0]) || null);
+          const existingRow = existingMap.get(affectedRoleEmails[0]) || null;
+          const normalized = sanitizeUserRolePayloadRow(updates, existingRow);
           for (const k of ['role', 'payments_role', 'ar_role', 'pg_role', 'ug_role', 'is_active']) {
             if (normalized[k] !== undefined) {
               updates[k] = normalized[k];
               if (!setCols.includes(k) && allowedCols.has(k)) setCols.push(k);
             }
           }
+          denyUserRoleChange(user, affectedRoleEmails[0], existingRow, updates);
         }
       }
 
@@ -871,6 +909,9 @@ export default async function handler(req, res) {
       const sql = `UPDATE ${quoteIdent(table)} SET ${setSql} ${whereSql} ${returningClause}`;
       const result = await withDbWriteRetry(() => db.execute({ sql, args: [...setArgs, ...whereArgs] }));
       const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
+      await recordApiWrite(db, req, user, {
+        table, operation, rowCount: result.rowsAffected, filters: { filters: body.filters ?? null, columns: setCols }
+      });
 
       if (table === 'user_roles') {
         await bumpTokensForEmails(db, affectedRoleEmails);
@@ -924,12 +965,18 @@ export default async function handler(req, res) {
         if (deletedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
           return sendJson(res, 403, { error: 'Primary Admin role row cannot be deleted.' });
         }
+        const existingMap = await fetchExistingUserRolesMap(db, deletedRoleEmails);
+        for (const em of deletedRoleEmails) {
+          const denial = userManagementDenial(user, appRolesOf(em, existingMap.get(em) || null), appRolesOf(em, null), { credentials: true });
+          if (denial) return sendJson(res, 403, { error: denial });
+        }
       }
 
       const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
       const sql = `DELETE FROM ${quoteIdent(table)} ${whereSql} ${returningClause}`;
       const result = await withDbWriteRetry(() => db.execute({ sql, args: whereArgs }));
       const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
+      await recordApiWrite(db, req, user, { table, operation, rowCount: result.rowsAffected, filters: body.filters ?? null });
 
       if (table === 'user_roles') {
         await bumpTokensForEmails(db, deletedRoleEmails);

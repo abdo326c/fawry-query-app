@@ -567,3 +567,18 @@ BEGIN
          'payments', '#import-history', NEW.user_email, 'import:' || NEW.id
   WHERE NEW.status <> 'success' OR (CASE WHEN json_valid(NEW.details) THEN json_extract(NEW.details, '$.type') END) = 'transactions';
 END;
+
+-- 17. Server-side record of every /api/query write (api/_lib/write-log.js, which also creates it).
+CREATE TABLE IF NOT EXISTS api_write_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  user_email  TEXT NOT NULL,
+  user_role   TEXT,
+  table_name  TEXT NOT NULL,
+  operation   TEXT NOT NULL,
+  row_count   INTEGER,
+  filters     TEXT,
+  ip          TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_write_log_created ON api_write_log(created_at);

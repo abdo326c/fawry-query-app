@@ -68,7 +68,9 @@ export const TABLE_PERMISSIONS = {
   // and writes the audit entry in the same transaction).
   closed_periods:       { select: 'viewer', insert: NOBODY,       update: NOBODY,       delete: NOBODY },
   // Any signed-in user may read their OWN row; the full staff list needs accountant (query.js).
-  user_roles:          { select: 'self_or_viewer', insert: 'admin', update: 'admin',   delete: 'admin' }
+  user_roles:          { select: 'self_or_viewer', insert: 'admin', update: 'admin',   delete: 'admin' },
+  // Written only by the server (api/_lib/write-log.js) after each /api/query write.
+  api_write_log:       { select: 'admin',  insert: NOBODY,       update: NOBODY,       delete: NOBODY }
 };
 
 export const TABLE_BOOLEAN_COLS = {
@@ -169,7 +171,21 @@ export const TABLE_COLUMNS = {
   user_roles: new Set([
     'email', 'role', 'ar_role', 'pg_role', 'ug_role', 'payments_role',
     'is_active', 'updated_by', 'updated_at'
+  ]),
+  api_write_log: new Set([
+    'id', 'created_at', 'user_email', 'user_role', 'table_name', 'operation', 'row_count', 'filters', 'ip'
   ])
+};
+
+/**
+ * "Who did this" columns. The server sets them to the signed-in user on every insert/upsert
+ * (and, for "last changed by" columns, on update); a client can never name someone else.
+ */
+export const ATTRIBUTION_COLUMNS = {
+  import_batches: { column: 'user_email', onUpdate: 'keep' },
+  settlement_batches: { column: 'user_email', onUpdate: 'keep' },
+  exchange_rates: { column: 'updated_by', onUpdate: 'set' },
+  user_roles: { column: 'updated_by', onUpdate: 'set' }
 };
 
 export function assertValidTable(table) {
@@ -357,6 +373,7 @@ const SERVER_ONLY_DETAIL_KEYS = ['revert_data', 'revert_snapshot', 'drive_folder
 // Actions only server-side RPCs write; a forged one (even by an admin) would look like a real
 // period lock / hygiene run in the audit trail.
 const SERVER_ONLY_ACTIONS = new Set([
+  'Audit Action Reverted',
   'Database Hygiene Audit',
   'Database Hygiene Rollback',
   'Accounting Period Closed',

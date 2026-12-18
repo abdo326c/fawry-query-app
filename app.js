@@ -240,11 +240,33 @@ class App {
                     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${rebuiltHash}`);
                 }
                 if (ticket) {
-                    const exch = await supabase.auth.exchangeSsoTicket(ticket);
-                    if (!exch.error && exch.data?.session) {
-                        ssoSession = exch.data.session;
-                    } else if (exch.error) {
-                        Toast.show(exch.error.message || 'Single sign-on handoff expired. Please sign in.', 'warning');
+                    // A handoff link must not silently replace someone else's session (a link sent
+                    // by another person would sign this browser in as them): ask first.
+                    let proceed = true;
+                    const current = (await supabase.auth.getSession())?.data?.session || null;
+                    const currentEmail = String(current?.user?.email || '').trim().toLowerCase();
+                    if (currentEmail) {
+                        const peek = await supabase.auth.peekSsoTicket(ticket);
+                        const ticketEmail = String(peek.data?.email || '').trim().toLowerCase();
+                        if (!ticketEmail) {
+                            proceed = false;
+                            ssoSession = current;
+                        } else if (ticketEmail !== currentEmail) {
+                            proceed = await window.customConfirm(
+                                `You are signed in as ${currentEmail}. This link signs you in as ${ticketEmail} instead. Switch accounts?`,
+                                'Switch account',
+                                `Stay as ${currentEmail}`
+                            );
+                            if (!proceed) ssoSession = current;
+                        }
+                    }
+                    if (proceed) {
+                        const exch = await supabase.auth.exchangeSsoTicket(ticket);
+                        if (!exch.error && exch.data?.session) {
+                            ssoSession = exch.data.session;
+                        } else if (exch.error) {
+                            Toast.show(exch.error.message || 'Single sign-on handoff expired. Please sign in.', 'warning');
+                        }
                     }
                 }
             }
@@ -254,6 +276,10 @@ class App {
         const session = ssoSession || (await supabase.auth.getSession())?.data?.session;
         if (session) {
             this.setupUser(session.user);
+        } else {
+            // No session (expired, or the browser was closed without signing out): don't leave
+            // the previous user's cached student data on this device.
+            this.clearCachedPersonalData();
         }
 
         supabase.auth.onAuthStateChange((event, session) => {
@@ -286,10 +312,7 @@ class App {
                 this._txCountCache = null;
                 this._authUsersSynced = false;
                 if (this._ar360Cache) this._ar360Cache.clear();
-                try {
-                    localStorage.removeItem(this.foreignStorageKey || 'fawry_app_foreign_transactions_v1');
-                    clearIndexedDbCache('student_master_v1').catch(() => {});
-                } catch (_e) { /* ignore storage errors */ }
+                this.clearCachedPersonalData();
             }
         });
 
@@ -756,6 +779,14 @@ class App {
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
         this.startNotifications();
+    }
+
+    /** Removes cached student data (national IDs, phones) kept in this browser between visits. */
+    clearCachedPersonalData() {
+        try {
+            localStorage.removeItem(this.foreignStorageKey || 'fawry_app_foreign_transactions_v1');
+            clearIndexedDbCache('student_master_v1').catch(() => {});
+        } catch (_e) { /* ignore storage errors */ }
     }
 
     hasArAccess() {

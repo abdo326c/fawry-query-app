@@ -81,7 +81,14 @@ export function resolveUserRoles(email, row) {
       isActive: true
     };
   }
-  if (!row || (row.role === null && row.role === undefined && row.payments_role === null && row.payments_role === undefined)) {
+  // No user_roles row (the LEFT JOIN found nothing): no access anywhere. `role_email` comes from
+  // the joined row, so it is null exactly when there is no row; without it, every role column
+  // being empty means the same.
+  const noRow = !row || (Object.prototype.hasOwnProperty.call(row, 'role_email')
+    ? (row.role_email === null || row.role_email === undefined)
+    : [row.role, row.payments_role, row.ar_role, row.pg_role, row.ug_role, row.is_active]
+      .every(v => v === null || v === undefined));
+  if (noRow) {
     return {
       hasRoleRow: false,
       legacyRole: 'viewer',
@@ -134,9 +141,20 @@ export function getJwtSecret() {
   throw new Error('JWT_SECRET environment variable is required.');
 }
 
+export const SSO_KEY_DERIVATION_LABEL = 'nu-finance-sso-handoff-v1';
+
+/** Key for handoff tickets and bridge tokens, derived from `base` (Finance A/R derives it the same way). */
+export function deriveSsoSecret(base) {
+  return crypto.createHmac('sha256', String(base)).update(SSO_KEY_DERIVATION_LABEL).digest('hex');
+}
+
+/**
+ * Key shared with Finance A/R for SSO tickets and bridge tokens. Without SSO_HANDOFF_SECRET it is
+ * derived from the JWT secret, so it is never the key that signs this app's sessions.
+ */
 export function getSsoSecret() {
   const ssoSecret = String(process.env.SSO_HANDOFF_SECRET || '').trim();
-  return ssoSecret || getJwtSecret();
+  return ssoSecret || deriveSsoSecret(getJwtSecret());
 }
 
 function base64UrlEncode(input) {
@@ -249,7 +267,9 @@ export function verifyJwt(token) {
 
   try {
     const payload = JSON.parse(base64UrlDecode(body));
-    if (payload.purpose === SSO_PURPOSE) {
+    // Sessions never carry a purpose; SSO tickets, bridge tokens and anything else signed for
+    // one job must never pass as a session.
+    if (payload.purpose !== undefined) {
       return null;
     }
     if (!payload.exp || Math.floor(Date.now() / 1000) > payload.exp) {
@@ -259,31 +279,6 @@ export function verifyJwt(token) {
   } catch {
     return null;
   }
-}
-
-/**
- * Signs a short-lived single-purpose HS256 SSO handoff ticket for switching apps.
- */
-export function createSsoTicket({ id, email, tokenVersion = 0 }, target = 'ar') {
-  const now = Math.floor(Date.now() / 1000);
-  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const body = base64UrlEncode(
-    JSON.stringify({
-      purpose: SSO_PURPOSE,
-      sub: String(id),
-      email: String(email || '').trim().toLowerCase(),
-      tv: Number(tokenVersion || 0),
-      from: 'fawry',
-      to: String(target || 'ar'),
-      iat: now,
-      exp: now + SSO_TTL_SECONDS
-    })
-  );
-  const signingInput = `${header}.${body}`;
-  const sig = base64UrlEncode(
-    crypto.createHmac('sha256', getSsoSecret()).update(signingInput).digest()
-  );
-  return `${signingInput}.${sig}`;
 }
 
 /**
@@ -304,6 +299,7 @@ export function createBridgeToken(
       email: String(email || '').trim().toLowerCase(),
       tv: Number(tokenVersion || 0),
       from: 'fawry',
+      aud: 'ar-api',
       iat: now,
       exp: now + Math.max(10, Math.min(300, Number(ttlSeconds || 60)))
     })
@@ -313,37 +309,6 @@ export function createBridgeToken(
     crypto.createHmac('sha256', getSsoSecret()).update(signingInput).digest()
   );
   return `${signingInput}.${sig}`;
-}
-
-/**
- * Verifies a short-lived SSO handoff ticket signed with getSsoSecret().
- */
-export function verifySsoTicket(ticket, expectedTarget = 'fawry') {
-  if (!ticket || typeof ticket !== 'string') return null;
-  const parts = ticket.trim().split('.');
-  if (parts.length !== 3) return null;
-  const [header, body, sig] = parts;
-  const signingInput = `${header}.${body}`;
-  const expectedSig = base64UrlEncode(
-    crypto.createHmac('sha256', getSsoSecret()).update(signingInput).digest()
-  );
-
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
-
-  try {
-    const payload = JSON.parse(base64UrlDecode(body));
-    if (payload.purpose !== SSO_PURPOSE) return null;
-    if (expectedTarget && payload.to !== expectedTarget) return null;
-    if (!payload.email || !payload.sub) return null;
-    if (!payload.exp || Math.floor(Date.now() / 1000) > Number(payload.exp)) return null;
-    return payload;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -462,6 +427,7 @@ export async function getLoginAndRoleState(db, email) {
     `SELECT u.id, COALESCE(u.token_version, 0) AS tv,
             r.role AS role, r.ar_role AS ar_role, r.pg_role AS pg_role, r.ug_role AS ug_role,
             r.payments_role AS payments_role, r.is_active AS is_active
+            , r.email AS role_email
      FROM app_users u
      LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
      WHERE LOWER(TRIM(u.email)) = ?
@@ -469,18 +435,21 @@ export async function getLoginAndRoleState(db, email) {
     `SELECT u.id, 0 AS tv,
             r.role AS role, r.ar_role AS ar_role, r.pg_role AS pg_role, r.ug_role AS ug_role,
             r.payments_role AS payments_role, r.is_active AS is_active
+            , r.email AS role_email
      FROM app_users u
      LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
      WHERE LOWER(TRIM(u.email)) = ?
      LIMIT 1`,
     `SELECT u.id, COALESCE(u.token_version, 0) AS tv,
             r.role AS role, r.is_active AS is_active
+            , r.email AS role_email
      FROM app_users u
      LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
      WHERE LOWER(TRIM(u.email)) = ?
      LIMIT 1`,
     `SELECT u.id, 0 AS tv,
             r.role AS role, r.is_active AS is_active
+            , r.email AS role_email
      FROM app_users u
      LEFT JOIN user_roles r ON LOWER(TRIM(r.email)) = LOWER(TRIM(u.email))
      WHERE LOWER(TRIM(u.email)) = ?
@@ -603,4 +572,53 @@ export async function getAuthUser(req, db) {
     isActive,
     tokenVersion: currentTv
   };
+}
+
+// --- User management across the apps -------------------------------------------------------
+// An admin of one app must not be able to hand out (or take away) access to another app, nor
+// take over an account that has access to an app they do not administer. Finance A/R applies
+// the same rule to its own user screens.
+const MANAGED_APPS = [
+  { key: 'payments', label: 'Student Payments' },
+  { key: 'pg', label: 'PG A/R' },
+  { key: 'ug', label: 'UG A/R' }
+];
+
+/** Effective role per app for a user_roles row (or none when there is no row). */
+export function appRolesOf(email, row) {
+  if (!row) return { payments: 'none', pg: 'none', ug: 'none' };
+  const r = resolveUserRoles(email, row);
+  if (!r.hasRoleRow) return { payments: 'none', pg: 'none', ug: 'none' };
+  return { payments: r.paymentsRole, pg: r.pgRole, ug: r.ugRole };
+}
+
+/** Apps the signed-in user administers. */
+export function adminAppsOf(actor) {
+  const email = String(actor?.email || '').trim().toLowerCase();
+  if (email === PRIMARY_ADMIN_EMAIL) return { payments: true, pg: true, ug: true };
+  const isAdmin = (v) => (ROLE_LEVEL_MAP[String(v || '').trim().toLowerCase()] || 0) >= ROLE_LEVEL_MAP.admin;
+  return {
+    payments: isAdmin(actor?.payments_role ?? actor?.paymentsRole),
+    pg: isAdmin(actor?.pg_role ?? actor?.pgRole),
+    ug: isAdmin(actor?.ug_role ?? actor?.ugRole)
+  };
+}
+
+/**
+ * Why `actor` may not make this change, or null when they may. `before`/`after` are appRolesOf()
+ * results; `credentials` is true when the change also sets a password or (de)activates the user.
+ */
+export function userManagementDenial(actor, before, after, { credentials = false } = {}) {
+  const admin = adminAppsOf(actor);
+  const lvl = (v) => ROLE_LEVEL_MAP[String(v || 'none').toLowerCase()] || 0;
+  for (const app of MANAGED_APPS) {
+    if (admin[app.key]) continue;
+    const b = String(before?.[app.key] || 'none');
+    const a = String(after?.[app.key] || 'none');
+    if (b !== a) return `Only a ${app.label} admin can change ${app.label} access.`;
+    if (credentials && (lvl(b) > 0 || lvl(a) > 0)) {
+      return `This account has ${app.label} access, so only a ${app.label} admin can change its password or deactivate it.`;
+    }
+  }
+  return null;
 }

@@ -22,6 +22,8 @@
  * Usage:
  *   npm run backup                                             (export + upload to Drive)
  *   node scripts/backup_to_drive.js --local-only [--out <dir>] (export to a local zip only; default dir: backups/)
+ *   Uploads must be encrypted: set BACKUP_ENCRYPTION_KEY (32+ random characters). Outside CI,
+ *   --allow-plaintext uploads an unencrypted zip anyway.
  */
 
 import fs from 'fs';
@@ -64,6 +66,7 @@ export const BACKUP_TABLES = [
     { table: 'manual_fixes', file: 'manual_fixes.json', key: ['id'] },
     { table: 'notifications', file: 'notifications.json', key: ['id'], optional: true },
     { table: 'notification_reads', file: 'notification_reads.json', key: ['email'], optional: true },
+    { table: 'api_write_log', file: 'api_write_log.jsonl', key: ['id'], optional: true },
     { table: 'audit_logs', file: 'audit_logs_full.jsonl', key: ['id'] }
 ];
 
@@ -636,8 +639,9 @@ export function getGoogleCredentials() {
                 clientSecret: raw.client_secret,
                 refreshToken: raw.token?.refresh_token || raw.refresh_token
             };
-        } catch (e) {
-            console.warn('⚠️  Could not parse GDRIVE_TOKEN_JSON:', e.message);
+        } catch {
+            // Not the error message: a JSON parse error quotes part of the input, i.e. of the token.
+            console.warn('⚠️  Could not parse GDRIVE_TOKEN_JSON (check that the secret is valid JSON).');
         }
     }
 
@@ -942,12 +946,41 @@ export async function applyDriveRetention(accessToken, rootFolderId, keep, { fet
 /**
  * Full backup. With localOnly the zip + manifest are copied to outDir and nothing is uploaded.
  */
+/** Below this a passphrase is still accepted, with a warning (an existing key keeps working). */
+export const RECOMMENDED_KEY_LENGTH = 32;
+
+/**
+ * Refuses a backup that would leave this machine unencrypted. The archive holds password hashes
+ * and student personal data, so an upload without a key is only allowed with --allow-plaintext,
+ * and never in CI (a missing or renamed secret must fail the job, not quietly upload plain zips).
+ */
+export function checkBackupEncryption({ localOnly, encryptionKey, allowPlaintext = false, env = process.env, warn = console.warn }) {
+    const key = String(encryptionKey || '').trim();
+    if (key) {
+        if (key.length < RECOMMENDED_KEY_LENGTH) {
+            warn(`⚠️  BACKUP_ENCRYPTION_KEY is shorter than ${RECOMMENDED_KEY_LENGTH} characters; use a long random key.`);
+        }
+        return;
+    }
+    if (localOnly) return;
+    const inCi = String(env.CI || '').toLowerCase() === 'true' || Boolean(env.GITHUB_ACTIONS);
+    if (inCi) {
+        throw new Error('BACKUP_ENCRYPTION_KEY is not set. Backups uploaded from CI must be encrypted.');
+    }
+    if (!allowPlaintext) {
+        throw new Error('BACKUP_ENCRYPTION_KEY is not set. Set it, or pass --allow-plaintext to upload an unencrypted backup.');
+    }
+    warn('⚠️  Uploading an UNENCRYPTED backup (--allow-plaintext).');
+}
+
 export async function runFullDatabaseBackup({
     localOnly = false,
     outDir = path.resolve('backups'),
     db = null,
-    encryptionKey = process.env.BACKUP_ENCRYPTION_KEY || ''
+    encryptionKey = process.env.BACKUP_ENCRYPTION_KEY || '',
+    allowPlaintext = false
 } = {}) {
+    checkBackupEncryption({ localOnly, encryptionKey, allowPlaintext });
     console.log('='.repeat(75));
     console.log(localOnly ? '💾 FAWRY DATABASE BACKUP (LOCAL ONLY)' : '☁️  FAWRY AUTOMATED BACKUP TO GOOGLE DRIVE');
     console.log('='.repeat(75));
@@ -1075,10 +1108,16 @@ if (process.argv[1] && process.argv[1].endsWith('backup_to_drive.js')) {
     const argv = process.argv.slice(2);
     const outIdx = argv.indexOf('--out');
     const keyIdx = argv.indexOf('--encryption-key');
+    const flagKey = keyIdx >= 0 && argv[keyIdx + 1] ? argv[keyIdx + 1] : '';
+    if (flagKey) {
+        // A key on the command line shows up in the process list and shell history.
+        console.warn('⚠️  --encryption-key exposes the key in shell history; prefer the BACKUP_ENCRYPTION_KEY environment variable.');
+    }
     runFullDatabaseBackup({
         localOnly: argv.includes('--local-only'),
         outDir: outIdx >= 0 && argv[outIdx + 1] ? path.resolve(argv[outIdx + 1]) : path.resolve('backups'),
-        encryptionKey: keyIdx >= 0 && argv[keyIdx + 1] ? argv[keyIdx + 1] : (process.env.BACKUP_ENCRYPTION_KEY || '')
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY || flagKey,
+        allowPlaintext: argv.includes('--allow-plaintext')
     }).catch(err => {
         console.error('❌ Backup failed:', err);
         process.exit(1);

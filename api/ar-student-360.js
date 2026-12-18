@@ -93,10 +93,12 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     const isAbort = err?.name === 'AbortError';
+    // Driver / network messages can name internal hosts: log them, show a fixed message.
+    if (!isAbort) console.error('[ar-student-360] Finance A/R request failed:', err?.message || err);
     return sendJson(res, 200, {
       available: false,
       student_id: Number(sid),
-      error: isAbort ? 'Finance A/R request timed out.' : (err?.message || 'Finance A/R unavailable.')
+      error: isAbort ? 'Finance A/R request timed out.' : 'Finance A/R unavailable.'
     });
   } finally {
     clearTimeout(timeoutId);
