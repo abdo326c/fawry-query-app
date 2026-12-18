@@ -8,7 +8,7 @@ import { describe, test, expect, beforeAll } from 'vitest';
 import { createClient } from '@libsql/client';
 import { setDbClient } from '../api/_lib/db.js';
 import { hashPassword } from '../api/_lib/auth.js';
-import { addNotification, audiencesFor } from '../api/_lib/notifications.js';
+import { addNotification, audiencesFor, ensureNotificationsSchema } from '../api/_lib/notifications.js';
 import authHandler from '../api/auth.js';
 import queryHandler from '../api/query.js';
 import rpcHandler from '../api/rpc.js';
@@ -51,6 +51,9 @@ describe('notification center', () => {
         expect(audiencesFor({ payments_role: 'viewer', ar_role: 'none' })).toEqual(['all', 'payments']);
         expect(audiencesFor({ payments_role: 'none', pg_role: 'accountant' })).toEqual(['all', 'ar']);
         expect(audiencesFor({ payments_role: 'admin', ar_role: 'viewer' })).toEqual(['all', 'payments', 'ar', 'admin']);
+        expect(audiencesFor({ payments_role: 'none', ar_role: 'viewer', ug_role: 'viewer' })).toEqual(['all', 'ar', 'ar:ug']);
+        // A module role without an A/R login is not enough (A/R would not let them in)
+        expect(audiencesFor({ payments_role: 'none', ar_role: 'none', pg_role: 'viewer' })).not.toContain('ar:pg');
     });
 
     test('lists newest first, filters by audience, counts unread and marks seen', async () => {
@@ -98,6 +101,49 @@ describe('notification center', () => {
         const item = (await call(notificationsHandler, { action: 'list' }, owner)).body.items.find(i => i.title === 'New Fawry import: orders.csv');
         expect(item.body).toBe('10 of 10 record(s) saved.');
         expect(item.link_path).toBe('#import-history');
+    });
+
+    test('module notices stay in their module; unknown audiences go to admins only', async () => {
+        await addNotification(db, { title: 'PG dispute', audience: 'ar:pg' });
+        await addNotification(db, { title: 'Typo audience', audience: 'everyone' });
+        const owner_ = (await call(notificationsHandler, { action: 'list' }, owner)).body.items.map(i => i.title);
+        expect(owner_.slice(0, 2)).toEqual(['Typo audience', 'PG dispute']);
+        const pay = (await call(notificationsHandler, { action: 'list' }, payOnly)).body.items.map(i => i.title);
+        expect(pay).not.toContain('PG dispute');
+        expect(pay).not.toContain('Typo audience');
+    });
+
+    test('an import row always names the signed-in uploader, and long file names are cut', async () => {
+        const res = await call(queryHandler, {
+            table: 'import_batches', operation: 'insert', returning: 'id',
+            values: [{ id: 'b-forged', user_email: 'ammahmoud@nu.edu.eg', file_name: 'x'.repeat(500), status: 'failed',
+                       records_processed: 1, records_inserted: 0, details: { type: 'links' } }]
+        }, payOnly);
+        expect(res.status).toBe(200);
+        const row = (await db.execute("SELECT user_email FROM import_batches WHERE id = 'b-forged'")).rows[0];
+        expect(row.user_email).toBe('pay@nu.edu.eg');
+        // ...and an update cannot rewrite it
+        await call(queryHandler, {
+            table: 'import_batches', operation: 'update', values: { user_email: 'ammahmoud@nu.edu.eg', status: 'failed' },
+            filters: [{ op: 'eq', column: 'id', value: 'b-forged' }]
+        }, payOnly);
+        expect((await db.execute("SELECT user_email FROM import_batches WHERE id = 'b-forged'")).rows[0].user_email).toBe('pay@nu.edu.eg');
+
+        const n = (await db.execute("SELECT title, actor FROM notifications WHERE dedupe_key = 'import:b-forged'")).rows[0];
+        expect(n.actor).toBe('pay@nu.edu.eg');
+        expect(n.title).toBe('Import failed: ' + 'x'.repeat(120));
+    });
+
+    test('the first trigger version is replaced where it was installed', async () => {
+        const old = createClient({ url: ':memory:' });
+        await old.executeMultiple(`
+            CREATE TABLE import_batches (id TEXT PRIMARY KEY, status TEXT, file_name TEXT, user_email TEXT,
+                records_processed INTEGER, records_inserted INTEGER, details TEXT);
+            CREATE TRIGGER trg_import_batches_notify_ins AFTER INSERT ON import_batches BEGIN SELECT 1; END;
+            CREATE TRIGGER trg_import_batches_notify_upd AFTER UPDATE ON import_batches BEGIN SELECT 1; END;`);
+        await ensureNotificationsSchema(old);
+        const names = (await old.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_import_batches_notify%' ORDER BY name")).rows.map(r => r.name);
+        expect(names).toEqual(['trg_import_batches_notify_v2_ins', 'trg_import_batches_notify_v2_upd']);
     });
 
     test('closing and reopening a period notifies everyone', async () => {

@@ -8,7 +8,9 @@ import { withDbRetry, withDbWriteRetry } from './db.js';
 import { roleLevel } from './rbac.js';
 
 export const NOTIFICATION_SEVERITIES = ['info', 'success', 'warning', 'error'];
-export const NOTIFICATION_AUDIENCES = ['all', 'payments', 'ar', 'admin'];
+// 'ar' is every Finance A/R user; 'ar:pg' / 'ar:ug' only users of that module, for
+// anything that names a module's students, batches or gaps.
+export const NOTIFICATION_AUDIENCES = ['all', 'payments', 'ar', 'ar:pg', 'ar:ug', 'admin'];
 export const MAX_NOTIFICATIONS_LIST = 50;
 
 const ensuredDbs = new WeakSet();
@@ -37,7 +39,10 @@ export const NOTIFICATIONS_SCHEMA_SQL = [
     last_seen_id  INTEGER NOT NULL DEFAULT 0,
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE TRIGGER IF NOT EXISTS trg_import_batches_notify_ins
+  // The first version of these triggers did not cap the file name; replace it where it was installed.
+  'DROP TRIGGER IF EXISTS trg_import_batches_notify_ins',
+  'DROP TRIGGER IF EXISTS trg_import_batches_notify_upd',
+  `CREATE TRIGGER IF NOT EXISTS trg_import_batches_notify_v2_ins
    AFTER INSERT ON import_batches
    WHEN NEW.status IN ('success', 'partial', 'failed')
    BEGIN
@@ -46,12 +51,12 @@ export const NOTIFICATIONS_SCHEMA_SQL = [
             CASE NEW.status WHEN 'failed' THEN 'error' WHEN 'partial' THEN 'warning' ELSE 'info' END,
             'all',
             CASE NEW.status WHEN 'failed' THEN 'Import failed: ' WHEN 'partial' THEN 'Import partly saved: ' ELSE 'New Fawry import: ' END
-              || COALESCE(NEW.file_name, 'file'),
+              || COALESCE(substr(NEW.file_name, 1, 120), 'file'),
             COALESCE(NEW.records_inserted, 0) || ' of ' || COALESCE(NEW.records_processed, 0) || ' record(s) saved.',
             'payments', '#import-history', NEW.user_email, 'import:' || NEW.id
      WHERE NEW.status <> 'success' OR (CASE WHEN json_valid(NEW.details) THEN json_extract(NEW.details, '$.type') END) = 'transactions';
    END`,
-  `CREATE TRIGGER IF NOT EXISTS trg_import_batches_notify_upd
+  `CREATE TRIGGER IF NOT EXISTS trg_import_batches_notify_v2_upd
    AFTER UPDATE OF status ON import_batches
    WHEN NEW.status IN ('success', 'partial', 'failed') AND COALESCE(OLD.status, '') <> NEW.status
    BEGIN
@@ -60,7 +65,7 @@ export const NOTIFICATIONS_SCHEMA_SQL = [
             CASE NEW.status WHEN 'failed' THEN 'error' WHEN 'partial' THEN 'warning' ELSE 'info' END,
             'all',
             CASE NEW.status WHEN 'failed' THEN 'Import failed: ' WHEN 'partial' THEN 'Import partly saved: ' ELSE 'New Fawry import: ' END
-              || COALESCE(NEW.file_name, 'file'),
+              || COALESCE(substr(NEW.file_name, 1, 120), 'file'),
             COALESCE(NEW.records_inserted, 0) || ' of ' || COALESCE(NEW.records_processed, 0) || ' record(s) saved.',
             'payments', '#import-history', NEW.user_email, 'import:' || NEW.id
      WHERE NEW.status <> 'success' OR (CASE WHEN json_valid(NEW.details) THEN json_extract(NEW.details, '$.type') END) = 'transactions';
@@ -93,7 +98,7 @@ export function notificationStatement({
       clip(source, 20) || 'payments',
       clip(category, 40) || 'general',
       NOTIFICATION_SEVERITIES.includes(severity) ? severity : 'info',
-      NOTIFICATION_AUDIENCES.includes(audience) ? audience : 'all',
+      NOTIFICATION_AUDIENCES.includes(audience) ? audience : 'admin', // unknown → narrowest
       clip(title, 200) || 'Notification',
       clip(body, 1000),
       linkApp === 'ar' || linkApp === 'payments' ? linkApp : null,
@@ -123,6 +128,10 @@ export function audiencesFor(user) {
   const ar = Math.max(roleLevel(user?.ar_role), roleLevel(user?.pg_role), roleLevel(user?.ug_role));
   if (pay > 0) out.push('payments');
   if (ar > 0) out.push('ar');
+  // Module notices follow A/R's own rule: an A/R login and a role in that module.
+  const arLogin = roleLevel(user?.ar_role) > 0;
+  if (arLogin && roleLevel(user?.pg_role) > 0) out.push('ar:pg');
+  if (arLogin && roleLevel(user?.ug_role) > 0) out.push('ar:ug');
   if (pay >= roleLevel('admin') || ar >= roleLevel('admin')) out.push('admin');
   return out;
 }

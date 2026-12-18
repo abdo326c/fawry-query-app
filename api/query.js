@@ -644,9 +644,14 @@ export default async function handler(req, res) {
       if (rawRows.length > MAX_WRITE_ROWS) {
         return sendJson(res, 413, { error: `Too many rows in one request (max ${MAX_WRITE_ROWS}). Send them in smaller chunks.` });
       }
-      const rows = rawRows.filter(Boolean);
+      let rows = rawRows.filter(Boolean);
       if (rows.length === 0) {
         return sendJson(res, 200, { data: [] });
+      }
+      if (table === 'import_batches') {
+        // The uploader is whoever is signed in, never what the browser says: the row
+        // names them in Import History and in the notification it raises.
+        rows = rows.map(r => ({ ...r, user_email: user.email }));
       }
 
       let levelMap = null;
@@ -809,6 +814,7 @@ export default async function handler(req, res) {
 
     if (operation === 'update') {
       const updates = body.values && typeof body.values === 'object' ? { ...body.values } : {};
+      if (table === 'import_batches') delete updates.user_email; // set on insert, never rewritten
       const allowedCols = TABLE_COLUMNS[table];
       const setCols = Object.keys(updates).filter(c => allowedCols.has(c) && updates[c] !== undefined);
       if (setCols.length === 0) {
