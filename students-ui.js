@@ -2142,27 +2142,7 @@ class StudentsUiMixin {
 
                 if (window.lucide) lucide.createIcons({ root: headerEl });
 
-                const cleanProfileSid = String(sid || '').trim();
-                const arSlot = document.getElementById('student-ar-360-banner');
-                if (arSlot && /^\d{1,12}$/.test(cleanProfileSid) && typeof this.hasArAccess === 'function' && this.hasArAccess()) {
-                    arSlot.dataset.ar360Sid = cleanProfileSid;
-                    arSlot.innerHTML = `<div class="student-ar-360-banner is-loading"><span class="ar360-muted"><i data-lucide="loader" class="spin" style="width: 13px; height: 13px;"></i> Loading live Finance A/R snapshot...</span></div>`;
-                    if (window.lucide) lucide.createIcons({ root: arSlot });
-                    void this.fetchStudentAr360(cleanProfileSid).then((snap) => {
-                        const liveSlot = document.getElementById('student-ar-360-banner');
-                        if (!liveSlot || liveSlot.dataset.ar360Sid !== cleanProfileSid) return;
-                        if (!snap || !snap.available) {
-                            liveSlot.innerHTML = '';
-                            return;
-                        }
-                        liveSlot.innerHTML = this.renderStudentAr360BannerHtml(snap, cleanProfileSid);
-                        liveSlot.querySelector('.btn-open-ar-360')?.addEventListener('click', (ev) => {
-                            const path = ev.currentTarget?.getAttribute('data-ar-path');
-                            this.switchToArApp(path || `/statement?sid=${encodeURIComponent(cleanProfileSid)}`);
-                        });
-                        if (window.lucide) lucide.createIcons({ root: liveSlot });
-                    });
-                }
+                this.mountStudentAr360('student-ar-360-banner', sid);
             }
 
             if (!txs || txs.length === 0) {

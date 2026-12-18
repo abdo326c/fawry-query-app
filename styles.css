@@ -2471,6 +2471,25 @@ tr:hover .inline-copy-btn,
     color: #38bdf8;
 }
 
+.ar360-badge.is-warning {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #f59e0b;
+}
+
+.student-ar-360-banner.is-unavailable,
+.student-ar-360-chip.is-unavailable {
+    border-style: dashed;
+    border-color: rgba(245, 158, 11, 0.45);
+}
+
+.student-ar-360-chip.is-unavailable .ar360-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
 .ar360-balances {
     display: inline-flex;
     align-items: center;

@@ -335,12 +335,13 @@ class AdminAuditMixin {
         });
 
         btnApply?.addEventListener('click', async () => {
-            const ok = window.confirm(
-                'Apply the student data sync?\n\n' +
+            const message = 'Apply the student data sync?\n\n' +
                 'Finance A/R levels will follow the (PG)/(UG) tag here, empty fields here will be filled from Finance A/R, ' +
                 'students missing here will be added, and Finance A/R\'s old copies of identity fields will be cleared. ' +
-                'Programs that are only "(PG)" or "(UG)" are left for you to fix. The run is recorded in the Finance A/R audit log.'
-            );
+                'Programs that are only "(PG)" or "(UG)" are left for you to fix. The run is recorded in the Finance A/R audit log.';
+            const ok = window.customConfirm
+                ? await window.customConfirm(message, 'Apply Sync', 'Cancel')
+                : window.confirm(message);
             if (!ok) return;
             setBusy(true);
             out.textContent = 'Applying in Finance A/R…';

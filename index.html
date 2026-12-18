@@ -671,6 +671,10 @@
                             <span style="color: var(--text-muted); font-size: 0.78rem;">Records:</span>
                             <strong id="tx-stat-count" style="font-size: 0.92rem; color: var(--text-main);">0</strong>
                         </div>
+                        <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);" title="Sum of item price for every record matching the current filters">
+                            <span style="color: var(--text-muted); font-size: 0.78rem;">Filtered Total:</span>
+                            <strong id="tx-stat-filter-amount" style="font-size: 0.92rem; color: var(--primary);">—</strong>
+                        </div>
                         <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);">
                             <span style="color: var(--text-muted); font-size: 0.78rem;">Page Total:</span>
                             <strong id="tx-stat-page-amount" style="font-size: 0.92rem; color: var(--primary);">EGP 0.00</strong>
@@ -786,7 +790,7 @@
                             <select id="page-size" class="input-text" style="padding: 0.3rem 1.5rem 0.3rem 0.5rem; font-size: 0.85rem;">
                                 <option value="10">10</option>
                                 <option value="25">25</option>
-                                <option value="50">50</option>
+                                <option value="50" selected>50</option>
                                 <option value="100">100</option>
                             </select>
                         </div>

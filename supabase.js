@@ -148,6 +148,8 @@ class TursoQueryBuilder {
       this._payload.columns = columns || '*';
       if (opts?.count) this._payload.count = opts.count;
       if (opts?.head) this._payload.head = true;
+      // Totals over the whole filter, returned as `sums` (needs count: 'exact').
+      if (Array.isArray(opts?.sum) && opts.sum.length > 0) this._payload.sum = opts.sum;
     } else {
       // Chained .select() after insert/upsert/update/delete
       this._payload.returning = columns || '*';
@@ -209,7 +211,7 @@ class TursoQueryBuilder {
 
   async _exec() {
     const res = await apiFetch('/api/query', this._payload);
-    return { data: res.data, count: res.count, error: res.error };
+    return { data: res.data, count: res.count, sums: res._raw?.sums ?? null, error: res.error };
   }
 
   then(resolve, reject) {

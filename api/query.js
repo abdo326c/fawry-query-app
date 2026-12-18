@@ -560,15 +560,30 @@ export default async function handler(req, res) {
       const { whereSql, args } = buildWhereClause(table, body.filters, extraClauses);
       const allArgs = [...extraArgs, ...args];
       const orderSql = buildOrderClause(table, body.orders);
-      const countSql = `SELECT COUNT(*) AS cnt FROM ${quoteIdent(table)} ${whereSql}`;
+      // Optional totals over the whole filter (not just the page), computed in the count query.
+      // Only known columns of the table are accepted; anything else is ignored.
+      const allowedSumCols = TABLE_COLUMNS[table];
+      const sumCols = Array.isArray(body.sum) && body.count === 'exact' && allowedSumCols
+        ? [...new Set(body.sum.map(c => String(c || '').trim()))].filter(c => allowedSumCols.has(c)).slice(0, 5)
+        : [];
+      const sumSql = sumCols.map((c, i) => `, COALESCE(SUM(CAST(${quoteIdent(c)} AS REAL)), 0) AS "sum_${i}"`).join('');
+      const countSql = `SELECT COUNT(*) AS cnt${sumSql} FROM ${quoteIdent(table)} ${whereSql}`;
+      const readSums = (row) => {
+        if (sumCols.length === 0) return undefined;
+        const out = {};
+        sumCols.forEach((c, i) => { out[c] = Number(row?.[`sum_${i}`] || 0); });
+        return out;
+      };
 
       if (body.head === true) {
         let totalCount = null;
+        let sums;
         if (body.count === 'exact') {
           const countRes = await withDbRetry(() => db.execute({ sql: countSql, args: allArgs }));
           totalCount = Number(countRes.rows[0]?.cnt || 0);
+          sums = readSums(countRes.rows[0]);
         }
-        return sendJson(res, 200, { data: null, count: totalCount });
+        return sendJson(res, 200, { data: null, count: totalCount, ...(sums ? { sums } : {}) });
       }
 
       const selectCols = parseColumns(table, body.columns);
@@ -585,6 +600,7 @@ export default async function handler(req, res) {
 
       const selectSql = `SELECT ${selectCols} FROM ${quoteIdent(table)} ${whereSql} ${orderSql} ${limitSql}`;
       let totalCount = null;
+      let sums;
       let result;
 
       if (body.count === 'exact') {
@@ -593,6 +609,7 @@ export default async function handler(req, res) {
           { sql: selectSql, args: allArgs }
         ], 'read'));
         totalCount = Number(countRes.rows[0]?.cnt || 0);
+        sums = readSums(countRes.rows[0]);
         result = selectRes;
       } else {
         result = await withDbRetry(() => db.execute({ sql: selectSql, args: allArgs }));
@@ -614,7 +631,7 @@ export default async function handler(req, res) {
         return sendJson(res, 200, { data: rows[0] || null, count: totalCount });
       }
 
-      return sendJson(res, 200, { data: rows, count: totalCount });
+      return sendJson(res, 200, { data: rows, count: totalCount, ...(sums ? { sums } : {}) });
     }
 
     if (operation === 'insert' || operation === 'upsert') {

@@ -1484,7 +1484,7 @@ test('Studio production layout, ui-chrome, all 11 views, 18 modals, toasts, them
         expect(document.getElementById('foreign-page-info')?.textContent).toBe('Page 2 of 3');
 
         // Payment Links jump via Enter key
-        window.app.filteredPaymentLinks = Array.from({ length: 30 }, (_, i) => ({
+        window.app.filteredPaymentLinks = Array.from({ length: 120 }, (_, i) => ({
             id: `pl-jump-${i + 1}`,
             name: `Link ${i + 1}`,
             amount: 500,

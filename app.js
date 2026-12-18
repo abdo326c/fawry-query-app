@@ -86,7 +86,7 @@ class App {
         this.currentUser = null;
         this.userRole = 'viewer';
         this.currentPage = 1;
-        this.pageSize = 10;
+        this.pageSize = 50;
         
         this.headerFilters = {
             transactions: {},
@@ -760,18 +760,23 @@ class App {
         return Boolean(this.currentUser) && effRole !== 'none' && effRole !== 'deactivated';
     }
 
-    async fetchStudentAr360(studentId) {
+    async fetchStudentAr360(studentId, { force = false } = {}) {
         const sid = String(studentId || '').trim();
         if (!/^\d{1,12}$/.test(sid) || !this.hasArAccess()) return null;
         if (!this._ar360Cache) this._ar360Cache = new Map();
 
         const cached = this._ar360Cache.get(sid);
-        if (cached && (Date.now() - cached.ts) < 60000) {
+        if (!force && cached && (Date.now() - cached.ts) < 60000) {
             return cached.data;
         }
         try {
             const { data } = await supabase.ar.getStudent360(sid);
             if (!data) return null;
+            // Never cache an outage: the next view (or Retry) should ask A/R again.
+            if (!data.available) {
+                this._ar360Cache.delete(sid);
+                return data;
+            }
             if (this._ar360Cache.size > 200) {
                 const oldestKey = this._ar360Cache.keys().next().value;
                 if (oldestKey) this._ar360Cache.delete(oldestKey);
@@ -779,8 +784,68 @@ class App {
             this._ar360Cache.set(sid, { ts: Date.now(), data });
             return data;
         } catch (_err) {
-            return { available: false, student_id: Number(sid) };
+            return { available: false, student_id: Number(sid), error: 'Could not reach Finance A/R.' };
         }
+    }
+
+    renderStudentAr360UnavailableHtml(data, { compact = false } = {}) {
+        const reason = String(data?.error || '').trim();
+        const timedOut = /timed out/i.test(reason);
+        const msg = timedOut
+            ? 'Finance A/R is taking too long to respond.'
+            : 'Finance A/R is unavailable right now.';
+        const cls = compact ? 'student-ar-360-chip is-unavailable' : 'student-ar-360-banner is-empty is-unavailable';
+        return `
+            <div class="${cls}" role="status">
+                <div class="ar360-left">
+                    <span class="ar360-badge is-warning"><i data-lucide="cloud-off" style="width: 12px; height: 12px;"></i> A/R offline</span>
+                    <span class="ar360-muted" title="${escapeHTML(reason)}">${escapeHTML(msg)} Balances and holds could not be loaded.</span>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm btn-retry-ar-360">
+                    <i data-lucide="refresh-cw" style="width: 13px; height: 13px;"></i> Retry
+                </button>
+            </div>
+        `;
+    }
+
+    /**
+     * Load the live A/R snapshot into a slot element. Shows a loading state,
+     * the banner (or compact chip), or an "A/R offline" state with Retry.
+     * The slot's dataset.ar360Sid guards against a stale response landing
+     * after the user has moved to another student.
+     */
+    mountStudentAr360(slotId, sid, { compact = false, force = false } = {}) {
+        const cleanSid = String(sid || '').trim();
+        const slot = document.getElementById(slotId);
+        if (!slot || !/^\d{1,12}$/.test(cleanSid) || !this.hasArAccess()) return;
+        slot.dataset.ar360Sid = cleanSid;
+        if (!compact) {
+            slot.innerHTML = `<div class="student-ar-360-banner is-loading"><span class="ar360-muted"><i data-lucide="loader" class="spin" style="width: 13px; height: 13px;"></i> Loading live Finance A/R snapshot...</span></div>`;
+            if (window.lucide) lucide.createIcons({ root: slot });
+        }
+        void this.fetchStudentAr360(cleanSid, { force }).then((snap) => {
+            const live = document.getElementById(slotId);
+            if (!live || live.dataset.ar360Sid !== cleanSid) return;
+            if (!snap) {
+                live.innerHTML = '';
+                return;
+            }
+            if (!snap.available) {
+                live.innerHTML = this.renderStudentAr360UnavailableHtml(snap, { compact });
+                live.querySelector('.btn-retry-ar-360')?.addEventListener('click', () => {
+                    this.mountStudentAr360(slotId, cleanSid, { compact, force: true });
+                });
+            } else {
+                live.innerHTML = compact
+                    ? this.renderStudentAr360CompactChipHtml(snap, cleanSid)
+                    : this.renderStudentAr360BannerHtml(snap, cleanSid);
+                live.querySelector('.btn-open-ar-360')?.addEventListener('click', (ev) => {
+                    const path = ev.currentTarget?.getAttribute('data-ar-path');
+                    this.switchToArApp(path || `/statement?sid=${encodeURIComponent(cleanSid)}`);
+                });
+            }
+            if (window.lucide) lucide.createIcons({ root: live });
+        });
     }
 
     formatAr360BalanceLabel(entry) {
@@ -2624,11 +2689,12 @@ class App {
         tbody.innerHTML = Array(5).fill('<tr class="skeleton-row">' + '<td><div class="skeleton-cell" style="width:80%"></div></td>'.repeat(11) + '</tr>').join('');
 
         const filterKey = this.getTransactionsFilterKey();
-        const reuseCount = this.currentPage > 1 && this._txCountCache?.key === filterKey && typeof this._txCountCache.count === 'number';
+        const reuseCount = this.currentPage > 1 && this._txCountCache?.key === filterKey && typeof this._txCountCache.count === 'number'
+            && this._txCountCache.sums != null;
         const txCols = 'id, reference_number, payment_date, student_id, original_student_id, student_level, customer_mobile, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, merchant_name, bank, check_column, file_name, id_status, is_settled, settlement_batch, erp_batch_number, erp_voucher';
 
         let query = this.applyTransactionFiltersToQuery(
-            supabase.from('transactions').select(txCols, reuseCount ? {} : { count: 'exact' })
+            supabase.from('transactions').select(txCols, reuseCount ? {} : { count: 'exact', sum: ['item_price'] })
         );
 
         const fromRange = (this.currentPage - 1) * this.pageSize;
@@ -2636,7 +2702,7 @@ class App {
         const sortCol = this.txSortCol || 'payment_date';
         const sortAsc = Boolean(this.txSortAsc);
 
-        const { data, count: fetchedCount, error } = await query
+        const { data, count: fetchedCount, sums: fetchedSums, error } = await query
             .order(sortCol, { ascending: sortAsc })
             .order('id', { ascending: sortAsc })
             .range(fromRange, toRange);
@@ -2652,8 +2718,9 @@ class App {
         if (requestId !== this.txRequestId) return;
 
         const totalCount = reuseCount ? this._txCountCache.count : fetchedCount;
+        const filterSums = reuseCount ? this._txCountCache.sums : fetchedSums;
         if (!error && typeof totalCount === 'number') {
-            this._txCountCache = { key: filterKey, count: totalCount };
+            this._txCountCache = { key: filterKey, count: totalCount, sums: filterSums || null };
         }
         if (!error) this.markTabLoaded('transactions');
 
@@ -2673,7 +2740,12 @@ class App {
         const elCount = document.getElementById('tx-stat-count');
         const elPageAmt = document.getElementById('tx-stat-page-amount');
         const elHealth = document.getElementById('tx-stat-page-health');
+        const elFilterAmt = document.getElementById('tx-stat-filter-amount');
         if (elCount) elCount.textContent = (totalCount || 0).toLocaleString();
+        if (elFilterAmt) {
+            const filterTotal = Number(filterSums?.item_price);
+            elFilterAmt.textContent = Number.isFinite(filterTotal) && filterSums ? `EGP ${formatMoney(filterTotal)}` : '—';
+        }
 
         if (error) {
             tbody.innerHTML = `<tr><td colspan="11" style="color: var(--danger);">${escapeHTML(error.message)}</td></tr>`;
@@ -3402,22 +3474,8 @@ class App {
             }
         }
 
-        const ar360El = document.getElementById('tx-detail-ar-360');
-        const cleanSid = String(tx.student_id || '').trim();
-        if (ar360El && /^\d{1,12}$/.test(cleanSid) && this.hasArAccess()) {
-            ar360El.dataset.ar360Sid = cleanSid;
-            void this.fetchStudentAr360(cleanSid).then((snap) => {
-                const liveEl = document.getElementById('tx-detail-ar-360');
-                if (!liveEl || liveEl.dataset.ar360Sid !== cleanSid || !snap?.available) return;
-                const html = this.renderStudentAr360CompactChipHtml(snap, cleanSid);
-                if (!html) return;
-                liveEl.innerHTML = html;
-                liveEl.querySelector('.btn-open-ar-360')?.addEventListener('click', (ev) => {
-                    const path = ev.currentTarget?.getAttribute('data-ar-path');
-                    this.switchToArApp(path || `/statement?sid=${encodeURIComponent(cleanSid)}`);
-                });
-                if (window.lucide) lucide.createIcons({ root: liveEl });
-            });
+        if (document.getElementById('tx-detail-ar-360')) {
+            this.mountStudentAr360('tx-detail-ar-360', tx.student_id, { compact: true });
         }
     }
 
