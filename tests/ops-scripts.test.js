@@ -353,7 +353,7 @@ describe('monthly restore test', () => {
 
     const dir2 = fs.mkdtempSync(path.join(tmpDir, 'restore-'));
     await expect(testRestore({ ...got, dir: dir2, decryptionKey: 'wrong key wrong key', log: quiet })).rejects.toThrow(/decryption failed/i);
-  });
+  }, 60000); // writes real database files: slow on Windows when all tests run
 
   test('a backup made before the import-history tables existed still restores', async () => {
     const source = await makeDb('older_source');

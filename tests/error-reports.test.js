@@ -40,9 +40,13 @@ describe('browser side', () => {
     installErrorReporting({ send, isSignedIn: () => signedIn, getView: () => 'transactions' });
   });
   test('sends each error once, up to 10 per page, only when signed in', () => {
-    reportError(new TypeError('boom'));
-    reportError(new TypeError('boom'));
+    // Fixed stacks: real ones differ per line, and Windows paths are not read as code positions.
+    const boomAt = line => Object.assign(new TypeError('boom'), { stack: `TypeError: boom\n    at save (https://pay.example.test/app.js:${line}:5)` });
+    reportError(boomAt(10));
+    reportError(boomAt(10));
     expect(send).toHaveBeenCalledTimes(1);
+    reportError(boomAt(20)); // same message from another place is another error
+    expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[0][0]).toMatchObject({ type: 'TypeError', message: 'boom', view: 'transactions' });
     for (const c of 'abcdefghijklmnop') reportError(new Error(`problem ${c}`));
     expect(send).toHaveBeenCalledTimes(10);
