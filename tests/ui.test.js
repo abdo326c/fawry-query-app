@@ -1974,6 +1974,15 @@ test('BM import window is cleared after Cancel, after Import, and when reopened'
         expect(modal.classList.contains('hidden')).toBe(true);
         isCleared();
 
+        const copies = () => app.foreignTransactions.filter(r => r.reference_number === 'FJB0000000009');
+        expect(copies()).toHaveLength(1);
+        const total = app.foreignTransactions.length;
+        await load();
+        await app.savePendingForeignDeposits();                       // same statement again
+        expect(copies()).toHaveLength(1);
+        expect(app.foreignTransactions).toHaveLength(total);
+        expect(app.filteredForeignTransactions.filter(r => r.reference_number === 'FJB0000000009').length).toBeLessThanOrEqual(1);
+
         await load();
         modal.classList.add('hidden');                                 // closed some other way (Esc)
         document.getElementById('btn-show-foreign-import').click();   // reopened -> empty
