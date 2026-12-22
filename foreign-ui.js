@@ -63,6 +63,49 @@ export function mergeExistingForeignMatch(incoming, existing) {
     return out;
 }
 
+/**
+ * Adds imported statement rows to the loaded BM deposits, one row per reference number (the same
+ * rule as the database upsert). A deposit already in the list is updated in place, keeping its
+ * database id, ERP posting and protected student match, instead of being shown twice.
+ * Returns { rows, added, updated }.
+ */
+export function mergeImportedForeignRows(existingRows, incomingRows) {
+    const rows = [...(existingRows || [])];
+    const keyOf = r => String(r?.reference_number || '').trim();
+    const indexByRef = new Map();
+    rows.forEach((r, i) => {
+        const key = keyOf(r);
+        if (key && !indexByRef.has(key)) indexByRef.set(key, i);
+    });
+    const addedRefs = new Set();
+    const updatedRefs = new Set();
+    for (const incoming of incomingRows || []) {
+        const key = keyOf(incoming);
+        if (!key) continue;
+        const idx = indexByRef.get(key);
+        if (idx === undefined) {
+            indexByRef.set(key, rows.length);
+            rows.push(incoming);
+            addedRefs.add(key);
+            continue;
+        }
+        const existing = rows[idx];
+        const next = mergeExistingForeignMatch(incoming, existing);
+        const sameStudent = String(next.student_id || '') === String(existing.student_id || '');
+        rows[idx] = {
+            ...existing,
+            // The stored UG/PG level belongs to the stored student only.
+            ...(sameStudent ? {} : { student_level: null }),
+            ...next,
+            _uid: existing._uid || incoming._uid,
+            erp_batch_number: existing.erp_batch_number ?? null,
+            erp_voucher: existing.erp_voucher ?? null
+        };
+        if (!addedRefs.has(key)) updatedRefs.add(key);
+    }
+    return { rows, added: addedRefs.size, updated: updatedRefs.size };
+}
+
 /** Keep-copy score for BM duplicate groups: ERP-posted > Valid ID > manual match > external ref. */
 export function scoreForeignDuplicateKeepCopy(r) {
     return (String(r?.erp_batch_number || '').trim() ? 1000 : 0)
@@ -1071,8 +1114,9 @@ class ForeignUiMixin {
             return norm;
         });
 
-        // Append incoming rows so if duplicate statements/transactions were imported, Detect Duplicates can inspect & remove them
-        this.foreignTransactions = [...(this.foreignTransactions || []), ...incomingRows];
+        // Re-importing a statement updates the deposits already listed; it never adds a second copy.
+        const { rows: mergedRows, added, updated } = mergeImportedForeignRows(this.foreignTransactions, incomingRows);
+        this.foreignTransactions = mergedRows;
         this.persistForeignTransactionsLocal();
 
         // Also upsert into Supabase foreign_transactions if table exists
@@ -1088,9 +1132,9 @@ class ForeignUiMixin {
         this.erpBaseKey = null;
         this.applyForeignFilters();
         if (syncRes.error) {
-            Toast.show(`Saved ${incomingRows.length} locally, but Supabase sync failed: ${syncRes.error.message}`, 'warning');
+            Toast.show(`Saved ${added + updated} locally, but Supabase sync failed: ${syncRes.error.message}`, 'warning');
         } else {
-            Toast.show(`Saved ${incomingRows.length} student deposits to BM Transactions`, 'success');
+            Toast.show(`Imported to BM Transactions: ${added} new deposit(s), ${updated} already there (updated, not duplicated)`, 'success');
         }
     }
 
