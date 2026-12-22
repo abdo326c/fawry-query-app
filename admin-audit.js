@@ -447,8 +447,8 @@ class AdminAuditMixin {
                 const kpiStorageUsed = document.getElementById('admin-kpi-storage-used');
                 const kpiStorageSub = document.getElementById('admin-kpi-storage-sub');
                 if (kpiStorageUsed) kpiStorageUsed.textContent = '-- / 500 MB';
-                if (kpiStorageSub) kpiStorageSub.textContent = 'Run migration 2.11.6';
-                tablesEl.innerHTML = `<span style="color: var(--text-muted);">Storage stats unavailable (${escapeHTML(err.message)}). Run migration <code>2.11.6_multiuser_performance_and_storage_meter.sql</code> in Supabase SQL Editor.</span>`;
+                if (kpiStorageSub) kpiStorageSub.textContent = 'Unavailable';
+                tablesEl.innerHTML = `<span style="color: var(--text-muted);">Storage stats unavailable (${escapeHTML(err.message)}). Run <code>node scripts/turso_setup.mjs</code> to add missing tables.</span>`;
             }
             return null;
         }
@@ -481,7 +481,7 @@ class AdminAuditMixin {
             this.closedPeriodSet = new Set();
             this.closedPeriodsError = err.message;
             if (!silent && tbody) {
-                tbody.innerHTML = `<tr><td colspan="5" style="color: var(--danger); text-align: center; padding: 1rem;">Could not load closed_periods (${escapeHTML(err.message)}). Run migration <code>2.11.4_accounting_period_lock.sql</code> in Supabase SQL Editor.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="5" style="color: var(--danger); text-align: center; padding: 1rem;">Could not load closed_periods (${escapeHTML(err.message)}). Run <code>node scripts/turso_setup.mjs</code> to add missing tables.</td></tr>`;
             }
             return [];
         }
@@ -919,7 +919,7 @@ class AdminAuditMixin {
                 await supabase.rpc('sync_auth_users');
                 this._authUsersSynced = true;
             } catch (_e) {
-                // Ignore if migration 2.3.1 not yet run in Supabase
+                // Ignore: the list below still shows the accounts that were loaded
             }
         }
 
@@ -943,7 +943,7 @@ class AdminAuditMixin {
 
         if (rolesRes.error) {
             if (rolesTbody) {
-                rolesTbody.innerHTML = `<tr><td colspan="6" style="color: var(--danger); text-align: center; padding: 1.25rem;">Could not load user_roles table (${escapeHTML(rolesRes.error.message)}). Run migration <code>2.3.0_user_roles_rbac.sql</code> in Supabase SQL Editor.</td></tr>`;
+                rolesTbody.innerHTML = `<tr><td colspan="6" style="color: var(--danger); text-align: center; padding: 1.25rem;">Could not load user_roles table (${escapeHTML(rolesRes.error.message)}). Run <code>node scripts/turso_setup.mjs</code> to add missing tables.</td></tr>`;
             }
         } else {
             const rows = Array.isArray(rolesRes.data) ? [...rolesRes.data] : [];
@@ -1139,7 +1139,7 @@ class AdminAuditMixin {
                             })
                             .ilike('email', email);
                         if (upd.error) {
-                            throw new Error('Run migration migrations/2.6.0_user_deactivation_and_delete.sql in Supabase SQL Editor first (' + upd.error.message + ').');
+                            throw new Error('The account could not be updated: ' + upd.error.message);
                         }
                     }
 
@@ -1177,7 +1177,7 @@ class AdminAuditMixin {
                     if (error) {
                         const missingRpc = /admin_delete_user|could not find the function|does not exist/i.test(error.message || '');
                         if (missingRpc) {
-                            throw new Error('Run migration migrations/2.6.0_user_deactivation_and_delete.sql in Supabase SQL Editor to enable full user deletion.');
+                            throw new Error('The server does not support deleting users. Deploy the current version of the app first.');
                         }
                         throw error;
                     }

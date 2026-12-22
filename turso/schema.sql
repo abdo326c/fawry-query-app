@@ -582,3 +582,61 @@ CREATE TABLE IF NOT EXISTS api_write_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_api_write_log_created ON api_write_log(created_at);
+
+-- 18. Banque Misr statement imports: history, undo data and statement balances. Same definitions as
+--     api/_lib/bm-imports.js, which also creates them on first use.
+CREATE TABLE IF NOT EXISTS bm_imports (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  import_id     TEXT UNIQUE NOT NULL,
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  user_email    TEXT NOT NULL,
+  file_names    TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'active',
+  added_count   INTEGER NOT NULL DEFAULT 0,
+  updated_count INTEGER NOT NULL DEFAULT 0,
+  same_count    INTEGER NOT NULL DEFAULT 0,
+  kept_count    INTEGER NOT NULL DEFAULT 0,
+  undone_at     TEXT,
+  undone_by     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS bm_import_statements (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  import_id       TEXT NOT NULL,
+  file_name       TEXT,
+  account_number  TEXT,
+  currency        TEXT,
+  date_from       TEXT,
+  date_to         TEXT,
+  opening_balance REAL,
+  closing_balance REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bm_import_statements_account ON bm_import_statements(account_number, date_from);
+
+CREATE TABLE IF NOT EXISTS bm_import_rows (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  import_id        TEXT NOT NULL,
+  reference_number TEXT NOT NULL,
+  action           TEXT NOT NULL,
+  before_json      TEXT,
+  after_json       TEXT,
+  unchanged_check  INTEGER NOT NULL DEFAULT 1,
+  undo_result      TEXT NOT NULL DEFAULT '',
+  UNIQUE (import_id, reference_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bm_import_rows_ref ON bm_import_rows(reference_number);
+
+-- 19. Errors reported by users' browsers, without personal data (api/_lib/client-errors.js, which also
+--     creates it).
+CREATE TABLE IF NOT EXISTS client_errors (
+  fingerprint TEXT PRIMARY KEY,
+  type        TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  location    TEXT,
+  view        TEXT,
+  count       INTEGER NOT NULL DEFAULT 1,
+  first_seen  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  last_seen   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);

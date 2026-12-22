@@ -14,21 +14,17 @@ import {
     writeCompressedExcel
 } from './rules.js';
 import {
-    parseBankStatementGrid,
-    parseBanqueMisrPdfText,
-    reconstructBanqueMisrPdfLinesFromPages,
-    analyzeBanqueMisrPdfLayout,
-    pairStatementFiles,
     mergeForeignCloudAndLocal,
     matchForeignDepositsToStudents,
     normalizePersonName,
     DEFAULT_FOREIGN_BANK,
     DEFAULT_FOREIGN_MAPPING
 } from './foreign-transactions.js';
+import { FOREIGN_STUDENT_MATCH_FIELDS, mergeExistingForeignMatch } from './bm-import-plan.js';
+import { buildPastMatchIndex, suggestFromPastMatches } from './bm-suggestions.js';
 import {
     runConcurrent,
     ensureXlsx,
-    ensureImportLibs,
     renderIcons,
     inlineIcon,
     formatIdStatusMeta,
@@ -36,75 +32,6 @@ import {
     Toast,
     withDropdownTaskProgress
 } from './app-utils.js';
-
-/** Student-match columns of a BM deposit that a statement re-import must not wipe. */
-export const FOREIGN_STUDENT_MATCH_FIELDS = Object.freeze(['student_id', 'student_level', 'id_status', 'match_source', 'matched_student_name']);
-
-/**
- * True when the stored deposit's student match must survive a re-import / re-sync of the same
- * reference: it is already posted to the ERP, it was matched by hand, or it has a Valid student
- * ID while the new parse does not.
- */
-export function shouldKeepExistingForeignMatch(existing, incoming) {
-    if (!existing) return false;
-    if (String(existing.erp_batch_number || '').trim()) return true;
-    if (String(existing.match_source || '').trim().toLowerCase() === 'manual') return true;
-    return existing.id_status === 'Valid' && incoming?.id_status !== 'Valid';
-}
-
-/**
- * Returns the row to upsert: the incoming statement row, with the stored student-match fields
- * kept when shouldKeepExistingForeignMatch() says so (description, amounts, dates still update).
- */
-export function mergeExistingForeignMatch(incoming, existing) {
-    if (!shouldKeepExistingForeignMatch(existing, incoming)) return incoming;
-    const out = { ...incoming };
-    for (const f of FOREIGN_STUDENT_MATCH_FIELDS) out[f] = existing[f] ?? null;
-    return out;
-}
-
-/**
- * Adds imported statement rows to the loaded BM deposits, one row per reference number (the same
- * rule as the database upsert). A deposit already in the list is updated in place, keeping its
- * database id, ERP posting and protected student match, instead of being shown twice.
- * Returns { rows, added, updated }.
- */
-export function mergeImportedForeignRows(existingRows, incomingRows) {
-    const rows = [...(existingRows || [])];
-    const keyOf = r => String(r?.reference_number || '').trim();
-    const indexByRef = new Map();
-    rows.forEach((r, i) => {
-        const key = keyOf(r);
-        if (key && !indexByRef.has(key)) indexByRef.set(key, i);
-    });
-    const addedRefs = new Set();
-    const updatedRefs = new Set();
-    for (const incoming of incomingRows || []) {
-        const key = keyOf(incoming);
-        if (!key) continue;
-        const idx = indexByRef.get(key);
-        if (idx === undefined) {
-            indexByRef.set(key, rows.length);
-            rows.push(incoming);
-            addedRefs.add(key);
-            continue;
-        }
-        const existing = rows[idx];
-        const next = mergeExistingForeignMatch(incoming, existing);
-        const sameStudent = String(next.student_id || '') === String(existing.student_id || '');
-        rows[idx] = {
-            ...existing,
-            // The stored UG/PG level belongs to the stored student only.
-            ...(sameStudent ? {} : { student_level: null }),
-            ...next,
-            _uid: existing._uid || incoming._uid,
-            erp_batch_number: existing.erp_batch_number ?? null,
-            erp_voucher: existing.erp_voucher ?? null
-        };
-        if (!addedRefs.has(key)) updatedRefs.add(key);
-    }
-    return { rows, added: addedRefs.size, updated: updatedRefs.size };
-}
 
 /** Keep-copy score for BM duplicate groups: ERP-posted > Valid ID > manual match > external ref. */
 export function scoreForeignDuplicateKeepCopy(r) {
@@ -300,7 +227,7 @@ class ForeignUiMixin {
                         .in('reference_number', refs);
                     if (readErr) {
                         // Without the stored rows we cannot protect existing matches: do not write blind.
-                        if (!silent) Toast.show(`Supabase sync failed: ${readErr.message}`, 'error');
+                        if (!silent) Toast.show(`Deposits not saved: ${readErr.message}`, 'error');
                         return { synced: 0, error: readErr };
                     }
                     for (const ex of (Array.isArray(existingRows) ? existingRows : [])) {
@@ -320,7 +247,7 @@ class ForeignUiMixin {
                 const batch = dbRows.slice(i, i + chunkSize);
                 const { error } = await supabase.from('foreign_transactions').upsert(batch, { onConflict: 'reference_number' });
                 if (error) {
-                    if (!silent) Toast.show(`Supabase sync failed: ${error.message}`, 'error');
+                    if (!silent) Toast.show(`Deposits not saved: ${error.message}`, 'error');
                     return { synced: 0, error };
                 }
             }
@@ -344,11 +271,11 @@ class ForeignUiMixin {
             });
             if (cleared) this.persistForeignTransactionsLocal();
             if (!silent) {
-                Toast.show(`Synced ${dbRows.length} foreign transaction(s) to Supabase`, 'success');
+                Toast.show(`Saved ${dbRows.length} BM deposit(s) to the database`, 'success');
             }
             return { synced: dbRows.length, error: null };
         } catch (err) {
-            if (!silent) Toast.show(`Supabase sync failed: ${err.message}`, 'error');
+            if (!silent) Toast.show(`Deposits not saved: ${err.message}`, 'error');
             return { synced: 0, error: err };
         }
     }
@@ -433,8 +360,6 @@ class ForeignUiMixin {
         this.foreignSortCol = 'value_date';
         this.foreignSortAsc = false;
         this.foreignQuickFilter = 'all';
-        this.pendingForeignExtraction = null;
-        this.foreignPreviewTab = 'deposits';
         this.foreignStorageKey = 'fawry_app_foreign_transactions_v1';
 
         try {
@@ -449,65 +374,7 @@ class ForeignUiMixin {
             // ignore storage errors
         }
 
-        // Open Statement Import Modal
-        document.getElementById('btn-show-foreign-import')?.addEventListener('click', () => {
-            if (!this.requireRole('operator', 'import bank statements')) return;
-            // Always start empty, however the window was closed last time (Esc / backdrop included).
-            this.resetForeignImportModal();
-            document.getElementById('modal-foreign-import')?.classList.remove('hidden');
-            if (window.lucide) lucide.createIcons({ root: document.getElementById('modal-foreign-import') });
-        });
-        // Cancel and the × button discard the extracted statement.
-        document.getElementById('modal-foreign-import')?.addEventListener('click', (e) => {
-            if (e.target.closest('.btn-close, .modal-footer .btn-outline')) this.resetForeignImportModal();
-        });
-
-        // Drag & Drop + File Input for PDF / Excel / CSV Statements
-        const dropZone = document.getElementById('foreign-drop-zone');
-        const fileInput = document.getElementById('foreign-file-input');
-        if (dropZone && fileInput) {
-            dropZone.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                dropZone.classList.add('dragover');
-            });
-            dropZone.addEventListener('dragleave', () => {
-                dropZone.classList.remove('dragover');
-            });
-            dropZone.addEventListener('drop', (e) => {
-                e.preventDefault();
-                dropZone.classList.remove('dragover');
-                if (e.dataTransfer?.files?.length) {
-                    this.handleForeignStatementFiles(Array.from(e.dataTransfer.files));
-                }
-            });
-            fileInput.addEventListener('change', (e) => {
-                if (e.target.files?.length) {
-                    this.handleForeignStatementFiles(Array.from(e.target.files));
-                    e.target.value = '';
-                }
-            });
-        }
-
-        // Preview Tab Toggle inside Import Modal
-        const btnTabDeposits = document.getElementById('btn-foreign-preview-tab-deposits');
-        const btnTabExcluded = document.getElementById('btn-foreign-preview-tab-excluded');
-        btnTabDeposits?.addEventListener('click', () => {
-            this.foreignPreviewTab = 'deposits';
-            btnTabDeposits.className = 'btn btn-primary btn-sm';
-            if (btnTabExcluded) btnTabExcluded.className = 'btn btn-outline btn-sm';
-            this.renderForeignImportPreview();
-        });
-        btnTabExcluded?.addEventListener('click', () => {
-            this.foreignPreviewTab = 'excluded';
-            btnTabExcluded.className = 'btn btn-primary btn-sm';
-            if (btnTabDeposits) btnTabDeposits.className = 'btn btn-outline btn-sm';
-            this.renderForeignImportPreview();
-        });
-
-        // Confirm Save Extracted Deposits
-        document.getElementById('btn-confirm-foreign-import')?.addEventListener('click', () => {
-            this.savePendingForeignDeposits();
-        });
+        this.initForeignImport();
 
         // Filters & Search
         document.getElementById('btn-foreign-apply-filters')?.addEventListener('click', () => {
@@ -768,7 +635,7 @@ class ForeignUiMixin {
                     this.syncForeignTransactionsToSupabase({ silent: true, rows: unsyncedLocal })
                         .then(res => {
                             if (res?.synced > 0) {
-                                Toast.show(`Synced ${res.synced} local foreign transaction(s) to Supabase`, 'success');
+                                Toast.show(`Saved ${res.synced} BM deposit(s) that were waiting in this browser`, 'success');
                             }
                         })
                         .catch(() => {});
@@ -791,351 +658,6 @@ class ForeignUiMixin {
             }
         }
         this.applyForeignFilters();
-    }
-
-    async loadPdfJsLibrary() {
-        // pdf.js 4.x (self-hosted in vendor/ for strict CSP and zero external CDN reliance).
-        if (window.pdfjsLib) return window.pdfjsLib;
-        const base = typeof window !== 'undefined' && window.location?.href
-            ? new URL('./vendor/', window.location.href).href.replace(/\/$/, '')
-            : './vendor';
-        let lib;
-        try {
-            lib = await import(/* @vite-ignore */ `${base}/pdf.min.mjs`);
-        } catch {
-            throw new Error('Failed to load local PDF reader library');
-        }
-        if (!lib?.getDocument) throw new Error('PDF.js failed to initialize');
-        lib.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.min.mjs`;
-        window.pdfjsLib = lib;
-        return lib;
-    }
-
-    async extractTextFromPdfFile(file) {
-        const pdfjsLib = await this.loadPdfJsLibrary();
-        const arrayBuffer = await file.arrayBuffer();
-        // isEvalSupported:false: never compile font/function code with eval/new Function.
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
-        const pagesItems = [];
-
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-            const page = await pdf.getPage(pageNum);
-            const textContent = await page.getTextContent();
-            const items = (textContent.items || []).map(item => ({
-                str: item.str || '',
-                x: item.transform ? item.transform[4] : 0,
-                y: item.transform ? item.transform[5] : 0
-            }));
-            pagesItems.push(items);
-        }
-
-        return {
-            text: reconstructBanqueMisrPdfLinesFromPages(pagesItems),
-            layout: analyzeBanqueMisrPdfLayout(pagesItems)
-        };
-    }
-
-    async parseSingleForeignStatementFile(file) {
-        const name = String(file.name || '').toLowerCase();
-        if (name.endsWith('.pdf')) {
-            const { text, layout } = await this.extractTextFromPdfFile(file);
-            return parseBanqueMisrPdfText(text, layout);
-        }
-        if (name.endsWith('.csv')) {
-            await ensureImportLibs();
-            return new Promise((resolve, reject) => {
-                Papa.parse(file, {
-                    header: false,
-                    skipEmptyLines: false,
-                    complete: (res) => resolve(parseBankStatementGrid(res.data || [])),
-                    error: (err) => reject(err)
-                });
-            });
-        }
-        // Excel (.xlsx / .xls)
-        await ensureXlsx();
-        const buffer = await file.arrayBuffer();
-        const wb = XLSX.read(buffer, { type: 'array' });
-        const firstSheet = wb.Sheets[wb.SheetNames[0]];
-        const grid = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
-        return parseBankStatementGrid(grid);
-    }
-
-    async handleForeignStatementFiles(files) {
-        if (!files || files.length === 0) return;
-        try {
-            Toast.show(`Reading ${files.length} bank statement file(s)...`, 'info');
-            const students = await this.ensureStudentsLoadedForForeign();
-
-            let combinedDeposits = [];
-            let combinedReversals = [];
-            let combinedTreasury = [];
-            let lastMeta = {};
-
-            const parsedFiles = [];
-            for (const file of files) {
-                const parsed = await this.parseSingleForeignStatementFile(file);
-                parsedFiles.push({ name: file.name, isPdf: /\.pdf$/i.test(file.name), parsed });
-            }
-
-            // The Excel/CSV statement is the data (exact cells). A PDF of the same account and period
-            // is only used to cross-check it; a PDF without its Excel is imported with a warning.
-            const { statements, integrity } = pairStatementFiles(parsedFiles);
-            for (const st of statements) {
-                lastMeta = st.parsed.metadata || lastMeta;
-                combinedDeposits.push(...(st.parsed.deposits || []));
-                combinedReversals.push(...(st.parsed.excludedReversals || []));
-                combinedTreasury.push(...(st.parsed.excludedTreasury || []));
-            }
-
-            // Try every automatic fix first: Student Directory name matching + Manual Fixes + previous manual assignments
-            const existingManualByRef = new Map();
-            (this.foreignTransactions || []).forEach(r => {
-                if (r.reference_number && r.match_source === 'manual' && r.student_id) {
-                    existingManualByRef.set(r.reference_number, r);
-                }
-            });
-
-            const matchedDeposits = matchForeignDepositsToStudents(combinedDeposits, students).map((d, idx) => {
-                const norm = this.normalizeForeignTransactionRow(d, idx);
-                const prevManual = existingManualByRef.get(norm.reference_number);
-                if ((!norm.student_id || norm.id_status !== 'Valid') && prevManual) {
-                    norm.student_id = prevManual.student_id;
-                    norm.matched_student_name = prevManual.matched_student_name || norm.matched_student_name;
-                    norm.id_status = validateID(prevManual.student_id);
-                    norm.match_source = 'manual';
-                }
-                return norm;
-            });
-
-            this.pendingForeignExtraction = {
-                metadata: lastMeta,
-                deposits: matchedDeposits,
-                excludedReversals: combinedReversals,
-                excludedTreasury: combinedTreasury,
-                integrity
-            };
-
-            this.foreignPreviewTab = 'deposits';
-            document.getElementById('foreign-import-preview-panel')?.classList.remove('hidden');
-            const btnConfirm = document.getElementById('btn-confirm-foreign-import');
-            if (btnConfirm) {
-                const blocked = integrity.errors.length > 0;
-                btnConfirm.disabled = matchedDeposits.length === 0 || blocked;
-                btnConfirm.innerHTML = blocked
-                    ? '<i data-lucide="shield-alert"></i> Import blocked: fix the statement problems above'
-                    : `<i data-lucide="check-circle"></i> Import ${matchedDeposits.length.toLocaleString()} Student Deposit${matchedDeposits.length === 1 ? '' : 's'}`;
-            }
-
-            this.renderForeignImportPreview();
-            if (window.lucide) lucide.createIcons({ root: document.getElementById('modal-foreign-import') });
-            if (integrity.errors.length > 0) {
-                Toast.show(`Statement checks failed (${integrity.errors.length} problem(s)). The import is blocked until they are resolved.`, 'error');
-            } else {
-                Toast.show(`Extracted ${matchedDeposits.length} student deposits (${combinedReversals.length} reversal rows & ${combinedTreasury.length} bank ops excluded)`, 'success');
-            }
-        } catch (err) {
-            console.error('Error parsing bank statement:', err);
-            Toast.show('Failed to parse statement: ' + (err.message || err), 'error');
-        }
-    }
-
-    renderForeignImportPreview() {
-        const ext = this.pendingForeignExtraction;
-        if (!ext) return;
-
-        const metaBanner = document.getElementById('foreign-import-meta-banner');
-        this.renderForeignIntegrityPanel(metaBanner, ext.integrity);
-        const currency = ext.metadata?.currency || 'USD';
-        const totalDepositAmt = (ext.deposits || []).reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-        const exactIds = (ext.deposits || []).filter(d => d.match_source === 'statement_id').length;
-        const nameMatches = (ext.deposits || []).filter(d => d.match_source === 'name_match').length;
-        const unmatched = (ext.deposits || []).length - exactIds - nameMatches;
-
-        if (metaBanner) {
-            metaBanner.innerHTML = `
-                <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
-                    <span><strong>Account:</strong> <code style="color: #38bdf8;">${escapeHTML(ext.metadata?.accountNumber || 'Banque Misr')}</code></span>
-                    <span><strong>Currency:</strong> <span class="badge" style="background: rgba(16,185,129,0.15); color: #10b981;">${escapeHTML(currency)}</span></span>
-                    <span><strong>Bank:</strong> <code style="color: #10b981;">${escapeHTML(DEFAULT_FOREIGN_BANK)}</code></span>
-                    ${ext.metadata?.dateFrom ? `<span><strong>Period:</strong> ${escapeHTML(ext.metadata.dateFrom)} &rarr; ${escapeHTML(ext.metadata.dateTo || '')}</span>` : ''}
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
-                    <span style="color: var(--success);">Exact ID: <strong>${exactIds}</strong></span>
-                    <span style="color: #38bdf8;">Name Matched: <strong>${nameMatches}</strong></span>
-                    <span style="color: var(--warning, #f59e0b);">Missing ID: <strong>${unmatched}</strong></span>
-                    <span style="color: var(--danger);">Reversed Excluded: <strong>${(ext.excludedReversals || []).length}</strong></span>
-                </div>
-            `;
-        }
-
-        const depCountEl = document.getElementById('foreign-preview-deposits-count');
-        const excCountEl = document.getElementById('foreign-preview-excluded-count');
-        const totalLabelEl = document.getElementById('foreign-preview-total-label');
-        if (depCountEl) depCountEl.textContent = (ext.deposits || []).length;
-        if (excCountEl) excCountEl.textContent = (ext.excludedReversals || []).length + (ext.excludedTreasury || []).length;
-        if (totalLabelEl) totalLabelEl.textContent = `Total Student Deposits: ${currency} ${formatMoney(totalDepositAmt)}`;
-
-        const thead = document.getElementById('foreign-import-preview-head');
-        const tbody = document.getElementById('foreign-import-preview-body');
-        if (!thead || !tbody) return;
-
-        if (this.foreignPreviewTab === 'excluded') {
-            thead.innerHTML = `
-                <tr>
-                    <th>Value Date</th>
-                    <th>Ref / Code</th>
-                    <th>Event</th>
-                    <th style="text-align: right;">Credit</th>
-                    <th style="text-align: right;">Debit</th>
-                    <th>Description</th>
-                    <th>Why Excluded</th>
-                </tr>
-            `;
-            const allExcluded = [...(ext.excludedReversals || []), ...(ext.excludedTreasury || [])];
-            if (allExcluded.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No excluded rows in this statement.</td></tr>`;
-                return;
-            }
-            tbody.innerHTML = allExcluded.map(r => `
-                <tr>
-                    <td style="white-space: nowrap;">${escapeHTML(r.value_date || r.transaction_date || '-')}</td>
-                    <td style="font-family: monospace; font-size: 0.78rem;">${escapeHTML(r.external_ref || r.transaction_ref || '-')} <span class="badge" style="font-size: 0.68rem;">${escapeHTML(r.transaction_code || '')}</span></td>
-                    <td><span class="badge" style="background: rgba(239,68,68,0.15); color: var(--danger); font-size: 0.7rem;">${escapeHTML(r.event || '')}</span></td>
-                    <td style="text-align: right; font-family: monospace;">${r.credit > 0 ? escapeHTML(formatMoney(r.credit)) : '-'}</td>
-                    <td style="text-align: right; font-family: monospace; color: var(--danger);">${r.debit > 0 ? escapeHTML(formatMoney(r.debit)) : '-'}</td>
-                    <td style="font-size: 0.78rem; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHTML(r.description || '')}">${escapeHTML(r.description || '')}</td>
-                    <td><span class="badge" style="background: rgba(245,158,11,0.14); color: #f59e0b; font-size: 0.72rem;">${escapeHTML(r.exclude_reason || 'Excluded')}</span></td>
-                </tr>
-            `).join('');
-            return;
-        }
-
-        thead.innerHTML = `
-            <tr>
-                <th>Ref Number</th>
-                <th>Date</th>
-                <th>Student ID</th>
-                <th>Item Price (${escapeHTML(currency)})</th>
-                <th>Description</th>
-                <th>Mapping</th>
-                <th>Bank</th>
-                <th>ID Status</th>
-            </tr>
-        `;
-        if (!ext.deposits || ext.deposits.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No student deposits found in this file.</td></tr>`;
-            return;
-        }
-
-        tbody.innerHTML = ext.deposits.map(d => {
-            const isValid = d.id_status === 'Valid';
-            const statusBadge = isValid
-                ? `<span class="badge valid">Valid</span>`
-                : `<span class="badge missing">${escapeHTML(d.id_status || 'Missing ID')}</span>`;
-            const stuLevelBadge = this.renderStudentLevelBadge(this.getTransactionStudentLevel(d));
-
-            return `
-                <tr>
-                    <td style="white-space: nowrap;"><strong>${escapeHTML(d.reference_number)}</strong></td>
-                    <td style="white-space: nowrap;">${escapeHTML(toDateOnly(d.value_date || d.payment_date || '-'))}</td>
-                    <td style="font-weight: 700;">${escapeHTML(d.student_id || '')}${stuLevelBadge}</td>
-                    <td style="white-space: nowrap;">${escapeHTML(currency)} ${escapeHTML(formatMoney(d.amount))}</td>
-                    <td style="font-size: 0.78rem; max-width: 280px; color: var(--text-secondary);" title="${escapeHTML(d.description || '')}">
-                        ${escapeHTML(d.description || '-')}
-                    </td>
-                    <td style="white-space: nowrap;">${escapeHTML(d.mapping || DEFAULT_FOREIGN_MAPPING)}</td>
-                    <td style="white-space: nowrap;">${escapeHTML(d.bank || DEFAULT_FOREIGN_BANK)}</td>
-                    <td>${statusBadge}</td>
-                </tr>
-            `;
-        }).join('');
-    }
-
-    /** Clears the statement import window back to its empty "drop files here" state. */
-    resetForeignImportModal() {
-        this.pendingForeignExtraction = null;
-        this.foreignPreviewTab = 'deposits';
-        document.getElementById('foreign-import-preview-panel')?.classList.add('hidden');
-        for (const id of ['foreign-import-meta-banner', 'foreign-import-preview-body', 'foreign-preview-total-label']) {
-            const el = document.getElementById(id);
-            if (el) el.innerHTML = '';
-        }
-        document.getElementById('foreign-import-integrity')?.remove();
-        for (const id of ['foreign-preview-deposits-count', 'foreign-preview-excluded-count']) {
-            const el = document.getElementById(id);
-            if (el) el.textContent = '0';
-        }
-        const input = document.getElementById('foreign-file-input');
-        if (input) input.value = '';
-        const btn = document.getElementById('btn-confirm-foreign-import');
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = '<i data-lucide="check-circle"></i> Save Student Deposits';
-        }
-    }
-
-    renderForeignIntegrityPanel(afterEl, integrity) {
-        if (!afterEl) return;
-        let panel = document.getElementById('foreign-import-integrity');
-        if (!panel) {
-            panel = document.createElement('div');
-            panel.id = 'foreign-import-integrity';
-            afterEl.insertAdjacentElement('afterend', panel);
-        }
-        const errors = integrity?.errors || [];
-        const warnings = integrity?.warnings || [];
-        const passed = integrity?.passed || [];
-        const list = (items) => `<ul style="margin: 0.35rem 0 0 1.1rem; padding: 0;">${items.map(t => `<li style="margin: 0.2rem 0;">${escapeHTML(t)}</li>`).join('')}</ul>`;
-        const box = (bg, border, color, title, items) => `<div style="padding: 0.65rem 0.9rem; border-radius: 8px; background: ${bg}; border: 1px solid ${border}; color: ${color}; font-size: 0.8rem; line-height: 1.45;"><strong>${title}</strong>${list(items)}</div>`;
-        panel.style.cssText = 'display: flex; flex-direction: column; gap: 0.5rem;';
-        panel.innerHTML = [
-            errors.length ? box('rgba(239,68,68,0.10)', 'rgba(239,68,68,0.45)', 'var(--danger)', `Import blocked: ${errors.length} problem(s) with the statement`, errors) : '',
-            warnings.length ? box('rgba(245,158,11,0.10)', 'rgba(245,158,11,0.45)', 'var(--warning, #f59e0b)', `Check before importing: ${warnings.length} warning(s)`, warnings) : '',
-            !errors.length && passed.length ? box('rgba(16,185,129,0.10)', 'rgba(16,185,129,0.40)', 'var(--success)', 'Statement checks passed', passed) : ''
-        ].join('');
-    }
-
-    async savePendingForeignDeposits() {
-        const ext = this.pendingForeignExtraction;
-        if (!ext || !Array.isArray(ext.deposits) || ext.deposits.length === 0) return;
-        if (ext.integrity?.errors?.length) {
-            Toast.show('This statement failed its checks, so it cannot be imported. See the problems listed above the preview.', 'error');
-            return;
-        }
-
-        const baseIdx = (this.foreignTransactions || []).length;
-        const incomingRows = ext.deposits.map((d, i) => {
-            const norm = this.normalizeForeignTransactionRow(d, baseIdx + i);
-            norm._uid = `${norm.reference_number}_${Date.now()}_${baseIdx + i}`;
-            // Marked until the database confirms the save; only marked rows are ever re-uploaded
-            // from this browser's cache.
-            norm._pendingSync = true;
-            return norm;
-        });
-
-        // Re-importing a statement updates the deposits already listed; it never adds a second copy.
-        const { rows: mergedRows, added, updated } = mergeImportedForeignRows(this.foreignTransactions, incomingRows);
-        this.foreignTransactions = mergedRows;
-        this.persistForeignTransactionsLocal();
-
-        // Also upsert into Supabase foreign_transactions if table exists
-        const syncRes = await this.syncForeignTransactionsToSupabase({ silent: true, rows: incomingRows });
-
-        const accBadge = document.getElementById('foreign-stat-account-badge');
-        if (accBadge) {
-            accBadge.textContent = `Bank: ${DEFAULT_FOREIGN_BANK} · ${ext.metadata?.currency || 'USD'}`;
-        }
-
-        document.getElementById('modal-foreign-import')?.classList.add('hidden');
-        this.resetForeignImportModal();
-        this.erpBaseKey = null;
-        this.applyForeignFilters();
-        if (syncRes.error) {
-            Toast.show(`Saved ${added + updated} locally, but Supabase sync failed: ${syncRes.error.message}`, 'warning');
-        } else {
-            Toast.show(`Imported to BM Transactions: ${added} new deposit(s), ${updated} already there (updated, not duplicated)`, 'success');
-        }
     }
 
     applyForeignFilters() {
@@ -1206,6 +728,35 @@ class ForeignUiMixin {
         this.renderForeignTransactionsTable();
     }
 
+    /** Past manual matches by name, rebuilt only when the deposits change. */
+    getPastMatchIndex() {
+        const cache = this._pastMatchCache;
+        const version = this._foreignCacheVersion || 0;
+        if (cache && cache.source === this.foreignTransactions && cache.version === version) return cache.index;
+        const index = buildPastMatchIndex(this.foreignTransactions);
+        this._pastMatchCache = { source: this.foreignTransactions, version, index };
+        return index;
+    }
+
+    renderForeignFixSuggestions(row) {
+        const box = document.getElementById('foreign-fix-suggestions');
+        if (!box) return;
+        const suggestions = suggestFromPastMatches(row, this.getPastMatchIndex());
+        box.style.display = suggestions.length ? '' : 'none';
+        box.innerHTML = suggestions.length ? `
+            <div style="font-size: 0.8rem; margin-bottom: 0.35rem;"><strong>Matched before.</strong> Click to fill in, then check and save:</div>
+            ${suggestions.map((s, i) => `
+                <button type="button" class="btn btn-outline btn-sm" data-suggestion="${i}" style="margin: 0 0.35rem 0.35rem 0;">
+                    ${escapeHTML(s.student_id)}${s.name ? ` · ${escapeHTML(s.name)}` : ''} (${escapeHTML(s.reason)}, ${s.count}×)
+                </button>`).join('')}` : '';
+        box.querySelectorAll('[data-suggestion]').forEach(btn => btn.addEventListener('click', () => {
+            const s = suggestions[Number(btn.dataset.suggestion)];
+            const directory = this.studentMasterByIdMap?.get(s.student_id);
+            document.getElementById('foreign-fix-student-id').value = s.student_id;
+            document.getElementById('foreign-fix-student-name').value = s.name || directory?.full_name || directory?.arabic_name || '';
+        }));
+    }
+
     renderForeignTransactionsTable() {
         const rows = this.filteredForeignTransactions || [];
         const currency = rows[0]?.currency || this.foreignTransactions?.[0]?.currency || 'USD';
@@ -1253,7 +804,9 @@ class ForeignUiMixin {
         const fxJumpInput = document.getElementById('foreign-jump-page');
         if (fxJumpInput) fxJumpInput.max = String(totalPages);
 
+        const pastMatches = this.getPastMatchIndex();
         tbody.innerHTML = pageRows.map((t, idx) => {
+            const [suggestion] = suggestFromPastMatches(t, pastMatches);
             const { statusClass, shortStatus } = formatIdStatusMeta(t, { defaultStatus: 'Missing ID' });
 
             const rowCurrency = t.currency || currency;
@@ -1265,7 +818,7 @@ class ForeignUiMixin {
                 <tr class="foreign-tx-row" data-idx="${idx}" style="cursor: pointer;" title="Click to inspect full transaction details">
                     <td style="white-space: nowrap;"><strong>${escapeHTML(t.reference_number)}</strong>${refVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(refVal)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(toDateOnly(t.value_date || t.payment_date || t.transaction_date))}</td>
-                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id || '')}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}</td>
+                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id || '')}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}${suggestion ? `<div class="foreign-suggestion-hint" style="font-size: 0.74rem; color: var(--primary);" title="Matched by hand before (${escapeHTML(suggestion.reason)}). Open Fix to use it.">Suggested: ${escapeHTML(suggestion.student_id)}</div>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(rowCurrency)} ${formatMoney(t.amount ?? t.item_price)}</td>
                     <td style="white-space: normal; word-wrap: break-word; max-width: 260px; font-size: 0.8rem; line-height: 1.3;">${escapeHTML(t.description || t.item_name || '')}</td>
                     <td style="white-space: nowrap;">${escapeHTML(t.mapping || DEFAULT_FOREIGN_MAPPING)}</td>
@@ -1466,6 +1019,8 @@ class ForeignUiMixin {
                 <div style="margin-top: 0.35rem; color: var(--text-muted);"><strong>Description:</strong> ${escapeHTML(row.description || '')}</div>
             `;
         }
+
+        this.renderForeignFixSuggestions(row);
 
         modal.classList.remove('hidden');
         if (searchInput && searchInput.value) {

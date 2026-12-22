@@ -52,6 +52,8 @@ import { applyErpExportMixin } from './erp-export.js';
 import { applyAdminAuditMixin } from './admin-audit.js';
 import './settlement.js';
 import { applyForeignUiMixin } from './foreign-ui.js';
+import { applyForeignImportMixin } from './foreign-import-ui.js';
+import { installErrorReporting, reportError } from './error-reports.js';
 import { applyPaymentLinksUiMixin } from './payment-links-ui.js';
 import { applyStudentsUiMixin } from './students-ui.js';
 import { applyMappingsFixesUiMixin } from './mappings-fixes-ui.js';
@@ -107,6 +109,14 @@ class App {
         this.selectedTransactionsMap = new Map();
         this.lastImportIssues = [];
         
+        installErrorReporting({
+            send: report => supabase.reportClientError?.(report),
+            isSignedIn: () => Boolean(this.currentUser),
+            getView: () => document.querySelector('.nav-link.active[data-tab]')?.dataset.tab || ''
+        });
+        supabase.setServerErrorListener?.(({ path, what, status }) =>
+            reportError({ message: `The server failed on ${path} ${what}`.trim() }, { type: `Server-${status}` }));
+
         this.isImporting = false;
         this.initTheme();
         this.initDatePickers();
@@ -4332,6 +4342,7 @@ applyAutoMatcherMixin(App);
 applyErpExportMixin(App);
 applyAdminAuditMixin(App);
 applyForeignUiMixin(App);
+applyForeignImportMixin(App);
 applyPaymentLinksUiMixin(App);
 applyStudentsUiMixin(App);
 applyMappingsFixesUiMixin(App);

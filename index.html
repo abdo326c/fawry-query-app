@@ -860,6 +860,9 @@
                                 <button class="btn" id="btn-foreign-automatch" title="Re-apply Manual Fixes &amp; Auto-Match Student Names against Student Directory">
                                     <i data-lucide="refresh-cw"></i> Re-apply &amp; Match IDs
                                 </button>
+                                <button class="btn" id="btn-foreign-import-history" title="Past statement imports. Admins can undo one here.">
+                                    <i data-lucide="history"></i> Import History
+                                </button>
                                 <button class="btn" id="btn-foreign-double-payments" title="Scan for potential duplicate / double payments by the same student">
                                     <i data-lucide="copy-check"></i> Double Payments
                                 </button>
@@ -998,7 +1001,7 @@
                                 <i data-lucide="landmark" style="width: 20px; height: 20px;"></i>
                             </div>
                             <div>
-                                <h2 id="modal-foreign-import-heading" style="margin: 0; font-size: 1.15rem;">Smart Bank Statement Deposit Extractor</h2>
+                                <h2 id="modal-foreign-import-heading" style="margin: 0; font-size: 1.15rem;">Import Bank Statement</h2>
                                 <p style="margin: 0.15rem 0 0 0; font-size: 0.8rem; color: var(--text-muted);">Reads PDF, Excel, or CSV statements · Nets out REVR reversals · Excludes TD/CD treasury rows · Extracts Student IDs &amp; Names</p>
                             </div>
                         </div>
@@ -1015,42 +1018,8 @@
                             </button>
                         </div>
 
-                        <!-- Live Extraction Preview Panel -->
-                        <div id="foreign-import-preview-panel" class="hidden" style="display: flex; flex-direction: column; gap: 0.85rem;">
-                            <div id="foreign-import-meta-banner" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; padding: 0.75rem 1rem; background: var(--primary-soft); border: 1px solid var(--primary-border); border-radius: 8px; font-size: 0.82rem;">
-                                <!-- Populated dynamically -->
-                            </div>
-
-                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                                <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
-                                    <button type="button" class="btn btn-primary btn-sm" id="btn-foreign-preview-tab-deposits" style="border-radius: 6px;">
-                                        Extracted Student Deposits (<span id="foreign-preview-deposits-count">0</span>)
-                                    </button>
-                                    <button type="button" class="btn btn-outline btn-sm" id="btn-foreign-preview-tab-excluded" style="border-radius: 6px;">
-                                        Auto-Excluded Reversals &amp; Bank Ops (<span id="foreign-preview-excluded-count">0</span>)
-                                    </button>
-                                </div>
-                                <span id="foreign-preview-total-label" style="font-size: 0.84rem; font-weight: 600; color: var(--primary);"></span>
-                            </div>
-
-                            <div class="table-container" style="max-height: 340px; overflow-y: auto; margin: 0;">
-                                <table class="data-table" style="min-width: 100%; margin: 0;">
-                                    <thead id="foreign-import-preview-head">
-                                        <tr>
-                                            <th>Value Date</th>
-                                            <th>Ref / Code</th>
-                                            <th>Student ID</th>
-                                            <th>Extracted Student Name</th>
-                                            <th>Depositor (بمناولة)</th>
-                                            <th style="text-align: right;">Credit</th>
-                                            <th>Match Status</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="foreign-import-preview-body">
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                        <!-- What the import would change: drawn by src/components/bm/BmImportPreview.tsx -->
+                        <div id="foreign-import-preview-panel" class="hidden"></div>
                     </div>
                     <div class="modal-footer" style="padding: 1rem 1.5rem; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 0.75rem;">
                         <button type="button" class="btn btn-outline" data-close-modal="modal-foreign-import">Cancel</button>
@@ -1058,6 +1027,17 @@
                             <i data-lucide="check-circle"></i> Save Student Deposits
                         </button>
                     </div>
+                </div>
+            </div>
+
+            <!-- Past Banque Misr statement imports -->
+            <div id="modal-bm-import-history" class="modal hidden" style="z-index: 10020;" role="dialog" aria-modal="true" aria-labelledby="modal-bm-import-history-heading">
+                <div class="modal-content glass-card" style="max-width: 980px; max-height: 90vh; display: flex; flex-direction: column;">
+                    <div class="modal-header">
+                        <h2 id="modal-bm-import-history-heading">Banque Misr Import History</h2>
+                        <button type="button" class="btn-close" data-close-modal="modal-bm-import-history" aria-label="Close"><i data-lucide="x"></i></button>
+                    </div>
+                    <div class="modal-body" id="bm-import-history-root" style="overflow-y: auto; flex: 1;"></div>
                 </div>
             </div>
 
@@ -1073,6 +1053,7 @@
                         <div id="foreign-fix-narrative-box" style="padding: 0.75rem 0.9rem; border-radius: 8px; background: var(--bg-subtle); border: 1px solid var(--border-color); font-size: 0.82rem; line-height: 1.45;">
                             <!-- Populated by JS -->
                         </div>
+                        <div id="foreign-fix-suggestions" style="display: none;"></div>
                         <div class="form-group" style="margin: 0;">
                             <label>Search Student Directory (by Arabic Name, English Name, or ID)</label>
                             <input type="text" id="foreign-fix-student-search" class="input-text" placeholder="Type student name (e.g. سولاف or ادم or 24100...)" autocomplete="off">
@@ -2256,7 +2237,7 @@
                         <button class="btn btn-outline" id="btn-view-hygiene-report" title="View latest automated deduplication and hygiene health report">
                             <i data-lucide="shield-check"></i> Deduplication Report
                         </button>
-                        <button class="btn btn-outline" id="btn-sync-auth-users" title="Sync all registered accounts from Supabase Authentication">
+                        <button class="btn btn-outline" id="btn-sync-auth-users" title="Reload all registered accounts">
                             <i data-lucide="user-check"></i> Sync Auth Users
                         </button>
                         <button class="btn btn-outline" id="btn-refresh-users-roles">

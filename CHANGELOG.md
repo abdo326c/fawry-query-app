@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_import_rows`, `client_errors`) are created on first use and are also in `turso/schema.sql`.
+
+### BM (USD) statement import
+- **The preview shows what will change**: each deposit is new, already there, changed or locked. A changed deposit is overwritten only when ticked; before, a re-import overwrote it silently. ERP-posted and closed-month deposits are never changed.
+- **All or nothing.** A statement is saved in one transaction by the new `/api/bm-imports`. If saving fails, nothing is saved and the window stays open; before, unsaved rows were kept in the browser.
+- **Missing statements are noticed**: opening and closing balances are saved and compared with the statements before and after. Starts with the first statement imported after this release.
+- **Import History and undo** (BM > Tools). Admins can undo an import; deposits posted to the ERP or Finance A/R, in closed months, edited since, or in a later import stay.
+- **Student suggestions** from earlier manual matches, in the list, the import preview and the Fix window. A person still saves the match.
+
+### Operations
+- **Browser errors reach the admins' notifications** (once a day per error), with names, IDs, references, emails and amounts removed. No user is recorded; kept 90 days.
+- **Monthly restore test** of the newest backup into a throw-away local database.
+- **Restores no longer clash with restored import notifications**, and backups made before a new table existed still restore.
+- Messages no longer mention Supabase.
+
+### Code
+- The import code moved from `foreign-ui.js` to `foreign-import-ui.js`; its windows are the first live React components, loaded when opened.
+- Browser test of the full path: import, fix ID, ERP export and record, re-import, undo.
+
 ## 2.12.2 – 2026-11-22
 
 ### BM (USD) deposits and students (merged today)

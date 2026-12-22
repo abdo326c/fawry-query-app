@@ -377,7 +377,9 @@ const SERVER_ONLY_ACTIONS = new Set([
   'Database Hygiene Audit',
   'Database Hygiene Rollback',
   'Accounting Period Closed',
-  'Accounting Period Unlocked'
+  'Accounting Period Unlocked',
+  'BM Statement Imported',
+  'BM Statement Import Undone'
 ]);
 
 /**

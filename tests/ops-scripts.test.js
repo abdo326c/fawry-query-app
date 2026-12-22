@@ -17,6 +17,7 @@ import {
   uploadFileToDriveRest,
   parseRetention
 } from '../scripts/backup_to_drive.js';
+import { backupAgeDays, downloadNewestBackup, pickNewestBackup, testRestore } from '../scripts/restore_test.mjs';
 import { restoreBackup, loadBackup } from '../scripts/restore_from_backup.mjs';
 import { decideFxRun, buildFxUpsertSql, runFxUpdate } from '../scripts/update_fx_rate.js';
 
@@ -321,6 +322,53 @@ describe('Google Drive upload and retention (mocked fetch)', () => {
     });
     expect(res.restored).toBe(true);
     expect(res.counts.transactions).toBe(3);
+  });
+});
+
+describe('monthly restore test', () => {
+  const zip = (stamp, id) => ({ id, name: `fawry_backup_${stamp}.zip.enc` });
+  const manifest = (stamp, id) => ({ id, name: `fawry_backup_${stamp}_manifest.json` });
+
+  test('picks the newest backup and refuses one without a manifest', () => {
+    const files = [zip('20261101_160000', 'z1'), manifest('20261101_160000', 'm1'), zip('20261108_160000', 'z2'), { id: 'x', name: 'notes.zip' }];
+    expect(() => pickNewestBackup(files)).toThrow(/no manifest/);
+    expect(pickNewestBackup([...files, manifest('20261108_160000', 'm2')])).toMatchObject({ zip: { id: 'z2' }, manifest: { id: 'm2' } });
+    expect(() => pickNewestBackup([])).toThrow(/No backup/);
+    expect(backupAgeDays('fawry_backup_20261101_160000.zip', new Date('2026-11-11T16:00:00Z'))).toBe(10);
+  });
+
+  test('downloads from Drive, restores into a new local file and checks it', async () => {
+    const source = await makeDb('restore_test_source');
+    await seedSource(source);
+    await source.execute("INSERT INTO notifications (source, category, title) VALUES ('payments', 'test', 'Older notice')");
+    const made = await createLocalBackup({ db: source, workDir: tmpDir, log: quiet, encryptionKey: 'x'.repeat(40), now: new Date(2026, 10, 8, 16, 0, 0) });
+    const dir = fs.mkdtempSync(path.join(tmpDir, 'restore-'));
+    const fetchImpl = async (url) => {
+      if (url.includes('?q=')) return Response.json({ files: [{ id: 'z', name: path.basename(made.zipPath) }, { id: 'm', name: path.basename(made.manifestPath) }] });
+      return new Response(fs.readFileSync(url.includes('/z?') ? made.zipPath : made.manifestPath));
+    };
+    const got = await downloadNewestBackup('tok', dir, { fetchImpl });
+    const { counts } = await testRestore({ ...got, dir, decryptionKey: 'x'.repeat(40), log: quiet });
+    expect(counts.transactions).toBe(3);
+
+    const dir2 = fs.mkdtempSync(path.join(tmpDir, 'restore-'));
+    await expect(testRestore({ ...got, dir: dir2, decryptionKey: 'wrong key wrong key', log: quiet })).rejects.toThrow(/decryption failed/i);
+  });
+
+  test('a backup made before the import-history tables existed still restores', async () => {
+    const source = await makeDb('older_source');
+    await seedSource(source);
+    const made = await createLocalBackup({ db: source, workDir: tmpDir, log: quiet, now: new Date(2026, 9, 1, 1, 1, 1) });
+    const entries = readZip(made.zipPath);
+    const newer = BACKUP_TABLES.filter(t => t.addedLater);
+    const m = JSON.parse(entries.get('manifest.json').toString('utf8'));
+    for (const t of newer) { delete m.tables[t.table]; delete m.checksums_sha256[t.file]; entries.delete(t.file); }
+    entries.set('manifest.json', Buffer.from(JSON.stringify(m)));
+    const older = path.join(tmpDir, 'older.zip');
+    writeZip(older, [...entries].map(([name, data]) => ({ name, data })));
+    const loaded = loadBackup(older);
+    expect(loaded.problems).toEqual([]);
+    expect(loaded.warnings.filter(w => w.includes('before this table existed'))).toHaveLength(newer.length);
   });
 });
 

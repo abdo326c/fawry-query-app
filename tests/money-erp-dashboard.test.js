@@ -12,13 +12,8 @@ import rpcHandler, { EXEMPT_MAPPING_SQL, clusterDoublePaymentRows, previousPerio
 import { SUPABASE_EXEMPT_OR_FILTER } from '../app-utils.js';
 import { isIdValidationExempt, classifyProgramLevelKeywords, getStudentProgramLevel } from '../rules.js';
 import { isErpExportable, stampErpBatchSafely } from '../erp-export.js';
-import {
-  mergeExistingForeignMatch,
-  shouldKeepExistingForeignMatch,
-  mergeImportedForeignRows,
-  scoreForeignDuplicateKeepCopy,
-  isProtectedForeignRow
-} from '../foreign-ui.js';
+import { mergeExistingForeignMatch, shouldKeepExistingForeignMatch } from '../bm-import-plan.js';
+import { scoreForeignDuplicateKeepCopy, isProtectedForeignRow } from '../foreign-ui.js';
 import { createEmptyFxStore, convertUsdToEgp } from '../fx-rates.js';
 import { FawryProcessor } from '../csv-processor.js';
 import '../settlement.js';
@@ -257,22 +252,4 @@ describe('money / ERP fixes (client helpers)', () => {
     expect(fp.parseAmount('EGP 1,500.00')).toBe(1500);
     expect(fp.parseAmount('-25.5')).toBe(-25.5);
   });
-});
-
-test('re-importing a BM statement updates listed deposits instead of duplicating them', () => {
-  const existing = [
-    { id: 7, _uid: 'u1', reference_number: 'R1', amount: 10, description: 'old', student_id: '261009991', student_level: 'UG', id_status: 'Valid', match_source: 'manual', erp_batch_number: 'B1', erp_voucher: 'V1' },
-    { id: 8, _uid: 'u2', reference_number: 'R2', amount: 20, student_id: '261009992', student_level: 'UG', id_status: 'Valid', match_source: 'name_match' }
-  ];
-  const incoming = [
-    { _uid: 'n1', reference_number: 'R1', amount: 10, description: 'new', student_id: '', id_status: 'Missing ID', match_source: 'unmatched', erp_batch_number: null, erp_voucher: null },
-    { _uid: 'n2', reference_number: ' R2 ', amount: 20, student_id: '261009993', id_status: 'Valid', match_source: 'statement_id' },
-    { _uid: 'n3', reference_number: 'R3', amount: 30 },
-    { _uid: 'n4', reference_number: 'R3', amount: 30 }          // same deposit in two overlapping files
-  ];
-  const { rows, added, updated } = mergeImportedForeignRows(existing, incoming);
-  expect([rows.length, added, updated]).toEqual([3, 1, 2]);
-  expect(rows[0]).toMatchObject({ id: 7, _uid: 'u1', description: 'new', student_id: '261009991', student_level: 'UG', match_source: 'manual', erp_batch_number: 'B1', erp_voucher: 'V1' });
-  expect(rows[1]).toMatchObject({ id: 8, student_id: '261009993', student_level: null });
-  expect(existing[0].description).toBe('old');
 });
