@@ -33,6 +33,11 @@ The front end is built with Vite and served by Vercel. Data lives in a Turso (li
 | `csv-processor.js` | Importer for Fawry order and link files (CSV / Excel) |
 | `settlement.js` | Settlement reconciliation and saved settlement batch history |
 | `foreign-transactions.js` | Banque Misr (USD) statement parser (Excel/CSV/PDF) and student deposit matcher |
+| `foreign-ui.js` | BM Transactions screen: list, filters, student fixes, duplicates |
+| `foreign-import-ui.js` | BM statement import, import history and undo (windows drawn by `src/components/bm/`, React) |
+| `bm-import-plan.js` | Import rules shared by browser and server: new / same / changed / locked deposits, statement continuity, undo |
+| `bm-suggestions.js` | Student suggestions from earlier manual matches |
+| `error-reports.js`, `error-scrub.js` | Browser error reports with personal data removed (stored in `client_errors`) |
 | `fx-rates.js` | Historical and daily USD→EGP exchange rate store and sync helpers |
 | `dashboard.js` | Dashboard pivot, KPI summary, FX rate controls, and collection report Excel export |
 | `auto-matcher.js` | Student ID auto-matching engine UI and proposal review |
@@ -56,6 +61,8 @@ The front end is built with Vite and served by Vercel. Data lives in a Turso (li
    string) in Project Settings -> Environment Variables. The build is `npm run build` (output
    `dist/`). Node 22+ (`.nvmrc` = 24).
 4. **Local:** `npm ci`, then `npm run dev`. Tests: `npm test`; lint: `npm run lint`.
+   Browser tests: `npm run build`, then `npm run test:e2e` (made-up data in a temporary local
+   database). Set `PLAYWRIGHT_CHANNEL=msedge` to use the installed Edge.
 
 Users are created by an admin in **Users & Roles**; there is no public sign-up.
 
@@ -64,6 +71,7 @@ Users are created by an admin in **Users & Roles**; there is no public sign-up.
 | Job / script | What it does |
 |---|---|
 | `weekly_backup.yml` (Fri 16:00 UTC) | Hygiene audit (inspection only), then `scripts/backup_to_drive.js`. The backup runs even if the audit fails; the job turns red if either failed. |
+| `monthly_restore_test.yml` (2nd of the month, 06:00 UTC) | `scripts/restore_test.mjs`: downloads the newest backup, restores it into a throw-away local file and checks it. Never touches the live database. Fails if the backup is older than 9 days. |
 | `database_hygiene.yml` (daily 00:00 UTC) | Inspection; a manual run with "apply fixes" deletes exact duplicate mapping rules. |
 | `daily_fx_rate.yml` (09-12 UTC) | Saves today's USD->EGP rate at 12:00 Cairo time, or later if GitHub ran late and no rate exists yet. Never overwrites a manual rate. |
 

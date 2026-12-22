@@ -133,6 +133,7 @@ export function loadBackup(zipPath, { externalManifestPath = null, decryptionKey
       const t = manifest.tables?.[spec.table];
       if (!t) {
         if (manifest.skipped_tables?.[spec.table]) warnings.push(`${spec.table}: not in backup (${manifest.skipped_tables[spec.table]}).`);
+        else if (spec.addedLater) warnings.push(`${spec.table}: not in backup (made before this table existed).`);
         else problems.push(`${spec.table}: missing from manifest.tables.`);
         continue;
       }
@@ -268,6 +269,9 @@ export async function restoreBackup({
       ];
       await withDbWriteRetry(() => db.batch(stmts, 'write'));
     }
+    // Restored import history fires the triggers that announce new imports. Those announcements are
+    // not part of the backup and their ids collide with the backup's own notifications.
+    if (table === 'import_batches') await withDbWriteRetry(() => db.execute('DELETE FROM notifications'));
     log(`  ✓ restored ${table}: ${rows.length} rows`);
   }
 

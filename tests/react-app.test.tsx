@@ -53,7 +53,7 @@ describe('React 19 + TypeScript Migration Architecture', () => {
     document.body.innerHTML = '';
   });
 
-  test('renders full React 19 <App /> component tree with all 11 views and 18 modals', () => {
+  test('renders full React 19 <App /> component tree with all 11 views and 19 modals', () => {
     const { container } = render(<App />);
 
     expect(container.querySelector('#auth-overlay')).not.toBeNull();
@@ -311,8 +311,8 @@ describe('React 19 + TypeScript Migration Architecture', () => {
     }
     expect(btnExecute?.disabled).toBe(true);
 
-    // Verify Accounting Period Lock (#admin-period-lock-card) UI & 18-modal invariant
-    expect(document.querySelectorAll('.modal').length).toBe(18);
+    // Verify Accounting Period Lock (#admin-period-lock-card) UI & 19-modal invariant
+    expect(document.querySelectorAll('.modal').length).toBe(19);
     const periodCard = document.getElementById('admin-period-lock-card');
     const periodMonthInput = document.getElementById('period-lock-month') as HTMLInputElement | null;
     const periodNotesInput = document.getElementById('period-lock-notes') as HTMLInputElement | null;
@@ -383,7 +383,7 @@ describe('React 19 + TypeScript Migration Architecture', () => {
 
     // Verify Feature #4: Saved Filter Presets (Transactions & ERP Export)
     expect(document.getElementById('btn-download-import-errors')).not.toBeNull();
-    expect(document.querySelectorAll('.modal').length).toBe(18);
+    expect(document.querySelectorAll('.modal').length).toBe(19);
 
     const txPresetName = document.getElementById('tx-preset-name-input') as HTMLInputElement | null;
     const btnSaveTxPreset = document.getElementById('btn-save-tx-preset') as HTMLButtonElement | null;
@@ -461,7 +461,7 @@ describe('React 19 + TypeScript Migration Architecture', () => {
     expect(bulkBar?.classList.contains('hidden')).toBe(true);
 
     // Verify Stage 1 Performance: Live DB Storage Meter & 1-ms Sidebar Badge RPC
-    expect(document.querySelectorAll('.modal').length).toBe(18);
+    expect(document.querySelectorAll('.modal').length).toBe(19);
     expect(document.getElementById('admin-db-storage-card')).not.toBeNull();
     expect(document.getElementById('btn-refresh-db-storage')).not.toBeNull();
 
@@ -497,7 +497,7 @@ describe('React 19 + TypeScript Migration Architecture', () => {
     }
 
     // Verify Admin Console Sub-Navigation, Show All toggle, Audit Category Pills & KPI cards
-    expect(document.querySelectorAll('.modal').length).toBe(18);
+    expect(document.querySelectorAll('.modal').length).toBe(19);
     expect(document.getElementById('user-roles-count-label')).not.toBeNull();
     expect(document.getElementById('admin-kpi-locked-periods')).not.toBeNull();
     expect(document.getElementById('admin-kpi-storage-used')?.textContent).toContain('135.4 / 500 MB');
@@ -542,7 +542,7 @@ describe('React 19 + TypeScript Migration Architecture', () => {
     expect(document.getElementById('audit-logs-table-body')?.textContent).not.toContain('User Role Assigned');
 
     // Verify Live Hygiene Report Scan, Dynamic Status & Explanation, Drive Row visibility, and Buttons
-    expect(document.querySelectorAll('.modal').length).toBe(18);
+    expect(document.querySelectorAll('.modal').length).toBe(19);
     expect(document.getElementById('btn-hygiene-run-scan')).not.toBeNull();
     expect(document.getElementById('btn-hygiene-run-clean')).not.toBeNull();
     expect(document.getElementById('hygiene-hero-banner')).not.toBeNull();

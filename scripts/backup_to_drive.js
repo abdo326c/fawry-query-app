@@ -67,6 +67,11 @@ export const BACKUP_TABLES = [
     { table: 'notifications', file: 'notifications.json', key: ['id'], optional: true },
     { table: 'notification_reads', file: 'notification_reads.json', key: ['email'], optional: true },
     { table: 'api_write_log', file: 'api_write_log.jsonl', key: ['id'], optional: true },
+    // addedLater: backups made before these tables existed can still be restored.
+    { table: 'bm_imports', file: 'bm_imports.json', key: ['id'], optional: true, addedLater: true },
+    { table: 'bm_import_statements', file: 'bm_import_statements.json', key: ['id'], optional: true, addedLater: true },
+    { table: 'bm_import_rows', file: 'bm_import_rows.jsonl', key: ['id'], optional: true, addedLater: true },
+    { table: 'client_errors', file: 'client_errors.json', key: ['fingerprint'], optional: true, addedLater: true },
     { table: 'audit_logs', file: 'audit_logs_full.jsonl', key: ['id'] }
 ];
 

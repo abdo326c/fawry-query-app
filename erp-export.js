@@ -437,7 +437,7 @@ class ErpExportMixin {
                 });
             }
         } catch (err) {
-            console.warn("Could not load BM (USD) deposits from Supabase; using this browser's cached copy:", err?.message || err);
+            console.warn("Could not load BM (USD) deposits from the database; using this browser's cached copy:", err?.message || err);
         }
         if (!dbLoaded) {
             // Offline / table not migrated: fall back to the local cache only.

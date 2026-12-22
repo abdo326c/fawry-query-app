@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, test, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 
@@ -15,6 +15,14 @@ vi.mock('../supabase.js', () => ({
             signOut: vi.fn()
         },
         rpc: vi.fn().mockResolvedValue({ data: [], error: null }),
+        bmImports: {
+            getContext: vi.fn().mockResolvedValue({ data: { existing: [], closed_months: [], statements: [] }, error: null }),
+            save: vi.fn(),
+            history: vi.fn(),
+            previewUndo: vi.fn(),
+            undo: vi.fn()
+        },
+        ar: { getPostingStatus: vi.fn() },
         from: vi.fn(() => ({
             select: vi.fn().mockReturnThis(),
             eq: vi.fn().mockReturnThis(),
@@ -751,7 +759,7 @@ test('Double-Payment Detector, Settlement History, and Universal Audit Log Undo 
     expect(inlineScripts.length).toBe(0);
 });
 
-test('Studio production layout, ui-chrome, all 11 views, 18 modals, toasts, theme toggle, and SW cache integrity', async () => {
+test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, theme toggle, and SW cache integrity', async () => {
     const appDir = path.resolve(__dirname, '..');
     const swSrc = fs.readFileSync(path.join(appDir, 'sw.js'), 'utf8');
     const cssSrc = fs.readFileSync(path.join(appDir, 'styles.css'), 'utf8');
@@ -887,9 +895,9 @@ test('Studio production layout, ui-chrome, all 11 views, 18 modals, toasts, them
     expect(document.getElementById('btn-foreign-automatch').style.display).toBe('');
     expect(document.getElementById('btn-foreign-detect-duplicates').style.display).toBe('');
 
-    // 10. All 18 Modals + 4 alert-styled dialogs + customConfirm + XSS-safe Toast notifications
+    // 10. All 19 Modals + 4 alert-styled dialogs + customConfirm + XSS-safe Toast notifications
     const modals = Array.from(document.querySelectorAll('.modal'));
-    expect(modals.length).toBe(18);
+    expect(modals.length).toBe(19);
     expect(document.querySelectorAll('.modal-dialog-alert').length).toBe(4);
     for (const m of modals) {
         expect(m.querySelector('.modal-content')).not.toBeNull();
@@ -1832,20 +1840,19 @@ test('BM import: Excel + PDF that disagree block the import; a matching pair can
 
     const origParse = app.parseSingleForeignStatementFile;
     const origStudents = app.ensureStudentsLoadedForForeign;
-    const origSave = app.syncForeignTransactionsToSupabase;
-    const saveSpy = vi.fn().mockResolvedValue({ synced: 1, error: null });
+    const { supabase: supabaseMock } = await import('../supabase.js');
+    const saveSpy = supabaseMock.bmImports.save;
     app.ensureStudentsLoadedForForeign = vi.fn().mockResolvedValue([]);
-    app.syncForeignTransactionsToSupabase = saveSpy;
     try {
         // Excel says 600, the bank PDF says 500 -> blocked
         app.parseSingleForeignStatementFile = vi.fn(async (f) => parsed(f.name.endsWith('.pdf') ? 500 : 600));
         await app.handleForeignStatementFiles([{ name: 'Misr 557.xls' }, { name: 'Misr 557.pdf' }]);
         const btn = document.getElementById('btn-confirm-foreign-import');
-        const panel = document.getElementById('foreign-import-integrity');
+        const panel = document.getElementById('foreign-import-preview-panel');
         expect(btn.disabled).toBe(true);
         expect(panel.textContent).toMatch(/Import blocked/);
         expect(panel.textContent).toMatch(/amount 600\.00 in Excel vs 500\.00 in PDF/);
-        expect(app.pendingForeignExtraction.deposits).toHaveLength(1);   // only the Excel's rows, never both
+        expect(app.pendingForeignExtraction.plan.items).toHaveLength(1);   // only the Excel's rows, never both
         await app.savePendingForeignDeposits();                         // even if called directly
         expect(saveSpy).not.toHaveBeenCalled();
 
@@ -1859,7 +1866,6 @@ test('BM import: Excel + PDF that disagree block the import; a matching pair can
     } finally {
         app.parseSingleForeignStatementFile = origParse;
         app.ensureStudentsLoadedForForeign = origStudents;
-        app.syncForeignTransactionsToSupabase = origSave;
     }
 });
 
@@ -1927,70 +1933,146 @@ test('Student search: typing never opens a profile; Enter or Search opens it whe
     }
 });
 
-test('BM import window is cleared after Cancel, after Import, and when reopened', async () => {
-    await import('../app.js');
-    document.dispatchEvent(new Event('DOMContentLoaded'));
-    const app = window.app;
-    const meta = { accountNumber: '7700120000000999', dateFrom: '2026-09-01', dateTo: '2026-09-30' };
-    const parsed = {
-        metadata: meta, excludedReversals: [], excludedTreasury: [], integrity: { errors: [], warnings: [] },
-        deposits: [{ reference_number: 'FJB0000000009', amount: 50, item_price: 50, value_date: '2026-09-05', payment_date: '2026-09-05',
-            description: 'Cash Deposit TEST', student_id: '261009991', id_status: 'Valid', match_source: 'statement_id', currency: 'USD' }]
-    };
-    const orig = { parse: app.parseSingleForeignStatementFile, students: app.ensureStudentsLoadedForForeign, sync: app.syncForeignTransactionsToSupabase, role: app.requireRole };
-    app.parseSingleForeignStatementFile = vi.fn().mockResolvedValue(parsed);
-    app.ensureStudentsLoadedForForeign = vi.fn().mockResolvedValue([]);
-    app.syncForeignTransactionsToSupabase = vi.fn().mockResolvedValue({ synced: 1, error: null });
-    app.requireRole = () => true;
-    const modal = document.getElementById('modal-foreign-import');
-    const panel = document.getElementById('foreign-import-preview-panel');
-    const btn = document.getElementById('btn-confirm-foreign-import');
+describe('BM import and history windows', () => {
+    const meta = { accountNumber: '7700120000000999', dateFrom: '2026-09-01', dateTo: '2026-09-30', openingBalance: 0, closingBalance: 100 };
+    const deposit = (ref, over = {}) => ({
+        reference_number: ref, amount: 50, item_price: 50, value_date: '2026-09-05', payment_date: '2026-09-05', description: `Cash Deposit ${ref}`,
+        student_id: '261009991', id_status: 'Valid', match_source: 'statement_id', currency: 'USD', ...over
+    });
+    let app;
+    let api;
+    let ar;
+    let restore;
+    const el = id => document.getElementById(id);
+    const btn = () => el('btn-confirm-foreign-import');
     const isCleared = () => {
         expect(app.pendingForeignExtraction).toBeNull();
-        expect(panel.classList.contains('hidden')).toBe(true);
-        expect(document.getElementById('foreign-import-meta-banner').textContent.trim()).toBe('');
-        expect(document.getElementById('foreign-import-preview-body').innerHTML).toBe('');
-        expect(document.getElementById('foreign-import-integrity')).toBeNull();
-        expect(btn.disabled).toBe(true);
+        expect(el('foreign-import-preview-panel').classList.contains('hidden')).toBe(true);
+        expect(el('foreign-import-preview-panel').innerHTML).toBe('');
+        expect(btn().disabled).toBe(true);
     };
-    try {
-        const load = async () => {
-            document.getElementById('btn-show-foreign-import').click();
-            await app.handleForeignStatementFiles([{ name: 'Misr 999.xls' }]);
-            expect(panel.classList.contains('hidden')).toBe(false);
-            expect(document.getElementById('foreign-import-integrity')).not.toBeNull();
+    const load = async (deposits, context = {}) => {
+        api.getContext.mockResolvedValue({ data: { existing: [], closed_months: [], statements: [], ...context }, error: null });
+        app.parseSingleForeignStatementFile = vi.fn().mockResolvedValue({ metadata: meta, excludedReversals: [], excludedTreasury: [], integrity: { errors: [], warnings: [] }, deposits });
+        el('btn-show-foreign-import').click();
+        await app.handleForeignStatementFiles([{ name: 'Misr 999.xls' }]);
+    };
+
+    beforeEach(async () => {
+        await import('../app.js');
+        document.dispatchEvent(new Event('DOMContentLoaded'));
+        app = window.app;
+        ({ bmImports: api, ar } = (await import('../supabase.js')).supabase);
+        for (const fn of [...Object.values(api), ar.getPostingStatus]) fn.mockReset();
+        const orig = { parse: app.parseSingleForeignStatementFile, students: app.ensureStudentsLoadedForForeign, role: app.requireRole, has: app.hasRole, reload: app.loadForeignTransactions, confirm: window.customConfirm };
+        app.ensureStudentsLoadedForForeign = vi.fn().mockResolvedValue([]);
+        app.loadForeignTransactions = vi.fn().mockResolvedValue();
+        app.requireRole = () => true;
+        app.hasRole = () => true;
+        restore = () => {
+            Object.assign(app, { parseSingleForeignStatementFile: orig.parse, ensureStudentsLoadedForForeign: orig.students, requireRole: orig.role, hasRole: orig.has, loadForeignTransactions: orig.reload });
+            window.customConfirm = orig.confirm;
         };
+    });
+    afterEach(() => restore());
 
-        await load();
-        modal.querySelector('.modal-footer .btn-outline').click();   // Cancel
+    test('the import window is empty after Cancel, ×, a save and when reopened', async () => {
+        await load([deposit('R1')]);
+        expect(el('foreign-import-preview-body').textContent).toContain('R1');
+        document.querySelector('#modal-foreign-import .modal-footer .btn-outline').click();
         isCleared();
 
-        await load();
-        modal.querySelector('.btn-close').click();                   // ×
+        await load([deposit('R1')]);
+        document.querySelector('#modal-foreign-import .btn-close').click();
         isCleared();
 
-        await load();
-        await app.savePendingForeignDeposits();                       // Import
-        expect(modal.classList.contains('hidden')).toBe(true);
+        await load([deposit('R1')]);
+        api.save.mockResolvedValue({ data: { added: 1, updated: 0, same: 0, kept: 0 }, error: null });
+        await app.savePendingForeignDeposits();
+        expect(el('modal-foreign-import').classList.contains('hidden')).toBe(true);
+        expect(app.loadForeignTransactions).toHaveBeenCalledTimes(1);
         isCleared();
 
-        const copies = () => app.foreignTransactions.filter(r => r.reference_number === 'FJB0000000009');
-        expect(copies()).toHaveLength(1);
-        const total = app.foreignTransactions.length;
-        await load();
-        await app.savePendingForeignDeposits();                       // same statement again
-        expect(copies()).toHaveLength(1);
-        expect(app.foreignTransactions).toHaveLength(total);
-        expect(app.filteredForeignTransactions.filter(r => r.reference_number === 'FJB0000000009').length).toBeLessThanOrEqual(1);
-
-        await load();
-        modal.classList.add('hidden');                                 // closed some other way (Esc)
-        document.getElementById('btn-show-foreign-import').click();   // reopened -> empty
+        await load([deposit('R1')]);
+        el('modal-foreign-import').classList.add('hidden');           // closed some other way (Esc)
+        el('btn-show-foreign-import').click();
         isCleared();
-    } finally {
-        app.parseSingleForeignStatementFile = orig.parse;
-        app.ensureStudentsLoadedForForeign = orig.students;
-        app.syncForeignTransactionsToSupabase = orig.sync;
-        app.requireRole = orig.role;
-    }
-}, 20000);
+    });
+
+    test('new, saved and changed deposits are marked; a change is sent only when ticked', async () => {
+        const existing = [deposit('SAME'), deposit('CHG', { amount: 40 })];
+        await load([deposit('NEW'), deposit('SAME'), deposit('CHG')], { existing });
+        const action = ref => document.querySelector(`#foreign-import-preview-body tr[data-ref="${ref}"]`).dataset.action;
+        expect([action('NEW'), action('SAME'), action('CHG')]).toEqual(['new', 'same', 'changed']);
+        expect(document.querySelector('tr[data-ref="CHG"]').textContent).toMatch(/Amount: saved 40\.00 → statement 50\.00/);
+        expect(btn().textContent.trim()).toBe('Import 1 New Deposit');
+
+        api.save.mockResolvedValue({ data: null, error: { message: 'server says no' } });
+        await app.savePendingForeignDeposits();
+        expect(api.save.mock.calls[0][0].confirmed).toEqual([]);
+        expect(el('modal-foreign-import').classList.contains('hidden')).toBe(false);   // still open to retry
+        expect(btn().disabled).toBe(false);
+
+        document.querySelector('tr[data-ref="CHG"] input[type="checkbox"]').click();
+        expect(btn().textContent.trim()).toBe('Import 1 New Deposit and Update 1');
+        await app.savePendingForeignDeposits();
+        expect(api.save.mock.calls[1][0].confirmed).toEqual([{ reference_number: 'CHG', before: expect.objectContaining({ amount: 40 }) }]);
+        expect(api.save.mock.calls[1][0].statements[0]).toMatchObject({ file_name: 'Misr 999.xls', opening_balance: 0, closing_balance: 100 });
+    });
+
+    test('a missing statement warns, a closed month blocks, and no answer from the server stops the preview', async () => {
+        const august = { account_number: meta.accountNumber, date_from: '2026-07-01', date_to: '2026-07-31', opening_balance: 0, closing_balance: 77 };
+        await load([deposit('R1')], { statements: [august] });
+        expect(el('foreign-import-integrity').textContent).toMatch(/closed at 77\.00.*missing/);
+        expect(btn().disabled).toBe(false);
+
+        await load([deposit('R1')], { closed_months: ['2026-09'] });
+        expect(el('foreign-import-integrity').textContent).toMatch(/Import blocked.*closed accounting period.*2026-09/);
+        expect(btn().disabled).toBe(true);
+
+        api.getContext.mockResolvedValue({ data: null, error: { message: 'offline' } });
+        await app.handleForeignStatementFiles([{ name: 'Misr 999.xls' }]);
+        isCleared();
+    });
+
+    test('undo checks Finance A/R first and says what stays', async () => {
+        const imp = { import_id: 'i1', created_at: '2026-10-01T10:00:00Z', user_email: 'op@nu.edu.eg', file_names: 'sep.xls', status: 'active', added_count: 2, updated_count: 0, same_count: 0, kept_count: 0, statements: [] };
+        api.history.mockResolvedValue({ data: { imports: [imp] }, error: null });
+        await app.openBmImportHistory();
+        const root = el('bm-import-history-root');
+        expect(root.textContent).toContain('sep.xls');
+
+        api.previewUndo.mockResolvedValueOnce({ data: { delete_count: 2, restore_count: 0, kept: [], references: ['A', 'B'] }, error: null })
+            .mockResolvedValueOnce({ data: { delete_count: 1, restore_count: 0, kept: [{ reference_number: 'B', reason: 'posted in Finance A/R' }], references: ['A'] }, error: null });
+        ar.getPostingStatus.mockResolvedValue({ data: { available: true, bm: { A: { posted: false }, B: { posted: true } }, workspace_errors: [] }, error: null });
+        api.undo.mockResolvedValue({ data: { delete_count: 1, restore_count: 0, kept: [{}] }, error: null });
+        window.customConfirm = vi.fn().mockResolvedValue(true);
+        await app.undoBmImport('i1');
+        expect(window.customConfirm.mock.calls[0][0]).toMatch(/1 deposit added by it will be deleted[\s\S]*1 deposit will stay as is \(1 posted in Finance A\/R\)/);
+        expect(api.undo).toHaveBeenCalledWith({ import_id: 'i1', ar_posted: ['B'] });
+
+        // A/R down: the person is warned, and Cancel changes nothing
+        api.undo.mockClear();
+        api.previewUndo.mockResolvedValue({ data: { delete_count: 2, restore_count: 0, kept: [], references: ['A', 'B'] }, error: null });
+        ar.getPostingStatus.mockResolvedValue({ data: { available: false }, error: null });
+        window.customConfirm = vi.fn().mockResolvedValue(false);
+        await app.undoBmImport('i1');
+        expect(window.customConfirm.mock.calls[0][0]).toMatch(/A\/R could not be checked/);
+        expect(api.undo).not.toHaveBeenCalled();
+    });
+
+    test('the fix window offers the student matched before and only fills the fields', async () => {
+        const past = deposit('P1', { extracted_name: 'Test Student One', matched_student_name: 'Student One', match_source: 'manual' });
+        const open = deposit('O1', { extracted_name: 'Test Student One', student_id: '', id_status: 'Missing ID', match_source: 'unmatched' });
+        app.foreignTransactions = [past, open];
+        app.foreignQuickFilter = 'all';
+        app.applyForeignFilters();
+        expect(document.querySelectorAll('.foreign-suggestion-hint')).toHaveLength(1);
+        await app.openForeignFixModal(app.foreignTransactions.find(r => r.reference_number === 'O1'));
+        expect(el('foreign-fix-student-id').value).toBe('');
+        document.querySelector('#foreign-fix-suggestions button').click();
+        expect(el('foreign-fix-student-id').value).toBe('261009991');
+        expect(el('foreign-fix-student-name').value).toBe('Student One');
+        expect(app.foreignTransactions.find(r => r.reference_number === 'O1').student_id).toBe('');
+    });
+});

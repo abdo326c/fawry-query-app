@@ -521,6 +521,10 @@ export function processBankStatementRows(rawRows, metadata = {}) {
         });
     }
 
+    // Balance after the last movement; without movements the account closes as it opened.
+    const lastMovement = normalized.findLast(r => r.credit > 0 || r.debit > 0);
+    const closingBalance = lastMovement ? lastMovement.balance_after : metadata.openingBalance;
+
     return {
         metadata: {
             customerName: metadata.customerName || 'جامعة النيل الاهلية',
@@ -531,6 +535,7 @@ export function processBankStatementRows(rawRows, metadata = {}) {
             dateFrom: metadata.dateFrom || '',
             dateTo: metadata.dateTo || '',
             openingBalance: Number.isFinite(metadata.openingBalance) ? metadata.openingBalance : null,
+            closingBalance: Number.isFinite(closingBalance) ? closingBalance : null,
             sourceType: metadata.sourceType || ''
         },
         deposits,

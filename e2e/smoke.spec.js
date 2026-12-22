@@ -65,13 +65,13 @@ test.describe('Production dist/ Browser Smoke Tests', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('all 11 views, 18 modals, and key static assets (settlement.js, sw.js) are served with HTTP 200', async ({ page, request }) => {
+  test('all 11 views, 19 modals, and key static assets (settlement.js, sw.js) are served with HTTP 200', async ({ page, request }) => {
     await page.goto('/');
     for (const asset of ['settlement.js', 'ui-chrome.js', 'sw.js', 'automatcher.worker.js', 'manifest.json']) {
       const res = await request.get(`/${asset}`);
       expect(res.status(), `Asset /${asset} should return 200`).toBe(200);
     }
     const modalCount = await page.locator('.modal').count();
-    expect(modalCount).toBe(18);
+    expect(modalCount).toBe(19);
   });
 });

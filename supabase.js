@@ -56,9 +56,12 @@ export function isIdempotentRequest(path, payload) {
   if (String(path).endsWith('/api/rpc')) return READ_ONLY_RPCS.has(payload?.fn);
   if (String(path).endsWith('/api/auth')) return payload?.action === 'session';
   if (String(path).endsWith('/api/ar-student-360')) return true;
+  if (String(path).endsWith('/api/bm-imports')) return ['context', 'history', 'undo-preview'].includes(payload?.action);
   if (String(path).endsWith('/api/ar-student-sync')) return payload?.action === 'check' || payload?.action === 'review';
   return false;
 }
+
+let onServerError = null;
 
 async function apiFetch(path, payload) {
   const idempotent = isIdempotentRequest(path, payload);
@@ -116,6 +119,8 @@ async function apiFetch(path, payload) {
       continue;
     }
 
+    // 503 is "busy, try again", not a fault.
+    if (res.status >= 500 && res.status !== 503) onServerError?.({ path, what: payload?.fn || payload?.table || payload?.action || '', status: res.status });
     return { data: null, count: null, error: { message: errMsg, status: res.status } };
   }
 
@@ -370,6 +375,30 @@ export const supabase = {
 
   removeChannel() {
     return Promise.resolve('ok');
+  },
+
+  /** Banque Misr statement imports: preview data, save, history and undo (api/bm-imports.js). */
+  bmImports: Object.fromEntries(Object.entries({
+    getContext: 'context', save: 'save', history: 'history', previewUndo: 'undo-preview', undo: 'undo'
+  }).map(([name, action]) => [name, async (args = {}) => {
+    const res = await apiFetch('/api/bm-imports', { ...args, action });
+    return { data: res.error ? null : res._raw, error: res.error };
+  }])),
+
+  /** listener({ path, what, status }) is told about every request the server failed on. */
+  setServerErrorListener(listener) {
+    onServerError = listener;
+  },
+
+  /** One scrubbed error report (error-reports.js). A failure here is ignored. */
+  async reportClientError(report) {
+    await fetch(`${getApiBase()}/api/client-errors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Fawry-Client': '1' },
+      body: JSON.stringify(report),
+      credentials: 'same-origin',
+      keepalive: true
+    }).catch(() => {});
   },
 
   /** Shared notification center (also shown in Finance A/R). */

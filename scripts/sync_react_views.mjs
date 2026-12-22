@@ -54,6 +54,7 @@ function mustExtract(html, regex, tagName, label) {
 
 const MODAL_IDS = [
   'modal-foreign-import',
+  'modal-bm-import-history',
   'modal-foreign-fix',
   'modal-import',
   'modal-history',

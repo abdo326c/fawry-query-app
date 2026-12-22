@@ -62,6 +62,9 @@ export default defineConfig({
           if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) {
             return 'vendor-react';
           }
+          if (/src[\\/]components[\\/]bm[\\/]/.test(id)) {
+            return 'react-bm';
+          }
           if (id.includes('src/components/')) {
             return 'react-views';
           }
@@ -80,7 +83,7 @@ export default defineConfig({
           if (id.endsWith('/settlement.js') || id.endsWith('\\settlement.js')) {
             return 'feature-settlement';
           }
-          if (id.endsWith('/foreign-ui.js') || id.endsWith('\\foreign-ui.js')) {
+          if (id.endsWith('/foreign-ui.js') || id.endsWith('\\foreign-ui.js') || /[\\/]foreign-import-ui\.js$/.test(id)) {
             return 'feature-foreign';
           }
           if (id.endsWith('/students-ui.js') || id.endsWith('\\students-ui.js')) {
