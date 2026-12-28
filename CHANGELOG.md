@@ -11,6 +11,9 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 - **Import History and undo** (BM > Tools). Admins can undo an import; deposits posted to the ERP or Finance A/R, in closed months, edited since, or in a later import stay.
 - **Student suggestions** from earlier manual matches, in the list, the import preview and the Fix window. A person still saves the match.
 
+### Transactions
+- **Removed the A/R column** from the Transactions table. The posting status is still in the payment's details.
+
 ### Operations
 - **Browser errors reach the admins' notifications** (once a day per error), with names, IDs, references, emails and amounts removed. No user is recorded; kept 90 days.
 - **Monthly restore test** of the newest backup into a throw-away local database.
