@@ -2559,9 +2559,7 @@ tr:hover .inline-copy-btn,
     flex-wrap: wrap;
 }
 
-/* Finance A/R posting status (Transactions "A/R" column and details drawer) */
-#transactions-table.hide-ar-col .tx-ar-col { display: none; }
-
+/* Finance A/R posting status (transaction details drawer) */
 .ar-post-chip {
     display: inline-flex;
     align-items: center;

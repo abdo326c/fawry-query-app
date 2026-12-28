@@ -929,20 +929,6 @@ class App {
         return true;
     }
 
-    async loadArPostingForRows(rows, requestId) {
-        if (!this.hasArAccess() || !Array.isArray(rows) || rows.length === 0) return;
-        const refs = rows.map(r => String(r.reference_number || '').trim()).filter(Boolean);
-        await this.fetchArPostingStatus(refs);
-        if (requestId !== undefined && requestId !== this.txRequestId) return;
-        const tbody = document.getElementById('transactions-body');
-        if (!tbody) return;
-        const byRef = new Map(rows.map(r => [String(r.reference_number || '').trim(), r]));
-        tbody.querySelectorAll('td[data-ar-post-ref]').forEach((td) => {
-            const ref = td.getAttribute('data-ar-post-ref');
-            td.innerHTML = this.renderArPostingChipHtml(this.getCachedArPosting(ref), byRef.get(ref));
-        });
-    }
-
     /** Only settled Tuition payments are posted to A/R; anything else is "not applicable". */
     isArPostable(tx) {
         return String(tx?.mapping || '').trim().toLowerCase() === 'tuition';
@@ -2824,10 +2810,9 @@ class App {
 
     async loadTransactions() {
         this.renderFilterChips('transactions');
-        document.getElementById('transactions-table')?.classList.toggle('hide-ar-col', !this.hasArAccess());
         const requestId = (this.txRequestId = (this.txRequestId || 0) + 1);
         const tbody = document.getElementById('transactions-body');
-        tbody.innerHTML = Array(5).fill('<tr class="skeleton-row">' + '<td><div class="skeleton-cell" style="width:80%"></div></td>'.repeat(12) + '</tr>').join('');
+        tbody.innerHTML = Array(5).fill('<tr class="skeleton-row">' + '<td><div class="skeleton-cell" style="width:80%"></div></td>'.repeat(11) + '</tr>').join('');
 
         const filterKey = this.getTransactionsFilterKey();
         const reuseCount = this.currentPage > 1 && this._txCountCache?.key === filterKey && typeof this._txCountCache.count === 'number'
@@ -2889,7 +2874,7 @@ class App {
         }
 
         if (error) {
-            tbody.innerHTML = `<tr><td colspan="12" style="color: var(--danger);">${escapeHTML(error.message)}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="11" style="color: var(--danger);">${escapeHTML(error.message)}</td></tr>`;
             return;
         }
 
@@ -2897,7 +2882,7 @@ class App {
             if (elPageAmt) elPageAmt.textContent = 'EGP 0.00';
             if (elHealth) elHealth.textContent = '0 Valid';
             this.currentPageTransactions = [];
-            tbody.innerHTML = '<tr><td colspan="12"><div class="empty-state"><i data-lucide="inbox" style="width:48px;height:48px;opacity:0.5;"></i><h3>No transactions found</h3><p>Try adjusting your filters or go to Import CSV to add data.</p></div></td></tr>';
+            tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><i data-lucide="inbox" style="width:48px;height:48px;opacity:0.5;"></i><h3>No transactions found</h3><p>Try adjusting your filters or go to Import CSV to add data.</p></div></td></tr>';
             this.updateTxBulkSelectionUI();
             renderIcons(tbody);
             return;
@@ -2962,22 +2947,13 @@ class App {
                         </div>
                     </td>
                     <td>${t.is_settled ? '<span class="badge" style="background:#3b82f6;color:white;padding:0.2rem 0.4rem;font-size:0.7rem;">Yes</span>' : '<span style="color:var(--text-muted);font-size:0.8rem;">No</span>'}</td>
-                    <td class="tx-ar-col" data-ar-post-ref="${escapeHTML(refVal)}">${this.hasArAccess() ? this.renderArPostingChipHtml(this.getCachedArPosting(refVal), t) : ''}</td>
                 </tr>
             `;
         }).join('');
 
-        void this.loadArPostingForRows(data, requestId);
-
         if (!tbody.dataset.delegatedBound) {
             tbody.dataset.delegatedBound = '1';
             tbody.addEventListener('click', (e) => {
-                const arOpen = e.target.closest('[data-ar-open]');
-                if (arOpen) {
-                    e.stopPropagation();
-                    this.switchToArApp(arOpen.getAttribute('data-ar-open'));
-                    return;
-                }
                 const copyBtn = e.target.closest('[data-copy-text]');
                 if (copyBtn) {
                     e.stopPropagation();

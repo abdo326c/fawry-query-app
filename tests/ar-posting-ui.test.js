@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Finance A/R status inside this app: the Transactions "A/R" column and the
+// Finance A/R status inside this app: the transaction details line and the
 // morning checklist's A/R pills.
 import { expect, test, vi, beforeAll, beforeEach } from 'vitest';
 import fs from 'fs';
@@ -65,32 +65,27 @@ test('posting chips: posted opens A/R, unposted, not tuition, unsettled, unknown
     expect(app.renderArPostingChipHtml(null, tuition)).toContain('is-pending');
 });
 
-test('table rows get their A/R status in one request and reuse the cache', async () => {
+test('transactions table has no A/R column', () => {
+    const headers = [...document.querySelectorAll('#transactions-table thead th')].map(th => th.textContent.trim());
+    expect(headers).toHaveLength(11);
+    expect(headers).not.toContain('A/R');
+});
+
+test('posting status is fetched once and then read from the cache', async () => {
     ar.getPostingStatus.mockResolvedValue({
-        data: { available: true, fawry: { F1: { posted: true, workspace: 'ug', kind: 'linked', statement_path: '/s' }, F2: { posted: false } }, workspace_errors: [] },
+        data: { available: true, fawry: { F1: { posted: true, workspace: 'ug', kind: 'linked', statement_path: '/s' } }, workspace_errors: [] },
         error: null
     });
-    const tbody = document.getElementById('transactions-body');
-    tbody.innerHTML = '<tr><td class="tx-ar-col" data-ar-post-ref="F1"></td></tr><tr><td class="tx-ar-col" data-ar-post-ref="F2"></td></tr>';
-    app.txRequestId = 7;
-    const rows = [tuition, { reference_number: 'F2', mapping: 'Tuition', is_settled: true }];
-    await app.loadArPostingForRows(rows, 7);
+    await app.fetchArPostingStatus(['F1']);
+    await app.fetchArPostingStatus(['F1']);
     expect(ar.getPostingStatus).toHaveBeenCalledTimes(1);
-    expect(ar.getPostingStatus.mock.calls[0][0]).toEqual(['F1', 'F2']);
-    expect(tbody.querySelector('[data-ar-post-ref="F1"]').textContent).toContain('UG ✓');
-    expect(tbody.querySelector('[data-ar-post-ref="F2"]').textContent).toContain('Not posted');
-
-    await app.loadArPostingForRows(rows, 7);
-    expect(ar.getPostingStatus).toHaveBeenCalledTimes(1);
+    expect(app.renderArPostingChipHtml(app.getCachedArPosting('F1'), tuition)).toContain('UG ✓');
 });
 
 test('A/R being down shows "?" rather than "Not posted"', async () => {
     ar.getPostingStatus.mockResolvedValue({ data: { available: false, error: 'down' }, error: null });
-    const tbody = document.getElementById('transactions-body');
-    tbody.innerHTML = '<tr><td data-ar-post-ref="F9"></td></tr>';
-    app.txRequestId = 1;
-    await app.loadArPostingForRows([{ reference_number: 'F9', mapping: 'Tuition', is_settled: true }], 1);
-    expect(tbody.querySelector('[data-ar-post-ref="F9"]').textContent.trim()).toBe('?');
+    await app.fetchArPostingStatus(['F9']);
+    expect(app.renderArPostingChipHtml(app.getCachedArPosting('F9'), tuition)).toContain('?');
 });
 
 test('morning checklist shows A/R unposted counts and the daily check gaps', async () => {
