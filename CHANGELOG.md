@@ -11,6 +11,13 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 - **Import History and undo** (BM > Tools). Admins can undo an import; deposits posted to the ERP or Finance A/R, in closed months, edited since, or in a later import stay.
 - **Student suggestions** from earlier manual matches, in the list, the import preview and the Fix window. A person still saves the match.
 
+### Students: clean programs, a level field, one edit form
+- **One clean program list** (59 programs, 8 colleges) shared with Finance A/R: `program-catalog.js`. Old names such as `(UG) Undergraduate / Bachelor of Science / Computer_Science-25` become `Computer Science` in every import and edit. A name that is not on the list is kept as written and reported after the import.
+- **Level is its own field** (`student_master.level`, added on first use), filled from the program. It can be chosen only when the program is not on the list.
+- **Edit Student** has the same fields, names and order as in Finance A/R, with lists for program and college.
+- **Admin > Student Data Sync > Clean Programs, Levels and Colleges** renames the students already saved: Check, Apply, Undo. The old values are kept in `student_program_backup`.
+- "No program recorded" in an import no longer replaces a real program, and editing only a phone number no longer changes the level on a student's payments.
+
 ### Transactions
 - **Removed the A/R column** from the Transactions table. The posting status is still in the payment's details.
 

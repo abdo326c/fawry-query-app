@@ -1340,7 +1340,9 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
                 guardian_name: 'Mr. Mmdouh Abdallh Matoly', // Picked Father from continuation row over 'Other'
                 guardian_mobile: '01123585899',
                 college: 'Engineering and Applied Sciences', // Preserved from StudentDetails
-                program: '(UG) Undergraduate / Bachelor of Science',
+                // The curriculum is the real program; the details file only says "Bachelor of Science".
+                program: 'Architecture & Urban Design',
+                level: 'UG',
                 source: 'Merged'
             });
 
@@ -1353,7 +1355,8 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
                 email: 'kamoussa@nu.edu.eg',
                 personal_email: null, // Duplicate NU email in Personal Email column is not stored as personal
                 mobile: '01007824027',
-                program: '(PG) Graduate / Master / Microelectronic System Design-MSc',
+                program: 'Master in Microelectronic System Design',
+                level: 'PG',
                 source: 'ApplicantReport'
             });
         } finally {
@@ -1426,27 +1429,29 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
         expect(document.getElementById('stu-modal-personal-email')?.value).toBe('ali.personal@gmail.com');
         document.getElementById('modal-student')?.classList.add('hidden');
 
-        // labelExistingStudentsInDatabase prefixes existing students in DB with (UG) and (PG)
-        const { supabase } = await import('../supabase.js');
-        const origFrom = supabase.from;
-        const labeledBatches = [];
-        try {
-            window.app.userRole = 'admin';
-            supabase.from = vi.fn(() => ({
-                upsert: vi.fn(async (batch) => {
-                    labeledBatches.push(...batch);
-                    return { error: null };
-                })
-            }));
-            const labelRes = await window.app.labelExistingStudentsInDatabase({ silent: true });
-            expect(labelRes.ugCount).toBe(1);
-            expect(labelRes.pgCount).toBe(1);
-            expect(labelRes.updated).toBe(2);
-            expect(labeledBatches.find(r => r.student_id === '241001111')?.program).toBe('(UG) Undergraduate / Bachelor of Science / Computer Science');
-            expect(labeledBatches.find(r => r.student_id === '1710367')?.program).toBe('(PG) Graduate / Master / Microelectronic System Design-MSc');
-        } finally {
-            supabase.from = origFrom;
-        }
+        // The form shows the clean names; the level is filled from the program and locked.
+        const levelEl = document.getElementById('stu-modal-level');
+        const programEl = document.getElementById('stu-modal-program');
+        window.app.openStudentModal({ student_id: '241001111', full_name: 'A', college: 'Computer_Science-25', program: '(UG) Undergraduate / Bachelor of Science / Computer_Science-25' });
+        expect(programEl.value).toBe('Computer Science');
+        expect(document.getElementById('stu-modal-college').value).toBe('Information Technology and Computer Science');
+        expect(levelEl.value).toBe('UG');
+        expect(levelEl.disabled).toBe(true);
+        programEl.value = 'Executive MBA';
+        programEl.dispatchEvent(new Event('change'));
+        expect(levelEl.value).toBe('PG');
+        // A name that is not on the list is kept, and its level can be chosen.
+        window.app.openStudentModal({ student_id: '241001111', full_name: 'A', program: 'Robotics', level: 'UG' });
+        expect(programEl.value).toBe('Robotics');
+        expect(levelEl.value).toBe('UG');
+        expect(levelEl.disabled).toBe(false);
+        document.getElementById('modal-student')?.classList.add('hidden');
+
+        // An import that says only "Bachelor of Science" never replaces a real program.
+        const kept = window.app.mergeStudentRecord(
+            { student_id: '1', program: 'Computer Science', level: 'UG' },
+            { student_id: '1', program: 'Undergraduate / Bachelor of Science', source: 'StudentDetails' });
+        expect(kept).toMatchObject({ program: 'Computer Science', level: 'UG' });
     }
 
     // 17. Go-to-Page jump controls work across paginated tables (Students, BM Transactions, Payment Links)
@@ -1536,7 +1541,8 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
                         guardian_name: null,
                         guardian_mobile: null,
                         college: null,
-                        program: '(UG) Undergraduate / Bachelor of Science',
+                        program: 'Undeclared',
+                        level: 'UG',
                         source: 'ApplicantReport'
                     }] : [],
                     error: null

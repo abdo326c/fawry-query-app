@@ -3,6 +3,7 @@
 // importing, saving/deleting a fix or mapping and "Re-apply Rules" always give the same result.
 // Re-applying always starts from the ORIGINAL imported values (original_student_id and the
 // item name kept in check_column), so removing a link, fix or rule is undone correctly.
+import { knownProgramLevel, studentLevel } from './program-catalog.js';
 import { supabase } from './supabase.js';
 
 export const PAGE_SIZE = 1000; // Supabase/PostgREST default max rows per request
@@ -1379,6 +1380,8 @@ export function classifyProgramLevelKeywords(program) {
     if (!prog) return '';
     if (prog === 'UG' || prog === '(UG)' || /^\(UG\)(?![a-z0-9_])/i.test(prog)) return 'UG';
     if (prog === 'PG' || prog === '(PG)' || /^\(PG\)(?![a-z0-9_])/i.test(prog)) return 'PG';
+    const known = knownProgramLevel(prog);
+    if (known) return known;
     const cleanProg = prog.replace(/^\((?:UG|PG)\)\s*/i, '');
     const primarySegment = cleanProg.split('/')[0].trim();
     if (/^(graduate|postgraduate|post\s*grad|diploma|phd|doctorate|master|msc|mba|pg)\b/i.test(primarySegment)) return 'PG';
@@ -1388,18 +1391,9 @@ export function classifyProgramLevelKeywords(program) {
     return '';
 }
 
-/** Student-ID pattern fallback shared with the server: 9xxxxxx = PG, 9 digits = UG. */
-export function studentLevelFromIdPattern(studentId) {
-    const sid = String(studentId ?? '').trim();
-    if (/^9\d{6}$/.test(sid)) return 'PG';
-    if (/^\d{9}$/.test(sid)) return 'UG';
-    return '';
-}
-
 export function getStudentProgramLevel(studentOrProgram) {
     if (studentOrProgram === null || studentOrProgram === undefined) return '';
     let prog = '';
-    let sid = '';
     if (typeof studentOrProgram === 'object') {
         const hasIdentity = Boolean(
             studentOrProgram.student_id ||
@@ -1408,17 +1402,14 @@ export function getStudentProgramLevel(studentOrProgram) {
             studentOrProgram.program !== undefined
         );
         if (!hasIdentity) return '';
-        if (studentOrProgram.level === 'UG' || studentOrProgram.level === '(UG)') return 'UG';
-        if (studentOrProgram.level === 'PG' || studentOrProgram.level === '(PG)') return 'PG';
-        prog = String(studentOrProgram.program || '').trim();
-        sid = studentOrProgram.student_id;
+        return studentLevel(studentOrProgram) || 'PG';
     } else {
         prog = String(studentOrProgram).trim();
         if (!prog) return '';
     }
     // Same order as the server (rbac.js): program keywords, then the student-ID pattern.
     // Only when neither says does the UI keep its historical display default of PG.
-    return classifyProgramLevelKeywords(prog) || studentLevelFromIdPattern(sid) || 'PG';
+    return classifyProgramLevelKeywords(prog) || 'PG';
 }
 
 /**
@@ -1429,27 +1420,6 @@ export function formatStudentLevelTag(studentOrProgram) {
         ? studentOrProgram
         : getStudentProgramLevel(studentOrProgram);
     return level ? `(${level})` : '';
-}
-
-/**
- * Ensures a student program string starts with its '(UG)' or '(PG)' label without double-prefixing.
- */
-export function ensureProgramHasLevelPrefix(programStr, levelOrStudentId) {
-    const raw = String(programStr || '').trim();
-    const existing = (raw.match(/^\((UG|PG)\)/i) || [])[1];
-    const clean = raw.replace(/^\((?:UG|PG)\)\s*/i, '').trim();
-    // An empty program stays empty. It used to become a bare "(PG)", which then
-    // made every such student (UG IDs included) show as PG in both apps.
-    if (!clean) return '';
-    const hint = String(levelOrStudentId ?? '').trim().toUpperCase();
-    // An explicit level wins, then the tag the program already had (it is the shared
-    // source of the level for Finance A/R too), then keywords, then the ID pattern.
-    const level = (hint === 'UG' || hint === 'PG' ? hint : '')
-        || (existing ? existing.toUpperCase() : '')
-        || classifyProgramLevelKeywords(clean)
-        || studentLevelFromIdPattern(levelOrStudentId)
-        || 'PG';
-    return `(${level}) ${clean}`;
 }
 
 /**

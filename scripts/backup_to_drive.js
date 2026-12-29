@@ -71,6 +71,7 @@ export const BACKUP_TABLES = [
     { table: 'bm_imports', file: 'bm_imports.json', key: ['id'], optional: true, addedLater: true },
     { table: 'bm_import_statements', file: 'bm_import_statements.json', key: ['id'], optional: true, addedLater: true },
     { table: 'bm_import_rows', file: 'bm_import_rows.jsonl', key: ['id'], optional: true, addedLater: true },
+    { table: 'student_program_backup', file: 'student_program_backup.jsonl', key: ['run_id', 'student_id'], optional: true, addedLater: true },
     { table: 'client_errors', file: 'client_errors.json', key: ['fingerprint'], optional: true, addedLater: true },
     { table: 'audit_logs', file: 'audit_logs_full.jsonl', key: ['id'] }
 ];

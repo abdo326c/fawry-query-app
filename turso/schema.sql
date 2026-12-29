@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS student_master (
   guardian_mobile TEXT,
   college         TEXT,
   program         TEXT,
+  level           TEXT,
   source          TEXT,
   updated_at      TEXT DEFAULT (datetime('now'))
 );
@@ -639,4 +640,21 @@ CREATE TABLE IF NOT EXISTS client_errors (
   count       INTEGER NOT NULL DEFAULT 1,
   first_seen  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
   last_seen   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- 20. Original program, level and college of students changed by the program cleanup, for undo
+--     (api/_lib/student-programs.js, which also creates it).
+CREATE TABLE IF NOT EXISTS student_program_backup (
+  run_id      TEXT NOT NULL,
+  student_id  TEXT NOT NULL,
+  old_program TEXT,
+  old_level   TEXT,
+  old_college TEXT,
+  new_program TEXT,
+  new_level   TEXT,
+  new_college TEXT,
+  user_email  TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  undone_at   TEXT,
+  PRIMARY KEY (run_id, student_id)
 );

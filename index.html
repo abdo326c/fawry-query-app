@@ -2547,6 +2547,31 @@
 
                 <!-- Panel: Student Data Sync (runs in Finance A/R) -->
                 <div id="admin-panel-student-sync" class="admin-panel hidden">
+                    <div class="glass-card" id="admin-program-cleanup-card" style="padding: 1.25rem 1.35rem; margin-bottom: 1rem;">
+                        <div class="admin-card-header">
+                            <div style="max-width: 720px;">
+                                <h3 class="admin-card-title">
+                                    <i data-lucide="graduation-cap" style="width: 17px; height: 17px; color: var(--primary);"></i>
+                                    Clean Programs, Levels and Colleges
+                                </h3>
+                                <p class="admin-card-desc">
+                                    Renames old program and college names to the clean list and fills each student's level from the program. <strong>Check</strong> changes nothing. <strong>Apply</strong> saves the original values first, so <strong>Undo</strong> can put them back. New imports are cleaned automatically.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="admin-action-well">
+                            <button type="button" class="btn btn-outline" id="btn-program-cleanup-check" style="height: 35px; flex-shrink: 0;">
+                                <i data-lucide="search"></i> Check
+                            </button>
+                            <button type="button" class="btn btn-primary" id="btn-program-cleanup-apply" disabled style="height: 35px; flex-shrink: 0;">
+                                <i data-lucide="shield-check"></i> Apply
+                            </button>
+                            <button type="button" class="btn btn-outline" id="btn-program-cleanup-undo" disabled style="height: 35px; flex-shrink: 0;">
+                                <i data-lucide="undo-2"></i> Undo Last Cleanup
+                            </button>
+                        </div>
+                        <div id="program-cleanup-result" style="margin-top: 0.9rem; font-size: 0.82rem; color: var(--text-secondary);"></div>
+                    </div>
                     <div class="glass-card" id="admin-student-sync-card" style="padding: 1.25rem 1.35rem;">
                         <div class="admin-card-header">
                             <div style="max-width: 720px;">
@@ -2555,7 +2580,7 @@
                                     Student Data Sync with Finance A/R
                                 </h3>
                                 <p class="admin-card-desc">
-                                    Student names, IDs, contacts, college, program and the (PG)/(UG) level live here in <code>student_master</code>. <strong>Check</strong> lists where Finance A/R still disagrees and changes nothing. <strong>Apply</strong> fixes the safe cases after you confirm. You must be an admin in both apps.
+                                    Student names, IDs, contacts, college, program and level live here in <code>student_master</code>. <strong>Check</strong> lists where Finance A/R still disagrees and changes nothing. <strong>Apply</strong> fixes the safe cases after you confirm. You must be an admin in both apps.
                                 </p>
                             </div>
                         </div>
@@ -2814,49 +2839,57 @@
             <div class="modal-body">
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem;">
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>Student ID *</label>
+                        <label for="stu-modal-id">Student ID *</label>
                         <input type="text" id="stu-modal-id" class="input-text" placeholder="e.g. 221001234">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>National ID / Passport</label>
+                        <label for="stu-modal-national-id">National ID / Passport</label>
                         <input type="text" id="stu-modal-national-id" class="input-text" placeholder="14-digit National ID">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>Full Name (English) *</label>
+                        <label for="stu-modal-name">Full Name *</label>
                         <input type="text" id="stu-modal-name" class="input-text" placeholder="Student Full Name">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>Arabic Name</label>
+                        <label for="stu-modal-arabic-name">Arabic Name</label>
                         <input type="text" id="stu-modal-arabic-name" class="input-text" placeholder="الاسم بالعربية">
                     </div>
+                    <div class="form-group" style="margin-bottom: 0; grid-column: 1 / -1;">
+                        <label for="stu-modal-program">Program</label>
+                        <select id="stu-modal-program" class="input-text"></select>
+                    </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>NU Email (Main)</label>
+                        <label for="stu-modal-level">Academic Level</label>
+                        <select id="stu-modal-level" class="input-text">
+                            <option value="">-- Unset --</option>
+                            <option value="UG">UG — Undergraduate</option>
+                            <option value="PG">PG — Postgraduate</option>
+                        </select>
+                        <small style="color: var(--text-muted); font-size: 0.72rem;">Filled from the program</small>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="stu-modal-college">College</label>
+                        <select id="stu-modal-college" class="input-text"></select>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="stu-modal-email">University Email</label>
                         <input type="email" id="stu-modal-email" class="input-text" placeholder="student@nu.edu.eg">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>Personal Email (Secondary)</label>
+                        <label for="stu-modal-personal-email">Personal Email</label>
                         <input type="email" id="stu-modal-personal-email" class="input-text" placeholder="personal@example.com">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>Mobile Phone</label>
+                        <label for="stu-modal-mobile">Mobile</label>
                         <input type="text" id="stu-modal-mobile" class="input-text" placeholder="010XXXXXXXX">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>College</label>
-                        <input type="text" id="stu-modal-college" class="input-text" list="datalist-student-colleges" placeholder="e.g. Engineering and Applied Sciences">
-                        <datalist id="datalist-student-colleges"></datalist>
-                    </div>
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <label>Guardian Name</label>
+                        <label for="stu-modal-guardian-name">Guardian Name</label>
                         <input type="text" id="stu-modal-guardian-name" class="input-text" placeholder="Optional">
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
-                        <label>Guardian Mobile</label>
+                        <label for="stu-modal-guardian-mobile">Guardian Mobile</label>
                         <input type="text" id="stu-modal-guardian-mobile" class="input-text" placeholder="010XXXXXXXX">
-                    </div>
-                    <div class="form-group" style="margin-bottom: 0; grid-column: 1 / -1;">
-                        <label>Program / Major</label>
-                        <input type="text" id="stu-modal-program" class="input-text" placeholder="e.g. Computer Science">
                     </div>
                 </div>
                 <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.25rem;">

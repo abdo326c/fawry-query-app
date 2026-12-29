@@ -3584,7 +3584,7 @@ class App {
                     try {
                         const { data: st } = await supabase
                             .from('student_master')
-                            .select('full_name, college, program')
+                            .select('full_name, college, program, level')
                             .eq('student_id', String(tx.student_id).trim())
                             .maybeSingle();
                         if (st) {

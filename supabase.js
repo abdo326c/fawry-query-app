@@ -48,7 +48,8 @@ const READ_ONLY_RPCS = new Set([
   'get_dashboard_pivot', 'get_dashboard_pivot_by', 'get_dashboard_summary',
   'get_distinct_transaction_values', 'get_keyset_bounds', 'get_unresolved_tx_count',
   'get_student_master_version', 'get_database_storage_stats', 'detect_double_payments',
-  'get_operational_checklist', 'get_period_close_readiness', 'detect_fawry_duplicates'
+  'get_operational_checklist', 'get_period_close_readiness', 'detect_fawry_duplicates',
+  'preview_program_cleanup'
 ]);
 
 export function isIdempotentRequest(path, payload) {

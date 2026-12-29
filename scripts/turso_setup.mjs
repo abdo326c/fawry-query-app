@@ -35,6 +35,7 @@ await addColumnIfMissing('user_roles', 'ar_role', 'TEXT');
 await addColumnIfMissing('user_roles', 'pg_role', 'TEXT');
 await addColumnIfMissing('user_roles', 'ug_role', 'TEXT');
 await addColumnIfMissing('user_roles', 'payments_role', 'TEXT');
+await addColumnIfMissing('student_master', 'level', 'TEXT');
 
 const adminEmail = (process.env.ADMIN_EMAIL || 'ammahmoud@nu.edu.eg').trim().toLowerCase();
 const adminPassword = process.env.ADMIN_INITIAL_PASSWORD;

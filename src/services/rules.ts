@@ -30,7 +30,6 @@ import {
   normalizeStudentIdValue as rawNormalizeStudentIdValue,
   getStudentProgramLevel as rawGetStudentProgramLevel,
   formatStudentLevelTag as rawFormatStudentLevelTag,
-  ensureProgramHasLevelPrefix as rawEnsureProgramHasLevelPrefix,
   writeCompressedExcel as rawWriteCompressedExcel,
   toPeriodMonth as rawToPeriodMonth,
   isDateInClosedPeriods as rawIsDateInClosedPeriods,
@@ -115,11 +114,6 @@ export const getStudentProgramLevel: (
   studentOrProgram: Partial<StudentMasterRecord> | string | null | undefined
 ) => StudentLevel = rawGetStudentProgramLevel;
 export const formatStudentLevelTag: (level: StudentLevel | string) => string = rawFormatStudentLevelTag;
-export const ensureProgramHasLevelPrefix: (
-  program: string | null | undefined,
-  levelOrStudentId?: StudentLevel | string | number
-) => string =
-  rawEnsureProgramHasLevelPrefix;
 export const writeCompressedExcel: (wb: unknown, filename: string, opts?: Record<string, unknown>) => unknown =
   rawWriteCompressedExcel;
 export const toPeriodMonth: (dateInput: unknown) => string = rawToPeriodMonth;

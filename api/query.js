@@ -15,12 +15,10 @@ import {
   assertPeriodsUnlocked,
   assertTableAccess,
   assertValidColumn,
-  classifyProgramStudentLevel,
   hasMinRole,
   normalizeAppRole,
   resolveStudentLevel,
   resolveStudentLevelsBatch,
-  studentIdLookupVariants,
   roleLevel,
   sanitizeAuditLogRow,
   ATTRIBUTION_COLUMNS,
@@ -31,7 +29,9 @@ import {
   VALID_APP_ROLES
 } from './_lib/rbac.js';
 import { ensureNotificationsSchema } from './_lib/notifications.js';
+import { ensureStudentLevelColumn, propagateLevelStatements } from './_lib/student-programs.js';
 import { ensureWriteLogSchema, recordApiWrite } from './_lib/write-log.js';
+import { cleanStudentRow, studentLevel } from '../program-catalog.js';
 
 /** Most rows one select returns (also clamps limit/range). Clients page with fetchAll (≤ 4000). */
 export const MAX_SELECT_ROWS = 5000;
@@ -375,13 +375,6 @@ async function checkPeriodLockForRows(db, table, rows) {
   }
 }
 
-// Student-level propagation skips rows in closed accounting periods (as the Postgres version
-// did), so it neither rewrites closed-month UG/PG splits nor trips the period-lock trigger.
-const OPEN_PERIOD_TX = 'substr(payment_date, 1, 7) NOT IN (SELECT period_month FROM closed_periods WHERE is_closed = 1)';
-const OPEN_PERIOD_FTX = 'substr(COALESCE(value_date, transaction_date), 1, 7) NOT IN (SELECT period_month FROM closed_periods WHERE is_closed = 1)';
-const PROPAGATE_TX_LEVEL_SQL = `UPDATE transactions SET student_level = ? WHERE student_id IN (?, ?, ?) AND student_level IS NOT ? AND (payment_date IS NULL OR ${OPEN_PERIOD_TX})`;
-const PROPAGATE_FTX_LEVEL_SQL = `UPDATE foreign_transactions SET student_level = ? WHERE student_id IN (?, ?, ?) AND student_level IS NOT ? AND (COALESCE(value_date, transaction_date) IS NULL OR ${OPEN_PERIOD_FTX})`;
-
 /**
  * An upsert can overwrite an EXISTING row, so the stored row's period must be open too
  * (checkPeriodLockForRows only sees the incoming values).
@@ -570,6 +563,9 @@ export default async function handler(req, res) {
     if (table === 'api_write_log') {
       await ensureWriteLogSchema(db);
     }
+    if (table === 'student_master') {
+      await ensureStudentLevelColumn(db);
+    }
     if (table === 'import_batches' && operation !== 'select') {
       // Installs the triggers that turn finished imports into notifications.
       await ensureNotificationsSchema(db);
@@ -711,6 +707,8 @@ export default async function handler(req, res) {
           row.student_level = levelMap ? (levelMap.get(sid) ?? null) : null;
         }
         if (table === 'student_master') {
+          // Old program and college names become the clean ones, whoever sends them.
+          row = cleanStudentRow(row);
           row.updated_at = new Date().toISOString();
         }
         if (table === 'user_roles') {
@@ -802,15 +800,12 @@ export default async function handler(req, res) {
 
       if (table === 'student_master') {
         for (const row of processedRows) {
-          if (!row.student_id) continue;
+          // An edit of other fields (a mobile, say) says nothing about the level.
+          if (!row.student_id || (row.program === undefined && row.level === undefined)) continue;
           const sid = String(row.student_id).trim();
-          let lvl = classifyProgramStudentLevel(row.program);
-          if (!lvl) {
-            if (/^9\d{6}$/.test(sid)) lvl = 'PG';
-            else if (/^\d{9}$/.test(sid)) lvl = 'UG';
+          for (const stmt of propagateLevelStatements(sid, studentLevel({ ...row, student_id: sid }))) {
+            writeStmts.push({ stmt, collectReturn: false });
           }
-          writeStmts.push({ stmt: { sql: PROPAGATE_TX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] }, collectReturn: false });
-          writeStmts.push({ stmt: { sql: PROPAGATE_FTX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] }, collectReturn: false });
         }
       }
 
@@ -840,7 +835,8 @@ export default async function handler(req, res) {
     }
 
     if (operation === 'update') {
-      const updates = body.values && typeof body.values === 'object' ? { ...body.values } : {};
+      let updates = body.values && typeof body.values === 'object' ? { ...body.values } : {};
+      if (table === 'student_master') updates = cleanStudentRow(updates);
       const attribution = ATTRIBUTION_COLUMNS[table];
       if (attribution) {
         // Set on insert and never rewritten ('keep'), or always the person making this change ('set').
@@ -918,22 +914,16 @@ export default async function handler(req, res) {
         clearRoleCache();
       }
 
-      if (table === 'student_master' && updates.program !== undefined) {
+      if (table === 'student_master' && (updates.program !== undefined || updates.level !== undefined)) {
         const affected = await withDbRetry(() => db.execute({
-          sql: `SELECT student_id, program FROM student_master ${whereSql}`,
+          sql: `SELECT student_id, program, level FROM student_master ${whereSql}`,
           args: whereArgs
         }));
         const propStmts = [];
         for (const st of affected.rows) {
           const sid = String(st.student_id || '').trim();
           if (!sid) continue;
-          let lvl = classifyProgramStudentLevel(st.program);
-          if (!lvl) {
-            if (/^9\d{6}$/.test(sid)) lvl = 'PG';
-            else if (/^\d{9}$/.test(sid)) lvl = 'UG';
-          }
-          propStmts.push({ sql: PROPAGATE_TX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] });
-          propStmts.push({ sql: PROPAGATE_FTX_LEVEL_SQL, args: [lvl, ...studentIdLookupVariants(sid), lvl] });
+          propStmts.push(...propagateLevelStatements(sid, studentLevel({ ...st, student_id: sid })));
         }
         for (let i = 0; i < propStmts.length; i += 200) {
           const slice = propStmts.slice(i, i + 200);

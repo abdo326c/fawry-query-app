@@ -16,6 +16,7 @@ import {
   roleLevel
 } from './_lib/rbac.js';
 import { ensureNotificationsSchema, notificationStatement } from './_lib/notifications.js';
+import { applyProgramCleanup, previewProgramCleanup, undoProgramCleanup } from './_lib/student-programs.js';
 
 /** Most elements any array argument of an RPC may have (413 above). */
 export const MAX_RPC_ARRAY = 5000;
@@ -1170,6 +1171,21 @@ export default async function handler(req, res) {
             auto_cleaned: clean
           }
         });
+      }
+
+      case 'preview_program_cleanup': {
+        requireRole(user, 'admin', 'check student programs');
+        return sendJson(res, 200, { data: await previewProgramCleanup(db) });
+      }
+
+      case 'apply_program_cleanup': {
+        requireRole(user, 'admin', 'clean student programs');
+        return sendJson(res, 200, { data: await applyProgramCleanup(db, user) });
+      }
+
+      case 'undo_program_cleanup': {
+        requireRole(user, 'admin', 'undo the student program cleanup');
+        return sendJson(res, 200, { data: await undoProgramCleanup(db, user) });
       }
 
       case 'rollback_database_hygiene_audit': {

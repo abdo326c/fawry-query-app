@@ -10,13 +10,13 @@ import {
     normalizeStudentIdValue,
     getStudentProgramLevel,
     formatStudentLevelTag,
-    ensureProgramHasLevelPrefix,
     classifyStudentEmails,
     mergeStudentEmails,
     getStudentDisplayEmails,
     writeCompressedExcel
 } from './rules.js';
 import { convertUsdToEgp } from './fx-rates.js';
+import { CATALOG, cleanCollege, cleanStudentRow, normalizeLevel, programCollege, recognizeProgram, studentLevel } from './program-catalog.js';
 import {
     runConcurrent,
     ensureXlsx,
@@ -41,6 +41,7 @@ const STUDENT_MODAL_FIELDS = [
     ['stu-modal-guardian-mobile', 'guardian_mobile'],
     ['stu-modal-college', 'college'],
     ['stu-modal-program', 'program'],
+    ['stu-modal-level', 'level'],
 ];
 
 class StudentsUiMixin {
@@ -162,7 +163,7 @@ class StudentsUiMixin {
 
                 const data = await fetchAll(
                     'student_master',
-                    'student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, source',
+                    'student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source',
                     null,
                     'student_id',
                     {
@@ -235,7 +236,7 @@ class StudentsUiMixin {
                     return this.studentMasterByIdMap;
                 }
 
-                const rows = await fetchAll('student_master', 'student_id, full_name, arabic_name, guardian_name, college, program, mobile', null, 'student_id');
+                const rows = await fetchAll('student_master', 'student_id, full_name, arabic_name, guardian_name, college, program, level, mobile', null, 'student_id');
                 if (Array.isArray(rows) && rows.length > 0) {
                     if (!this.allStudents || this.allStudents.length === 0) {
                         this.allStudents = rows;
@@ -274,9 +275,9 @@ class StudentsUiMixin {
                 const data = candidateList.length <= 200
                     ? ((await supabase
                         .from('student_master')
-                        .select('student_id, full_name, college, program')
+                        .select('student_id, full_name, college, program, level')
                         .in('student_id', candidateList)).data || [])
-                    : await fetchByIn('student_master', 'student_id, full_name, college, program', 'student_id', candidateList, 'student_id', 200, 4);
+                    : await fetchByIn('student_master', 'student_id, full_name, college, program, level', 'student_id', candidateList, 'student_id', 200, 4);
                 if (Array.isArray(data) && data.length > 0) {
                     if (!this.studentMasterByIdMap) this.studentMasterByIdMap = new Map();
                     for (const s of data) {
@@ -417,7 +418,8 @@ class StudentsUiMixin {
                     guardian_name: document.getElementById('stu-modal-guardian-name')?.value.trim() || null,
                     guardian_mobile: document.getElementById('stu-modal-guardian-mobile')?.value.trim() || null,
                     college: document.getElementById('stu-modal-college')?.value.trim() || null,
-                    program: ensureProgramHasLevelPrefix(document.getElementById('stu-modal-program')?.value.trim() || '', normSid) || null,
+                    program: document.getElementById('stu-modal-program')?.value.trim() || null,
+                    level: document.getElementById('stu-modal-level')?.value || null,
                     source: 'Manual'
                 };
                 // Editing: send only the fields changed in this form. The rest stay as
@@ -481,7 +483,7 @@ class StudentsUiMixin {
                     const { nuEmail, personalEmail } = getStudentDisplayEmails(s);
                     return {
                         'Student ID': s.student_id || '',
-                        'Level': s._levelTag || formatStudentLevelTag(getStudentProgramLevel(s)),
+                        'Level': getStudentProgramLevel(s),
                         'Full Name': s.full_name || '',
                         'Arabic Name': s.arabic_name || '',
                         'Email': nuEmail || '',
@@ -883,90 +885,6 @@ class StudentsUiMixin {
         return s;
     }
 
-    async labelExistingStudentsInDatabase({ silent = false } = {}) {
-        if (!this.hasRole('operator')) {
-            if (!silent) this.requireRole('operator', 'label students in database');
-            return { updated: 0, ugCount: 0, pgCount: 0 };
-        }
-        const btn = document.getElementById('btn-label-existing-students');
-        const oldHtml = btn ? btn.innerHTML : '';
-        let loadingToast = null;
-        if (!silent) {
-            if (btn) {
-                btn.disabled = true;
-                btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Labeling...';
-                renderIcons(btn);
-            }
-            if (window.Toast?.showLoading) {
-                loadingToast = window.Toast.showLoading('Scanning & labeling existing students with (UG) / (PG)...');
-            }
-        }
-        try {
-            const allRows = (this.allStudentsData && this.allStudentsData.length > 0)
-                ? this.allStudentsData
-                : await fetchAll('student_master', '*', null, 'student_id');
-
-            let ugCount = 0;
-            let pgCount = 0;
-            const rowsToUpdate = [];
-
-            for (const s of (allRows || [])) {
-                const lvl = getStudentProgramLevel(s) || 'PG';
-                if (lvl === 'UG') ugCount++;
-                else pgCount++;
-
-                const newProg = ensureProgramHasLevelPrefix(s.program, s.student_id);
-                if (String(s.program || '').trim() !== newProg) {
-                    s.program = newProg;
-                    this.indexStudentRecord(s);
-                    rowsToUpdate.push({
-                        student_id: s.student_id,
-                        full_name: s.full_name ?? null,
-                        arabic_name: s.arabic_name ?? null,
-                        national_id: s.national_id ?? null,
-                        email: s.email ?? null,
-                        personal_email: s.personal_email ?? null,
-                        mobile: s.mobile ?? null,
-                        guardian_name: s.guardian_name ?? null,
-                        guardian_mobile: s.guardian_mobile ?? null,
-                        college: s.college ?? null,
-                        program: newProg,
-                        source: s.source ?? null
-                    });
-                }
-            }
-
-            if (rowsToUpdate.length > 0) {
-                await this.upsertStudentMasterBatches(rowsToUpdate);
-                await this.invalidateStudentMasterLocalCache();
-            }
-
-            this.rebuildStudentMasterMap(allRows || []);
-            if (document.getElementById('view-student-master')?.classList.contains('active')) {
-                this.renderStudentsPage();
-            }
-
-            if (loadingToast) loadingToast.dismiss();
-            if (!silent) {
-                Toast.show(
-                    `Labeled ${(allRows || []).length.toLocaleString('en-US')} students (${ugCount.toLocaleString('en-US')} UG, ${pgCount.toLocaleString('en-US')} PG — ${rowsToUpdate.length.toLocaleString('en-US')} updated in DB).`,
-                    'success'
-                );
-            }
-            return { updated: rowsToUpdate.length, ugCount, pgCount, total: (allRows || []).length };
-        } catch (err) {
-            if (loadingToast) loadingToast.dismiss();
-            if (!silent) Toast.show('Error labeling students: ' + err.message, 'error');
-            throw err;
-        } finally {
-            if (!silent && btn) {
-                btn.disabled = false;
-                btn.innerHTML = oldHtml;
-                renderIcons(btn);
-            }
-        }
-    }
-
     /**
      * Upsert student_master rows in conservative batches so GIN trigram index updates
      * stay well within Supabase's statement_timeout, automatically splitting timed-out chunks.
@@ -1030,6 +948,11 @@ class StudentsUiMixin {
         };
         const isFromStudentDetails = incoming.source === 'StudentDetails';
         const { email, personal_email } = mergeStudentEmails(existing, incoming, isFromStudentDetails);
+        // The student details file is newer than an applicant report, except that "no program recorded"
+        // never replaces a real program.
+        const [first, second] = isFromStudentDetails ? [incoming, existing] : [existing, incoming];
+        const isReal = (row) => Boolean(row.program) && !recognizeProgram(row.program).placeholder;
+        const programRow = first.program && (isReal(first) || !isReal(second)) ? first : (second.program ? second : first);
         return {
             student_id: incoming.student_id || existing.student_id,
             full_name: pickLongerName(existing.full_name, incoming.full_name),
@@ -1041,7 +964,8 @@ class StudentsUiMixin {
             guardian_name: incoming.guardian_name || existing.guardian_name || null,
             guardian_mobile: incoming.guardian_mobile || existing.guardian_mobile || null,
             college: (isFromStudentDetails ? (incoming.college || existing.college) : (existing.college || incoming.college)) || null,
-            program: (isFromStudentDetails ? (incoming.program || existing.program) : (existing.program || incoming.program)) || null,
+            program: programRow.program || null,
+            level: programRow.level || first.level || second.level || null,
             source: existing.source && existing.source !== incoming.source ? 'Merged' : (incoming.source || existing.source || null)
         };
     }
@@ -1132,6 +1056,7 @@ class StudentsUiMixin {
                     for (const row of dataRows) {
                         if (!row || row.length === 0) continue;
 
+                        let level = null;
                         let rawSid, student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, source;
 
                         if ('PEOPLE_ID1' in headerMap || 'People ID' in headerMap) {
@@ -1185,19 +1110,18 @@ class StudentsUiMixin {
                                 guardian_mobile = rawGMob;
                             }
 
-                            college = cleanText(row[headerMap['University1'] ?? headerMap['University']])
-                                || cleanText(row[headerMap['CURRICULUM1'] ?? headerMap['Curriculum']]);
                             const progParts = [
                                 cleanText(row[headerMap['PROGRAM1'] ?? headerMap['Program']]),
                                 cleanText(row[headerMap['DEGREE1'] ?? headerMap['Degree']]),
                                 cleanText(row[headerMap['CURRICULUM1'] ?? headerMap['Curriculum']])
                             ].filter(Boolean);
                             program = [...new Set(progParts)].join(' / ') || null;
+                            college = cleanText(row[headerMap['University1'] ?? headerMap['University']]) || programCollege(program);
                             source = 'ApplicantReport';
 
                             if (student_id) {
                                 const incoming = {
-                                    student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, source
+                                    student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source
                                 };
                                 const merged = this.mergeStudentRecord(existingRec, incoming);
                                 if (isPrimaryParent && (rawGName || rawGMob)) merged._isPrimaryParent = true;
@@ -1222,6 +1146,7 @@ class StudentsUiMixin {
                             guardian_mobile = cleanPhone(row[headerMap['Guardian Mobile']]);
                             college = cleanText(row[headerMap['College']]);
                             program = cleanText(row[headerMap['Program']]);
+                            level = normalizeLevel(row[headerMap['Level']]);
                             source = cleanText(row[headerMap['Source']]) || 'Merged';
                         } else if ('Student ID' in headerMap) {
                             rawSid = String(row[headerMap['Student ID']] || '').trim();
@@ -1239,12 +1164,13 @@ class StudentsUiMixin {
                             guardian_mobile = null;
                             college = cleanText(row[headerMap['College']]);
                             program = cleanText(row[headerMap['Program']]);
+                            level = normalizeLevel(row[headerMap['Level']]);
                             source = 'StudentDetails';
                         }
 
                         if (student_id) {
                             const incoming = {
-                                student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, source
+                                student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source
                             };
                             recordsMap.set(student_id, this.mergeStudentRecord(recordsMap.get(student_id), incoming));
                         }
@@ -1291,15 +1217,19 @@ class StudentsUiMixin {
             }
 
             const mergedRecords = records.map(r => {
-                const merged = this.mergeStudentRecord(existingMap.get(r.student_id), r);
-                merged.program = ensureProgramHasLevelPrefix(merged.program, merged.student_id) || null;
+                // Old names in the file become the clean ones here, and the level follows the program.
+                const merged = cleanStudentRow(this.mergeStudentRecord(existingMap.get(r.student_id), r));
+                if (!merged.college) merged.college = programCollege(merged.program);
                 return merged;
             });
+            const unknownPrograms = [...new Set(mergedRecords
+                .filter(r => r.program && !recognizeProgram(r.program).known)
+                .map(r => r.program))].sort();
 
             const syncFields = [
                 'student_id', 'full_name', 'arabic_name', 'national_id',
                 'email', 'personal_email', 'mobile', 'guardian_name',
-                'guardian_mobile', 'college', 'program', 'source'
+                'guardian_mobile', 'college', 'program', 'level', 'source'
             ];
             const recordsToUpsert = mergedRecords.filter(merged => {
                 const rawEx = rawExistingByNormId.get(merged.student_id);
@@ -1340,7 +1270,8 @@ class StudentsUiMixin {
                     details: {
                         type: 'student_master',
                         legacy_ids_cleaned: legacyIdsToDelete.length,
-                        unchanged_skipped: unchangedCount
+                        unchanged_skipped: unchangedCount,
+                        unknown_programs: unknownPrograms.slice(0, 50)
                     }
                 });
             }
@@ -1349,6 +1280,9 @@ class StudentsUiMixin {
             status.innerHTML = unchangedCount > 0
                 ? `<i data-lucide="check-circle"></i> Successfully processed ${mergedRecords.length.toLocaleString('en-US')} students (${insertedCount.toLocaleString('en-US')} added/updated, ${unchangedCount.toLocaleString('en-US')} unchanged)!`
                 : `<i data-lucide="check-circle"></i> Successfully imported & merged ${mergedRecords.length.toLocaleString('en-US')} students!`;
+            if (unknownPrograms.length > 0) {
+                status.innerHTML += `<div style="margin-top: 0.5rem;"><strong>${unknownPrograms.length} program name(s) are not on the clean list</strong> and were kept as written: ${unknownPrograms.slice(0, 10).map(p => escapeHTML(p)).join('; ')}${unknownPrograms.length > 10 ? '; …' : ''}. Check their level, or ask for them to be added.</div>`;
+            }
             renderIcons(status);
             await this.loadStudents({ forceReload: true });
 
@@ -1391,6 +1325,47 @@ class StudentsUiMixin {
         if (idx >= 0) this.allStudentsData[idx] = { ...this.allStudentsData[idx], ...row };
     }
 
+    /** Fills the program, college and level lists and picks the student's values. */
+    fillStudentModalLists(student) {
+        const programEl = document.getElementById('stu-modal-program');
+        const collegeEl = document.getElementById('stu-modal-college');
+        const levelEl = document.getElementById('stu-modal-level');
+        if (!programEl || !collegeEl || !levelEl) return;
+        const option = (value) => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`;
+        const current = recognizeProgram(student?.program);
+        const college = cleanCollege(student?.college);
+        // Programs an import brought in that are not on the clean list yet can be picked too.
+        const others = new Set((this.allStudentsData || [])
+            .filter(s => s?.program).map(s => recognizeProgram(s.program)).filter(r => r.program && !r.known).map(r => r.program));
+        if (current.program && !current.known) others.add(current.program);
+        const group = (label, names) => (names.length ? `<optgroup label="${label}">${names.map(option).join('')}</optgroup>` : '');
+        programEl.innerHTML = '<option value="">-- Not recorded --</option>'
+            + group('Undergraduate (UG)', CATALOG.programs.filter(p => p.level === 'UG').map(p => p.name))
+            + group('Postgraduate (PG)', CATALOG.programs.filter(p => p.level === 'PG').map(p => p.name))
+            + group('Not on the clean list', [...others].sort());
+        programEl.value = current.program || '';
+        const colleges = CATALOG.colleges.map(c => c.name);
+        if (college && !colleges.includes(college)) colleges.push(college);
+        collegeEl.innerHTML = '<option value="">-- Not recorded --</option>' + colleges.map(option).join('');
+        collegeEl.value = college || '';
+        levelEl.value = (student && studentLevel(student)) || '';
+        this.syncStudentModalLevel();
+        programEl.onchange = () => {
+            this.syncStudentModalLevel();
+            if (!collegeEl.value) collegeEl.value = programCollege(programEl.value) || '';
+        };
+    }
+
+    /** The level follows the program; it can only be chosen when the program does not tell. */
+    syncStudentModalLevel() {
+        const levelEl = document.getElementById('stu-modal-level');
+        const program = recognizeProgram(document.getElementById('stu-modal-program')?.value);
+        if (!levelEl) return;
+        if (program.known) levelEl.value = program.level;
+        levelEl.disabled = program.known;
+        levelEl.title = program.known ? 'Filled from the program' : 'Choose the level';
+    }
+
     openStudentModal(student = null) {
         const modal = document.getElementById('modal-student');
         if (!modal) return;
@@ -1418,8 +1393,7 @@ class StudentsUiMixin {
             setVal('stu-modal-mobile', student.mobile);
             setVal('stu-modal-guardian-name', student.guardian_name);
             setVal('stu-modal-guardian-mobile', student.guardian_mobile);
-            setVal('stu-modal-college', student.college);
-            setVal('stu-modal-program', student.program);
+            this.fillStudentModalLists(student);
             if (student.full_name) {
                 // What the form opened with, to save only what the user changes.
                 const values = {};
@@ -1438,11 +1412,12 @@ class StudentsUiMixin {
             [
                 'stu-modal-national-id', 'stu-modal-name', 'stu-modal-arabic-name',
                 'stu-modal-email', 'stu-modal-personal-email', 'stu-modal-mobile', 'stu-modal-guardian-name',
-                'stu-modal-guardian-mobile', 'stu-modal-college', 'stu-modal-program'
+                'stu-modal-guardian-mobile'
             ].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
+            this.fillStudentModalLists(null);
         }
         modal.classList.remove('hidden');
         renderIcons(modal);
@@ -1595,10 +1570,6 @@ class StudentsUiMixin {
             collegeSelect.value = currentVal;
         }
 
-        const datalist = document.getElementById('datalist-student-colleges');
-        if (datalist && sortedColleges.length > 0) {
-            datalist.innerHTML = sortedColleges.map(c => `<option value="${escapeHTML(c)}"></option>`).join('');
-        }
     }
 
     renderStudentsPage() {
@@ -1960,7 +1931,8 @@ class StudentsUiMixin {
                 const name = st?.full_name || 'Student Record';
                 const arabicName = st?.arabic_name || '';
                 const college = st?.college || '';
-                const program = st?.program || '';
+                const program = recognizeProgram(st?.program).program || '';
+                const levelName = { UG: 'UG — Undergraduate', PG: 'PG — Postgraduate' }[st ? getStudentProgramLevel(st) : this.getStudentLevelBySid(sid)] || '-';
                 const { nuEmail: email, personalEmail } = getStudentDisplayEmails(st);
                 const mobile = st?.mobile || '';
                 const natId = st?.national_id || '';
@@ -2050,6 +2022,10 @@ class StudentsUiMixin {
                             <div style="font-size: 0.83rem;">
                                 <span style="color: var(--text-muted);">Program:</span>
                                 <span style="color: var(--text-secondary); margin-left: 0.25rem;">${escapeHTML(program || '-')}</span>
+                            </div>
+                            <div style="font-size: 0.83rem;">
+                                <span style="color: var(--text-muted);">Level:</span>
+                                <span style="color: var(--text-secondary); margin-left: 0.25rem;">${escapeHTML(levelName)}</span>
                             </div>
                         </div>
 

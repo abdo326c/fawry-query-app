@@ -245,7 +245,83 @@ class AdminAuditMixin {
         });
 
         this.initStudentSyncPanel();
+        this.initProgramCleanupPanel();
         this.switchAdminSubtab(this.activeAdminSubtab || 'access');
+    }
+
+    /** Admin → Student Data Sync: rename old programs and colleges, with undo. */
+    initProgramCleanupPanel() {
+        const btnCheck = document.getElementById('btn-program-cleanup-check');
+        const btnApply = document.getElementById('btn-program-cleanup-apply');
+        const btnUndo = document.getElementById('btn-program-cleanup-undo');
+        const out = document.getElementById('program-cleanup-result');
+        if (!btnCheck || !btnApply || !btnUndo || !out || btnCheck.dataset.bound === '1') return;
+        btnCheck.dataset.bound = '1';
+        const num = (v) => Number(v || 0).toLocaleString('en-US');
+        const showError = (msg) => {
+            out.innerHTML = `<span style="color: var(--danger, #ef4444);">${escapeHTML(msg)}</span>`;
+        };
+        const setBusy = () => [btnCheck, btnApply, btnUndo].forEach(b => { b.disabled = true; });
+        const table = (heads, body) => `<div class="table-container" style="margin-top: 0.75rem; max-height: 340px; overflow-y: auto;"><table class="data-table" style="font-size: 0.8rem;"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+        const cells = (...vals) => `<tr>${vals.map(v => `<td>${escapeHTML(String(v ?? '') || '—')}</td>`).join('')}</tr>`;
+        let plan = null;
+
+        const render = () => {
+            const levels = plan.level_changes || [];
+            const run = plan.last_run;
+            out.innerHTML = (plan.students_to_change
+                ? `<div><strong>${num(plan.students_to_change)}</strong> of ${num(plan.total_students)} students will change. Programs: ${num(plan.programs_now)} → <strong>${num(plan.programs_after)}</strong>. Colleges: ${num(plan.colleges_now)} → <strong>${num(plan.colleges_after)}</strong>.</div>`
+                : '<div><strong>Nothing to clean.</strong> Every program and college is already on the clean list.</div>')
+                + (levels.length ? `<div style="margin-top: 0.75rem;"><strong>${num(levels.length)} student(s) will change level.</strong> This can change their tuition rate and Finance A/R module.</div>${table(['Student ID', 'Program', 'Level now', 'New level'], levels.map(l => cells(l.student_id, l.program, l.from, l.to)).join(''))}` : '')
+                + ((plan.unknown_programs || []).length ? `<div style="margin-top: 0.75rem;">Not on the clean list, name kept: ${plan.unknown_programs.map(p => escapeHTML(p)).join('; ')}</div>` : '')
+                + (plan.groups.length ? table(['Program now', 'College now', 'New program', 'Level', 'New college', 'Students'], plan.groups.map(g => cells(g.program, g.college, g.new_program, g.new_level, g.new_college, num(g.students))).join('')) : '')
+                + (run ? `<div style="margin-top: 0.6rem; color: var(--text-muted);">Last cleanup: ${num(run.students)} students, ${escapeHTML(formatDateTime(run.created_at))}, by ${escapeHTML(run.user_email)}.</div>` : '');
+        };
+
+        const check = async () => {
+            setBusy();
+            out.textContent = 'Checking…';
+            try {
+                const { data, error } = await supabase.rpc('preview_program_cleanup');
+                if (error) throw error;
+                plan = data;
+                render();
+                btnApply.disabled = !plan.students_to_change;
+                btnUndo.disabled = !plan.last_run;
+            } catch (err) {
+                showError('Check failed: ' + (err?.message || 'unknown error'));
+            } finally {
+                btnCheck.disabled = false;
+            }
+        };
+
+        const run = async (fn, message, confirmLabel, done) => {
+            const ok = window.customConfirm
+                ? await window.customConfirm(message, confirmLabel, 'Cancel')
+                : window.confirm(message);
+            if (!ok) return;
+            setBusy();
+            out.textContent = 'Saving…';
+            try {
+                const { data, error } = await supabase.rpc(fn);
+                if (error) throw error;
+                await this.invalidateStudentMasterLocalCache?.();
+                this.allStudentsData = [];
+                Toast.show(done(data), 'success');
+                await check();
+            } catch (err) {
+                showError('Not saved: ' + (err?.message || 'unknown error'));
+                btnCheck.disabled = false;
+            }
+        };
+
+        btnCheck.addEventListener('click', check);
+        btnApply.addEventListener('click', () => run('apply_program_cleanup',
+            `Clean ${num(plan?.students_to_change)} students?\n\n${num(plan?.level_changes?.length)} of them will change level, also on their payments in open months. The original values are saved, so this can be undone.`,
+            'Apply Cleanup', d => `Cleaned ${num(d?.changed)} students.`));
+        btnUndo.addEventListener('click', () => run('undo_program_cleanup',
+            'Undo the last cleanup?\n\nThe old program, level and college come back. Students edited since keep their edit.',
+            'Undo Cleanup', d => `Restored ${num(d?.restored)} students${d?.kept ? `; ${num(d.kept)} edited since were kept` : ''}.`));
     }
 
     /** Admin → Student Data Sync: Finance A/R checks and fixes, this app shows the result. */
@@ -336,7 +412,7 @@ class AdminAuditMixin {
 
         btnApply?.addEventListener('click', async () => {
             const message = 'Apply the student data sync?\n\n' +
-                'Finance A/R levels will follow the (PG)/(UG) tag here, empty fields here will be filled from Finance A/R, ' +
+                'Finance A/R levels will follow the level here, empty fields here will be filled from Finance A/R, ' +
                 'students missing here will be added, and Finance A/R\'s old copies of identity fields will be cleared. ' +
                 'Programs that are only "(PG)" or "(UG)" are left for you to fix. The run is recorded in the Finance A/R audit log.';
             const ok = window.customConfirm

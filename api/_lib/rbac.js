@@ -1,4 +1,6 @@
 import { signServerPayload } from './auth.js';
+import { ensureStudentLevelColumn } from './student-programs.js';
+import { knownProgramLevel, studentLevel } from '../../program-catalog.js';
 
 const ROLE_LEVELS = {
   none: 0,
@@ -135,7 +137,7 @@ export const TABLE_COLUMNS = {
   student_master: new Set([
     'student_id', 'full_name', 'arabic_name', 'national_id', 'email',
     'personal_email', 'mobile', 'guardian_name', 'guardian_mobile',
-    'college', 'program', 'source', 'updated_at'
+    'college', 'program', 'level', 'source', 'updated_at'
   ]),
   payment_links: new Set([
     'id', 'name', 'amount', 'invoice_number', 'creation_date',
@@ -281,6 +283,8 @@ export function classifyProgramStudentLevel(program) {
   if (!prog) return null;
   if (prog === 'UG' || prog === '(UG)' || /^\(UG\)(?![a-z0-9_])/i.test(prog)) return 'UG';
   if (prog === 'PG' || prog === '(PG)' || /^\(PG\)(?![a-z0-9_])/i.test(prog)) return 'PG';
+  const known = knownProgramLevel(prog);
+  if (known) return known;
   const cleanProg = prog.replace(/^\((?:UG|PG)\)\s*/i, '');
   const primarySegment = cleanProg.split('/')[0].trim();
   if (/^(graduate|postgraduate|post\s*grad|diploma|phd|doctorate|master|msc|mba|pg)\b/i.test(primarySegment)) return 'PG';
@@ -315,31 +319,24 @@ export async function resolveStudentLevelsBatch(db, studentIds) {
   // "18270055" (or the reverse). Look every form up, or the student is "not found" and the
   // 9-digit fallback wrongly labels a PG student UG.
   const lookupIds = [...new Set(uniqueIds.flatMap(studentIdLookupVariants))];
-  const programMap = new Map();
+  await ensureStudentLevelColumn(db);
+  const rowMap = new Map();
   const CHUNK_SIZE = 400;
   for (let i = 0; i < lookupIds.length; i += CHUNK_SIZE) {
     const chunk = lookupIds.slice(i, i + CHUNK_SIZE);
     const placeholders = chunk.map(() => '?').join(', ');
     const res = await db.execute({
-      sql: `SELECT student_id, program FROM student_master WHERE student_id IN (${placeholders})`,
+      sql: `SELECT student_id, program, level FROM student_master WHERE student_id IN (${placeholders})`,
       args: chunk
     });
     for (const row of res.rows) {
-      programMap.set(String(row.student_id).trim(), row.program);
+      rowMap.set(String(row.student_id).trim(), row);
     }
   }
 
   for (const sid of uniqueIds) {
-    let lvl = null;
-    const hit = studentIdLookupVariants(sid).find(v => programMap.has(v));
-    if (hit !== undefined) {
-      lvl = classifyProgramStudentLevel(programMap.get(hit));
-    }
-    if (!lvl) {
-      if (/^9\d{6}$/.test(sid)) lvl = 'PG';
-      else if (/^\d{9}$/.test(sid)) lvl = 'UG';
-    }
-    resultMap.set(sid, lvl);
+    const hit = studentIdLookupVariants(sid).find(v => rowMap.has(v));
+    resultMap.set(sid, studentLevel({ program: rowMap.get(hit)?.program, level: rowMap.get(hit)?.level, student_id: sid }));
   }
   return resultMap;
 }
@@ -379,7 +376,9 @@ const SERVER_ONLY_ACTIONS = new Set([
   'Accounting Period Closed',
   'Accounting Period Unlocked',
   'BM Statement Imported',
-  'BM Statement Import Undone'
+  'BM Statement Import Undone',
+  'Student Programs Cleaned',
+  'Student Programs Cleanup Undone'
 ]);
 
 /**

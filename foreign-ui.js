@@ -979,7 +979,7 @@ class ForeignUiMixin {
                     try {
                         const { data: st } = await supabase
                             .from('student_master')
-                            .select('full_name, arabic_name, college, program')
+                            .select('full_name, arabic_name, college, program, level')
                             .eq('student_id', sid)
                             .maybeSingle();
                         if (st) {

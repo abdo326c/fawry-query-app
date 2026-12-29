@@ -237,10 +237,10 @@ describe('money / ERP fixes (client helpers)', () => {
   });
 
   test('UG/PG: server and UI use the same keyword rule; unknown programs are not guessed server-side', () => {
-    const programs = ['Undergraduate / Bachelor of Science', 'Graduate / Master / MBA', 'MBA Executive', 'PG Diploma in Data', '(UG) Computer Engineering', 'Computer Engineering', 'PhD in Engineering'];
+    const programs = ['Undergraduate / Bachelor of Science', 'Graduate / Master / MBA', 'MBA Executive', 'PG Diploma in Data', '(UG) Computer Engineering', 'Robotics Engineering', 'PhD in Engineering'];
     for (const p of programs) expect(classifyProgramStudentLevel(p) || '').toBe(classifyProgramLevelKeywords(p));
-    expect(classifyProgramStudentLevel('Computer Engineering')).toBeNull();
-    expect(getStudentProgramLevel({ program: 'Computer Engineering', student_id: '202400001' })).toBe('UG');
+    expect(classifyProgramStudentLevel('Robotics Engineering')).toBeNull();
+    expect(getStudentProgramLevel({ program: 'Robotics Engineering', student_id: '202400001' })).toBe('UG');
   });
 
   test('settlement Matched threshold is 0.01 and "(1,500.00)" parses as negative', () => {
