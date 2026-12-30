@@ -2633,7 +2633,7 @@ class App {
                 const safeSearch = sanitizeForFilter(search);
                 if (safeSearch) {
                     query = query.or(
-                        `student_id.ilike.%${safeSearch}%,reference_number.ilike.%${safeSearch}%,customer_mobile.ilike.%${safeSearch}%,item_name.ilike.%${safeSearch}%,mapping.ilike.%${safeSearch}%,second_mapping.ilike.%${safeSearch}%`
+                        `student_id.ilike.%${safeSearch}%,reference_number.ilike.%${safeSearch}%,customer_mobile.ilike.%${safeSearch}%,customer_email.ilike.%${safeSearch}%,customer_national_id.ilike.%${safeSearch}%,item_name.ilike.%${safeSearch}%,mapping.ilike.%${safeSearch}%,second_mapping.ilike.%${safeSearch}%`
                     );
                 }
             }
@@ -2650,7 +2650,7 @@ class App {
 
             try {
                 await ensureXlsx();
-                const exportCols = 'id, reference_number, payment_date, student_id, student_level, customer_mobile, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, is_settled, settlement_batch, merchant_name, bank, check_column, id_status';
+                const exportCols = 'id, reference_number, payment_date, student_id, student_level, customer_mobile, customer_email, customer_national_id, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, is_settled, settlement_batch, merchant_name, bank, check_column, id_status';
                 const allData = await fetchAll(
                     'transactions',
                     exportCols,
@@ -2722,7 +2722,9 @@ class App {
                         "Merchant Name": sanitizeExcelValue(t.merchant_name),
                         "Bank": sanitizeExcelValue(t.bank),
                         "Check Column": sanitizeExcelValue(t.check_column),
-                        "ID Status": sanitizeExcelValue(t.id_status)
+                        "ID Status": sanitizeExcelValue(t.id_status),
+                        "Customer Email": sanitizeExcelValue(t.customer_email || ''),
+                        "Customer National ID": sanitizeExcelValue(t.customer_national_id || '')
                     };
                 }
 
@@ -2817,7 +2819,7 @@ class App {
         const filterKey = this.getTransactionsFilterKey();
         const reuseCount = this.currentPage > 1 && this._txCountCache?.key === filterKey && typeof this._txCountCache.count === 'number'
             && this._txCountCache.sums != null;
-        const txCols = 'id, reference_number, payment_date, student_id, original_student_id, student_level, customer_mobile, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, merchant_name, bank, check_column, file_name, id_status, is_settled, settlement_batch, erp_batch_number, erp_voucher';
+        const txCols = 'id, reference_number, payment_date, student_id, original_student_id, student_level, customer_mobile, customer_email, customer_national_id, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, merchant_name, bank, check_column, file_name, id_status, is_settled, settlement_batch, erp_batch_number, erp_voucher';
 
         let query = this.applyTransactionFiltersToQuery(
             supabase.from('transactions').select(txCols, reuseCount ? {} : { count: 'exact', sum: ['item_price'] })
@@ -3502,6 +3504,8 @@ class App {
                         <div id="tx-detail-student-lookup" style="color: var(--text-muted); font-size: 0.8rem;">Looking up Student Master...</div>
                         <div id="tx-detail-ar-360" class="tx-detail-ar-360"></div>
                         <div>Customer Mobile: <strong>${escapeHTML(tx.customer_mobile || '-')}</strong></div>
+                        ${tx.customer_email ? `<div>Customer Email: <strong style="word-break: break-all;">${escapeHTML(tx.customer_email)}</strong></div>` : ''}
+                        ${tx.customer_national_id ? `<div>National ID: <strong style="font-family: monospace;">${escapeHTML(tx.customer_national_id)}</strong></div>` : ''}
                         <div>Payment Date: <strong>${escapeHTML(toDateOnly(tx.payment_date) || '-')}</strong></div>
                     </div>
                 </div>

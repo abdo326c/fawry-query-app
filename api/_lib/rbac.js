@@ -108,7 +108,7 @@ export const TABLE_DEFAULT_CONFLICT = {
 export const TABLE_COLUMNS = {
   transactions: new Set([
     'id', 'reference_number', 'payment_date', 'student_id', 'original_student_id',
-    'raw_student_id', 'customer_mobile', 'total_amount', 'net_amount', 'fawry_fees',
+    'raw_student_id', 'customer_mobile', 'customer_email', 'customer_national_id', 'total_amount', 'net_amount', 'fawry_fees',
     'payment_status', 'item_name', 'item_price', 'mapping', 'second_mapping',
     'merchant_name', 'bank', 'check_column', 'file_name', 'id_status', 'batch_id',
     'erp_batch_number', 'erp_voucher', 'is_settled', 'settlement_batch',
@@ -116,7 +116,7 @@ export const TABLE_COLUMNS = {
   ]),
   transactions_archive: new Set([
     'id', 'reference_number', 'payment_date', 'student_id', 'original_student_id',
-    'raw_student_id', 'customer_mobile', 'total_amount', 'net_amount', 'fawry_fees',
+    'raw_student_id', 'customer_mobile', 'customer_email', 'customer_national_id', 'total_amount', 'net_amount', 'fawry_fees',
     'payment_status', 'item_name', 'item_price', 'mapping', 'second_mapping',
     'merchant_name', 'bank', 'check_column', 'file_name', 'id_status', 'batch_id',
     'erp_batch_number', 'erp_voucher', 'is_settled', 'settlement_batch',
@@ -380,6 +380,31 @@ const SERVER_ONLY_ACTIONS = new Set([
   'Student Programs Cleaned',
   'Student Programs Cleanup Undone'
 ]);
+
+const txContactColumnsEnsured = new WeakSet();
+
+/** Adds customer_email and customer_national_id to transactions and transactions_archive on older DBs. */
+export async function ensureTransactionContactColumns(db) {
+  if (!db || txContactColumnsEnsured.has(db)) return;
+  const alts = [
+    'ALTER TABLE transactions ADD COLUMN customer_email TEXT',
+    'ALTER TABLE transactions ADD COLUMN customer_national_id TEXT',
+    'ALTER TABLE transactions_archive ADD COLUMN customer_email TEXT',
+    'ALTER TABLE transactions_archive ADD COLUMN customer_national_id TEXT'
+  ];
+  for (const sql of alts) {
+    try {
+      await db.execute(sql);
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('no such table') || msg.includes('duplicate column') || msg.includes('already exists')) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  txContactColumnsEnsured.add(db);
+}
 
 /**
  * Sanitizes an audit_logs insert coming through /api/query.

@@ -62,6 +62,8 @@ self.addEventListener('message', (event) => {
                 original_ref: tx.reference_number,
                 original_date: toDateOnly(tx.payment_date),
                 original_student_id: rawTxSid,
+                customer_email: String(tx.customer_email || link?.customer_email || '').trim(),
+                customer_national_id: String(tx.customer_national_id || link?.customer_national_id || '').trim(),
                 original_bank: tx.bank,
                 original_mapping: tx.mapping,
                 original_second_mapping: tx.second_mapping,

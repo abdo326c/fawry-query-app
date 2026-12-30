@@ -11,6 +11,7 @@ import {
     isLockedTransaction,
     findClosedPeriodsInRows,
     toPeriodMonth,
+    toAsciiDigits,
     escapeHTML
 } from './rules.js';
 
@@ -355,24 +356,49 @@ export class FawryProcessor {
             const processData = async (data) => {
                 let uniqueLinks = [];
                 try {
+                    const cleanText = (v) => (v === null || v === undefined ? '' : String(v).trim());
+                    const cleanRef = (v) => (v === null || v === undefined ? '' : toAsciiDigits(String(v)).trim().replace(/\.0+$/, ''));
+                    const isPaidStatus = (s) => {
+                        const u = cleanText(s).toUpperCase();
+                        return u === 'PAID' || u === 'SUCCESS' || u === 'SUCCESSFUL';
+                    };
+
                     const links = data.map(row => {
                         const ref = this.getVal(row, 'PAYMENT REFERENCE NUMBER') || this.getVal(row, 'REFERENCE NUMBER') || this.getVal(row, 'BANK TRANSACTION ID');
                         return {
-                            invoice_number: this.getVal(row, 'INVOICE NUMBER'),
-                            customer_name: this.getVal(row, 'CUSTOMER NAME'),
-                            customer_mobile: this.getVal(row, 'CUSTOMER MOBILE NUMBER'),
-                            customer_email: this.getVal(row, 'CUSTOMER EMAIL'),
-                            payment_status: this.getVal(row, 'PAYMENT STATUS'),
+                            invoice_number: cleanText(this.getVal(row, 'INVOICE NUMBER')),
+                            customer_name: cleanText(this.getVal(row, 'CUSTOMER NAME')),
+                            customer_mobile: cleanText(this.getVal(row, 'CUSTOMER MOBILE NUMBER')),
+                            customer_email: cleanText(this.getVal(row, 'CUSTOMER EMAIL')),
+                            payment_status: cleanText(this.getVal(row, 'PAYMENT STATUS')),
                             paid_amount: this.parseAmount(this.getVal(row, 'PAID AMOUNT')),
-                            payment_reference_number: ref === null || ref === undefined ? '' : String(ref).trim(),
-                            customer_national_id: this.getVal(row, 'CUSTOMER NATIONAL ID'),
-                            custom_input_value: this.getVal(row, 'CUSTOM INPUT VALUE') || this.getVal(row, 'CUSTOMINPUTVALUE') || this.getVal(row, 'STUDENT ID')
+                            payment_reference_number: cleanRef(ref),
+                            customer_national_id: cleanText(this.getVal(row, 'CUSTOMER NATIONAL ID')),
+                            custom_input_value: cleanText(this.getVal(row, 'CUSTOM INPUT VALUE') || this.getVal(row, 'CUSTOMINPUTVALUE') || this.getVal(row, 'STUDENT ID'))
                         };
                     }).filter(r => r.payment_reference_number && r.payment_reference_number !== "null");
 
-                    // Deduplicate (keep the last occurrence – usually the most recent export row)
+                    // Deduplicate: prefer PAID rows over UNPAID/FAILED and keep non-empty contact/ID fields
                     const byRef = new Map();
-                    for (const l of links) byRef.set(l.payment_reference_number, l);
+                    for (const l of links) {
+                        const prev = byRef.get(l.payment_reference_number);
+                        if (!prev) {
+                            byRef.set(l.payment_reference_number, l);
+                            continue;
+                        }
+                        const preferNew = isPaidStatus(l.payment_status) || !isPaidStatus(prev.payment_status);
+                        const winner = preferNew ? l : prev;
+                        const other = preferNew ? prev : l;
+                        byRef.set(l.payment_reference_number, {
+                            ...winner,
+                            invoice_number: winner.invoice_number || other.invoice_number,
+                            customer_name: winner.customer_name || other.customer_name,
+                            customer_mobile: winner.customer_mobile || other.customer_mobile,
+                            customer_email: winner.customer_email || other.customer_email,
+                            customer_national_id: winner.customer_national_id || other.customer_national_id,
+                            custom_input_value: winner.custom_input_value || other.custom_input_value
+                        });
+                    }
                     uniqueLinks = Array.from(byRef.values());
 
                     this.log(`Found ${uniqueLinks.length} unique links. Saving to database...`);
@@ -427,7 +453,7 @@ export class FawryProcessor {
                     try {
                         const existingTx = await fetchByIn(
                             'transactions',
-                            'id, reference_number, student_id, original_student_id, item_name, payment_date, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number',
+                            'id, reference_number, student_id, original_student_id, customer_mobile, customer_email, customer_national_id, item_name, payment_date, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number',
                             'reference_number',
                             Array.from(linkLookup.keys())
                         );
@@ -445,14 +471,41 @@ export class FawryProcessor {
                             // DB triggers still enforce closed periods if query fails
                         }
                         const updates = [];
+                        const openRefsForContactSync = new Set();
+                        const contactFallbackUpdates = [];
                         let lockedSkipped = 0;
                         let periodLockedSkipped = 0;
+                        let stillInvalidWithContactCount = 0;
                         for (const tx of existingTx) {
                             const ref = String(tx.reference_number);
-                            const diff = diffTransaction(tx, { link: linkLookup.get(ref), fix: fixesMap.get(ref), lookupMapping });
-                            if (!diff.changed) continue;
+                            const link = linkLookup.get(ref);
                             const ym = toPeriodMonth(tx.payment_date);
-                            if (ym && closedSet.has(ym)) {
+                            const isClosed = Boolean(ym && closedSet.has(ym));
+
+                            const missingEmail = !cleanText(tx.customer_email) && Boolean(cleanText(link?.customer_email));
+                            const missingNid = !cleanText(tx.customer_national_id) && Boolean(cleanText(link?.customer_national_id));
+                            const missingMobile = !cleanText(tx.customer_mobile) && Boolean(cleanText(link?.customer_mobile));
+                            if (!isClosed && (missingEmail || missingNid || missingMobile)) {
+                                openRefsForContactSync.add(ref);
+                                const patch = {};
+                                if (missingEmail) patch.customer_email = cleanText(link.customer_email);
+                                if (missingNid) patch.customer_national_id = cleanText(link.customer_national_id);
+                                if (missingMobile) patch.customer_mobile = cleanText(link.customer_mobile);
+                                contactFallbackUpdates.push({ id: tx.id, patch });
+                            }
+
+                            const diff = diffTransaction(tx, { link, fix: fixesMap.get(ref), lookupMapping });
+                            const resultingStatus = diff.changed ? diff.fields.id_status : tx.id_status;
+                            const hasContactInfo = Boolean(
+                                cleanText(tx.customer_email) || cleanText(link?.customer_email) ||
+                                cleanText(tx.customer_national_id) || cleanText(link?.customer_national_id)
+                            );
+                            if (hasContactInfo && !isNonInvalidTransaction({ id_status: resultingStatus, mapping: diff.changed ? diff.fields.mapping : tx.mapping, second_mapping: diff.changed ? diff.fields.second_mapping : tx.second_mapping })) {
+                                stillInvalidWithContactCount++;
+                            }
+
+                            if (!diff.changed) continue;
+                            if (isClosed) {
                                 periodLockedSkipped++;
                                 continue;
                             }
@@ -461,6 +514,39 @@ export class FawryProcessor {
                         }
                         const updated = updates.length > 0 ? await updateRuleFields(updates) : 0;
                         this.log(`Updated ${updated} existing transactions.`);
+
+                        if (openRefsForContactSync.size > 0) {
+                            const refsToSync = Array.from(openRefsForContactSync);
+                            let syncedContacts = 0;
+                            let rpcSucceeded = false;
+                            if (typeof supabase.rpc === 'function') {
+                                try {
+                                    const { data: rpcCount, error: rpcErr } = await supabase.rpc('sync_transaction_contacts_from_links', { p_references: refsToSync });
+                                    if (!rpcErr) {
+                                        syncedContacts = typeof rpcCount === 'number' ? rpcCount : 0;
+                                        rpcSucceeded = true;
+                                    }
+                                } catch (_rpcErr) {
+                                    // Fall back to direct updates below
+                                }
+                            }
+                            if (!rpcSucceeded) {
+                                for (let i = 0; i < contactFallbackUpdates.length; i += 4) {
+                                    const slice = contactFallbackUpdates.slice(i, i + 4);
+                                    const res = await Promise.all(slice.map(u => supabase.from('transactions').update(u.patch).eq('id', u.id)));
+                                    for (const r of res) {
+                                        if (!r?.error) syncedContacts++;
+                                    }
+                                }
+                            }
+                            if (syncedContacts > 0) {
+                                this.log(`Saved Email / National ID from links onto ${syncedContacts} existing transaction(s).`);
+                            }
+                        }
+
+                        if (stillInvalidWithContactCount > 0) {
+                            this.log(`${stillInvalidWithContactCount} linked transaction(s) still have an invalid/non-ID value — Email / National ID saved so Auto-Matcher can match them to the Student Directory.`);
+                        }
                         if (lockedSkipped > 0) {
                             this.log(`${lockedSkipped} settled/ERP-recorded transactions were left unchanged. Use "Re-apply Rules" to review them.`);
                         }
@@ -705,7 +791,7 @@ export class FawryProcessor {
         // 1. Fetch matching links (all pages)
         let dbLinks = [];
         try {
-            dbLinks = await fetchByIn('links', 'payment_reference_number, custom_input_value', 'payment_reference_number', refs, 'payment_reference_number');
+            dbLinks = await fetchByIn('links', 'payment_reference_number, custom_input_value, customer_email, customer_national_id, customer_mobile', 'payment_reference_number', refs, 'payment_reference_number');
         } catch (err) {
             this.log(`Error: Failed to fetch payment links: ${err.message}`);
             return false;
@@ -718,9 +804,18 @@ export class FawryProcessor {
         this.setStep(2);
         for (const t of transactions) {
             const ref = String(t.reference_number);
+            const link = linkMap.get(ref);
+            if (link) {
+                const linkEmail = String(link.customer_email ?? '').trim();
+                const linkNid = String(link.customer_national_id ?? '').trim();
+                const linkMobile = String(link.customer_mobile ?? '').trim();
+                if (linkEmail) t.customer_email = linkEmail;
+                if (linkNid) t.customer_national_id = linkNid;
+                if (!String(t.customer_mobile ?? '').trim() && linkMobile) t.customer_mobile = linkMobile;
+            }
             const r = applyBusinessRules(
                 { studentId: t.student_id, itemName: t.item_name },
-                { link: linkMap.get(ref), fix: fixesMap.get(ref), lookupMapping }
+                { link, fix: fixesMap.get(ref), lookupMapping }
             );
             t.student_id = r.studentId;
             t.item_name = r.itemName;

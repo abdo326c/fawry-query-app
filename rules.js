@@ -9,6 +9,34 @@ import { supabase } from './supabase.js';
 export const PAGE_SIZE = 1000; // Supabase/PostgREST default max rows per request
 
 /**
+ * Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic (۰-۹) digits to ASCII 0-9.
+ */
+export function toAsciiDigits(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/[\u0660-\u0669]/g, ch => String(ch.charCodeAt(0) - 0x0660))
+        .replace(/[\u06F0-\u06F9]/g, ch => String(ch.charCodeAt(0) - 0x06F0));
+}
+
+const JUNK_LINK_VALUES = new Set([
+    '0', '00', '000', '-', '--', 'none', 'n/a', 'na', 'null', 'nil', 'no',
+    'مش معايا', 'لا يوجد', 'لايوجد'
+]);
+
+/**
+ * Normalizes common email domain typos seen in Fawry Invoice exports.
+ */
+export function normalizeEmailDomainTypo(email) {
+    const em = String(email || '').toLowerCase().trim();
+    if (!em.includes('@')) return em;
+    return em
+        .replace(/@(nu\.edu\.eh|nu\.ed\.eg|nu\.edu\.com|edu\.nu\.eg|nu\.edu\.e|nu\.edu)$/i, '@nu.edu.eg')
+        .replace(/@(gamil\.com|gmial\.com|gmail\.con|gmal\.com|gnail\.com)$/i, '@gmail.com')
+        .replace(/@(hotmial\.com|hotmal\.com|hotmail\.con)$/i, '@hotmail.com')
+        .replace(/@(yaho\.com|yahoo\.con)$/i, '@yahoo.com');
+}
+
+/**
  * Validates a student ID and returns a status string.
  */
 export function validateID(id) {
@@ -135,18 +163,47 @@ export function applyBusinessRules(base, { link, fix, lookupMapping }) {
 
     const compactId = (val) => {
         if (val === null || val === undefined) return val;
-        const compact = String(val).replace(/[\s\u00A0]+/g, '');
+        const compact = toAsciiDigits(String(val)).replace(/[\s\u00A0]+/g, '');
         return /^(DIP)?\d+$/i.test(compact) ? compact.toUpperCase() : val;
+    };
+
+    const extractCleanLinkStudentId = (raw) => {
+        if (raw === null || raw === undefined) return null;
+        const text = toAsciiDigits(String(raw)).trim();
+        if (!text) return null;
+        const compacted = compactId(text);
+        if (validateID(compacted) === 'Valid') return compacted;
+
+        const found = new Set();
+        let m;
+        const dipRe = /(?:^|[^A-Za-z0-9])(DIP[\s\-]*\d{14})(?:$|[^A-Za-z0-9])/gi;
+        while ((m = dipRe.exec(text)) !== null) {
+            const cand = m[1].replace(/[\s\-]+/g, '').toUpperCase();
+            if (validateID(cand) === 'Valid') found.add(cand);
+        }
+        const nuRe = /(?:^|\D)(0*2\d{8})(?:\D|$)/g;
+        while ((m = nuRe.exec(text)) !== null) {
+            const cand = m[1].replace(/^0+(2\d{8})$/, '$1');
+            if (validateID(cand) === 'Valid') found.add(cand);
+        }
+        return found.size === 1 ? [...found][0] : null;
     };
 
     const baseIsValid = validateID(compactId(studentId)) === 'Valid';
 
     if (link && link.custom_input_value) {
-        const linkCompacted = compactId(link.custom_input_value);
-        // Do not overwrite an already-Valid original student ID with an invalid link value (e.g. National ID or text note)
-        if (!baseIsValid || validateID(linkCompacted) === 'Valid') {
-            studentId = link.custom_input_value;
+        const cleanLinkId = extractCleanLinkStudentId(link.custom_input_value);
+        if (cleanLinkId) {
+            studentId = cleanLinkId;
             sources.studentId = 'link';
+        } else if (!baseIsValid) {
+            // Avoid overwriting a real student name with junk placeholders ("0", "None", "مش معايا")
+            const rawLinkTrim = toAsciiDigits(String(link.custom_input_value)).trim().toLowerCase();
+            const baseHasName = /[A-Za-z\u0600-\u06FF]{2,}/.test(String(base.studentId || ''));
+            if (!(baseHasName && JUNK_LINK_VALUES.has(rawLinkTrim))) {
+                studentId = link.custom_input_value;
+                sources.studentId = 'link';
+            }
         }
     }
     if (fix && fix.correct_id) { studentId = fix.correct_id; sources.studentId = 'fix'; }
@@ -1430,7 +1487,7 @@ export function formatStudentLevelTag(studentOrProgram) {
  */
 export function normalizePhoneKey(raw, { strictMobile = false } = {}) {
     if (raw === null || raw === undefined) return '';
-    const digits = String(raw).replace(/[^0-9]/g, '');
+    const digits = toAsciiDigits(String(raw)).replace(/[^0-9]/g, '');
     if (digits.length < 10 || digits.length > 15) return '';
 
     const egMatch = digits.match(/^(?:0020|20|0)?(1[0125]\d{8})$/);
@@ -1451,7 +1508,7 @@ export function normalizePhoneKey(raw, { strictMobile = false } = {}) {
  */
 export function normalizeNationalIdKey(raw) {
     if (raw === null || raw === undefined) return '';
-    const clean = String(raw).trim().replace(/[\s\-]+/g, '').toUpperCase();
+    const clean = toAsciiDigits(String(raw)).trim().replace(/[\s\-]+/g, '').toUpperCase();
     if (clean.length < 7 || clean.length > 20) return '';
     const digitCount = (clean.match(/\d/g) || []).length;
     if (digitCount < 5) return '';
@@ -1513,7 +1570,7 @@ export function normalizeAutoMatchName(str) {
  */
 export function extractCandidateStudentIds(raw) {
     if (raw === null || raw === undefined) return [];
-    const text = String(raw).trim();
+    const text = toAsciiDigits(String(raw)).trim();
     if (!text) return [];
 
     const out = [];
@@ -2019,10 +2076,17 @@ export function matchTransactionToStudent(tx, {
 
     const txEmailsSet = new Set();
     const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-    for (const src of [link?.customer_email, customInput, rawTxSid, origTxSid]) {
+    for (const src of [link?.customer_email, tx.customer_email, customInput, rawTxSid, origTxSid]) {
         if (!src) continue;
         const matches = String(src).toLowerCase().match(emailRegex);
-        if (matches) matches.forEach(e => txEmailsSet.add(e.trim()));
+        if (matches) {
+            matches.forEach(e => {
+                const trimmed = e.trim();
+                txEmailsSet.add(trimmed);
+                const fixed = normalizeEmailDomainTypo(trimmed);
+                if (fixed) txEmailsSet.add(fixed);
+            });
+        }
     }
 
     const txPhonesSet = new Set();
@@ -2082,29 +2146,36 @@ export function matchTransactionToStudent(tx, {
         }
     }
 
-    // Priority 2a & 2b: Email in Link Info or Transaction ID field
+    // Priority 2a & 2b: Email in Link Info, stored Transaction metadata, or Transaction ID field
     const tryEmailMatch = (rawStr, reasonLabel) => {
         if (!rawStr) return null;
         const foundEmails = String(rawStr).toLowerCase().match(emailRegex) || [];
-        for (const em of foundEmails) {
-            const cands = index.emailMap.get(em.trim());
+        for (const emRaw of foundEmails) {
+            const em = emRaw.trim();
+            const fixedEm = normalizeEmailDomainTypo(em);
+            const directCands = index.emailMap.get(em);
+            const typoFixed = (!directCands || directCands.length === 0) && fixedEm !== em;
+            const cands = typoFixed ? index.emailMap.get(fixedEm) : directCands;
             const resolved = resolveCandidateGroup(cands, context);
             if (resolved.student) {
+                const label = typoFixed ? `${reasonLabel} (Domain Corrected)` : reasonLabel;
                 return {
                     proposedStudent: resolved.student,
-                    matchReason: resolved.disambiguatedBy ? `${reasonLabel} (${resolved.disambiguatedBy})` : reasonLabel,
+                    matchReason: resolved.disambiguatedBy ? `${label} (${resolved.disambiguatedBy})` : label,
                     confidenceTier: 'high'
                 };
             }
             // Also check if university email local-part contains a 9-digit NU student ID
-            if (em.endsWith('@nu.edu.eg')) {
-                const localPart = em.split('@')[0];
+            const checkEm = fixedEm.endsWith('@nu.edu.eg') ? fixedEm : em;
+            if (checkEm.endsWith('@nu.edu.eg')) {
+                const localPart = checkEm.split('@')[0];
                 for (const candId of extractCandidateStudentIds(localPart)) {
                     const st = index.idMap.get(candId);
                     if (st) {
+                        const label = fixedEm !== em ? `${reasonLabel} (Domain Corrected)` : reasonLabel;
                         return {
                             proposedStudent: st,
-                            matchReason: `${reasonLabel} (ID in NU Email)`,
+                            matchReason: `${label} (ID in NU Email)`,
                             confidenceTier: 'high'
                         };
                     }
@@ -2115,6 +2186,7 @@ export function matchTransactionToStudent(tx, {
     };
 
     const emailLinkHit = tryEmailMatch(link?.customer_email, 'Email matched via Link Info') ||
+        tryEmailMatch(tx.customer_email, 'Email matched via Transaction Info') ||
         tryEmailMatch(customInput, 'Email matched via Link Info');
     if (emailLinkHit) return emailLinkHit;
 
@@ -2122,17 +2194,18 @@ export function matchTransactionToStudent(tx, {
         tryEmailMatch(origTxSid, 'Email entered in Transaction ID field');
     if (emailTxHit) return emailTxHit;
 
-    // Priority 3a & 3b: National ID in Link Info or Transaction ID field
+    // Priority 3a & 3b: National ID in Link Info, stored Transaction metadata, or Transaction ID field
     const extractNationalIdCandidates = (rawStr) => {
         if (!rawStr) return [];
+        const ascii = toAsciiDigits(String(rawStr));
         const list = [];
-        const direct = normalizeNationalIdKey(rawStr);
+        const direct = normalizeNationalIdKey(ascii);
         if (direct) list.push(direct);
-        const digitsOnly = String(rawStr).replace(/[^0-9]/g, '');
+        const digitsOnly = ascii.replace(/[^0-9]/g, '');
         if (digitsOnly.length === 14) list.push(digitsOnly);
         const egNidRegex = /(?:^|\D)([23]\d{13})(?:\D|$)/g;
         let m;
-        while ((m = egNidRegex.exec(String(rawStr))) !== null) {
+        while ((m = egNidRegex.exec(ascii)) !== null) {
             if (!list.includes(m[1])) list.push(m[1]);
         }
         return list;
@@ -2154,6 +2227,7 @@ export function matchTransactionToStudent(tx, {
     };
 
     const nidLinkHit = tryNationalIdMatch(link?.customer_national_id, 'National ID matched via Link Info') ||
+        tryNationalIdMatch(tx.customer_national_id, 'National ID matched via Transaction Info') ||
         tryNationalIdMatch(customInput, 'National ID matched via Link Info');
     if (nidLinkHit) return nidLinkHit;
 

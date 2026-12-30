@@ -11,6 +11,7 @@ import {
   assertPeriodsUnlocked,
   AUDIT_REVERT_SIG_PURPOSE,
   auditRevertSigInput,
+  ensureTransactionContactColumns,
   hasMinRole,
   resolveStudentLevelsBatch,
   roleLevel
@@ -663,6 +664,58 @@ export default async function handler(req, res) {
         return sendJson(res, 200, { data: updatedCount });
       }
 
+      case 'sync_transaction_contacts_from_links': {
+        requireRole(user, 'operator', 'sync transaction contacts from links');
+        await ensureTransactionContactColumns(db);
+        const refs = [...new Set((Array.isArray(args.p_references) ? args.p_references : [])
+          .map(r => String(r ?? '').trim())
+          .filter(Boolean))];
+        if (refs.length === 0) return sendJson(res, 200, { data: 0 });
+        if (refs.length > MAX_RPC_ARRAY) {
+          return sendJson(res, 413, { error: `Too many references (max ${MAX_RPC_ARRAY}).` });
+        }
+
+        const stmts = [];
+        for (let i = 0; i < refs.length; i += 400) {
+          const slice = refs.slice(i, i + 400);
+          const ph = slice.map(() => '?').join(', ');
+          stmts.push({
+            sql: `UPDATE transactions
+                  SET customer_email = COALESCE(
+                        NULLIF(TRIM(customer_email), ''),
+                        (SELECT NULLIF(TRIM(l.customer_email), '') FROM links l WHERE l.payment_reference_number = transactions.reference_number)
+                      ),
+                      customer_national_id = COALESCE(
+                        NULLIF(TRIM(customer_national_id), ''),
+                        (SELECT NULLIF(TRIM(l.customer_national_id), '') FROM links l WHERE l.payment_reference_number = transactions.reference_number)
+                      ),
+                      customer_mobile = COALESCE(
+                        NULLIF(TRIM(customer_mobile), ''),
+                        (SELECT NULLIF(TRIM(l.customer_mobile), '') FROM links l WHERE l.payment_reference_number = transactions.reference_number)
+                      )
+                  WHERE reference_number IN (${ph})
+                    AND (payment_date IS NULL OR substr(payment_date, 1, 7) NOT IN (SELECT period_month FROM closed_periods WHERE is_closed = 1))
+                    AND EXISTS (
+                      SELECT 1 FROM links l
+                      WHERE l.payment_reference_number = transactions.reference_number
+                        AND (
+                          (NULLIF(TRIM(transactions.customer_email), '') IS NULL AND NULLIF(TRIM(l.customer_email), '') IS NOT NULL)
+                          OR (NULLIF(TRIM(transactions.customer_national_id), '') IS NULL AND NULLIF(TRIM(l.customer_national_id), '') IS NOT NULL)
+                          OR (NULLIF(TRIM(transactions.customer_mobile), '') IS NULL AND NULLIF(TRIM(l.customer_mobile), '') IS NOT NULL)
+                        )
+                    )`,
+            args: slice
+          });
+        }
+
+        let updatedCount = 0;
+        const results = await withDbWriteRetry(() => db.batch(stmts, 'write'));
+        for (const r of results) {
+          updatedCount += r.rowsAffected || 0;
+        }
+        return sendJson(res, 200, { data: updatedCount });
+      }
+
       case 'sync_auth_users': {
         requireRole(user, 'admin', 'sync users');
         await ensureAppRoleColumns(db);
@@ -889,6 +942,7 @@ export default async function handler(req, res) {
           });
         }
 
+        await ensureTransactionContactColumns(db);
         // One atomic batch. The period-lock bypass row is set and cleared inside it (archiving
         // old, closed months is the point), so no other request ever sees it.
         const [, insRes] = await withDbWriteRetry(() => db.batch([
@@ -896,7 +950,7 @@ export default async function handler(req, res) {
           {
             sql: `INSERT OR IGNORE INTO transactions_archive (
                     id, reference_number, payment_date, student_id, original_student_id,
-                    raw_student_id, customer_mobile, total_amount, net_amount, fawry_fees,
+                    raw_student_id, customer_mobile, customer_email, customer_national_id, total_amount, net_amount, fawry_fees,
                     payment_status, item_name, item_price, mapping, second_mapping,
                     merchant_name, bank, check_column, file_name, id_status, batch_id,
                     erp_batch_number, erp_voucher, is_settled, settlement_batch,
@@ -904,7 +958,7 @@ export default async function handler(req, res) {
                   )
                   SELECT
                     id, reference_number, payment_date, student_id, original_student_id,
-                    raw_student_id, customer_mobile, total_amount, net_amount, fawry_fees,
+                    raw_student_id, customer_mobile, customer_email, customer_national_id, total_amount, net_amount, fawry_fees,
                     payment_status, item_name, item_price, mapping, second_mapping,
                     merchant_name, bank, check_column, file_name, id_status, batch_id,
                     erp_batch_number, erp_voucher, is_settled, settlement_batch,

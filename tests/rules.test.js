@@ -772,3 +772,78 @@ test('auto-matcher matches students by either NU email or personal_email', () =>
     expect(byNu.proposedStudent?.student_id).toBe('241001111');
     expect(byNu.confidenceTier).toBe('high');
 });
+
+test('applyBusinessRules extracts clean IDs from noisy link values and protects names from junk placeholders', () => {
+    const noRules = { lookupMapping: () => undefined };
+
+    // Trailing letters / prefix label / Arabic-Indic digits
+    expect(applyBusinessRules({ studentId: 'Mariam', itemName: 'Fees' }, { link: { custom_input_value: '251001188ma' }, ...noRules })).toMatchObject({
+        studentId: '251001188',
+        idStatus: 'Valid'
+    });
+    expect(applyBusinessRules({ studentId: 'Omar', itemName: 'Fees' }, { link: { custom_input_value: 'ID: 241000350' }, ...noRules })).toMatchObject({
+        studentId: '241000350',
+        idStatus: 'Valid'
+    });
+    expect(applyBusinessRules({ studentId: 'Ahmed', itemName: 'Fees' }, { link: { custom_input_value: '٢٤١٠٠٠٣٥٠' }, ...noRules })).toMatchObject({
+        studentId: '241000350',
+        idStatus: 'Valid'
+    });
+
+    // Junk placeholders never wipe out a real student name
+    for (const junk of ['0', 'None', 'مش معايا']) {
+        const res = applyBusinessRules({ studentId: 'Mohamed Amr', itemName: 'Fees' }, { link: { custom_input_value: junk }, ...noRules });
+        expect(res.studentId).toBe('Mohamed Amr');
+    }
+
+    // 14-digit National ID is NOT sliced into a fake 9-digit Student ID
+    const resNid = applyBusinessRules({ studentId: null, itemName: 'Fees' }, { link: { custom_input_value: '30610192102992' }, ...noRules });
+    expect(resNid.studentId).toBe('30610192102992');
+    expect(resNid.idStatus).toBe('Error: ID Too Long (14 digits)');
+});
+
+test('auto-matcher matches stored tx.customer_email, tx.customer_national_id, email typos, and Arabic-Indic digits', () => {
+    const students = [
+        { student_id: '251000317', full_name: 'Lama Tantawy', email: 'l.abdelazeem2517@nu.edu.eg', national_id: '30705151700266' },
+        { student_id: '241000999', full_name: 'Nour Ahmed', email: 'nour.ahmed@gmail.com', national_id: '30606162102818' }
+    ];
+    const index = buildStudentLookupIndex(students);
+
+    // Direct match using stored transaction fields with NO link object
+    const byTxEmail = matchTransactionToStudent(
+        { student_id: 'Lama', customer_email: 'L.abdelazeem2517@nu.edu.eg', item_name: 'Tuition' },
+        { index }
+    );
+    expect(byTxEmail.proposedStudent?.student_id).toBe('251000317');
+    expect(byTxEmail.matchReason).toContain('Transaction Info');
+    expect(byTxEmail.confidenceTier).toBe('high');
+
+    const byTxNid = matchTransactionToStudent(
+        { student_id: 'Nour', customer_national_id: '٣٠٦٠٦١٦٢١٠٢٨١٨', item_name: 'Tuition' },
+        { index }
+    );
+    expect(byTxNid.proposedStudent?.student_id).toBe('241000999');
+    expect(byTxNid.matchReason).toContain('Transaction Info');
+    expect(byTxNid.confidenceTier).toBe('high');
+
+    // Domain typo recovery
+    const byNuTypo1 = matchTransactionToStudent(
+        { student_id: 'Lama', customer_email: 'l.abdelazeem2517@nu.edu.eh', item_name: 'Tuition' },
+        { index }
+    );
+    expect(byNuTypo1.proposedStudent?.student_id).toBe('251000317');
+    expect(byNuTypo1.matchReason).toContain('Domain Corrected');
+
+    const byNuTypo2 = matchTransactionToStudent(
+        { student_id: 'Lama', customer_email: 'l.abdelazeem2517@nu.ed.eg', item_name: 'Tuition' },
+        { index }
+    );
+    expect(byNuTypo2.proposedStudent?.student_id).toBe('251000317');
+
+    const byGmailTypo = matchTransactionToStudent(
+        { student_id: 'Nour', customer_email: 'nour.ahmed@gamil.com', item_name: 'Tuition' },
+        { index }
+    );
+    expect(byGmailTypo.proposedStudent?.student_id).toBe('241000999');
+    expect(byGmailTypo.matchReason).toContain('Domain Corrected');
+});

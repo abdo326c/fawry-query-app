@@ -869,4 +869,121 @@ describe('Turso / Vercel API Backend (Auth, RBAC Query, RPCs)', () => {
     expect(dups.body.data).toHaveLength(2);
     expect(dups.body.data.every(r => r.reference_number === 'DUP-1')).toBe(true);
   });
+
+  test('transactions store customer_email & customer_national_id, sync_transaction_contacts_from_links fills open gaps only, and archive preserves them', async () => {
+    await db.execute('DELETE FROM transactions');
+    await db.execute('DELETE FROM transactions_archive');
+    await db.execute('DELETE FROM links');
+    await db.execute('DELETE FROM closed_periods');
+
+    // Sign in fresh (earlier supabase.auth.signOut tests bump token_version for adminToken/operatorToken)
+    const freshAdminToken = (await callApi(authHandler, {
+      action: 'login',
+      email: 'ammahmoud@nu.edu.eg',
+      password: 'AdminPass123!'
+    })).body.session.access_token;
+
+    const createOp = await callApi(authHandler, {
+      action: 'admin_create_user',
+      email: 'op-contact@nu.edu.eg',
+      password: 'OpContactPass123!',
+      role: 'operator'
+    }, freshAdminToken);
+    expect(createOp.status).toBe(200);
+    const freshOpToken = (await callApi(authHandler, {
+      action: 'login',
+      email: 'op-contact@nu.edu.eg',
+      password: 'OpContactPass123!'
+    })).body.session.access_token;
+
+    // Insert via /api/query with contact metadata
+    const ins = await callApi(queryHandler, {
+      table: 'transactions',
+      operation: 'insert',
+      values: [
+        {
+          reference_number: 'CT-OPEN',
+          payment_date: '2026-11-10',
+          student_id: 'Mohamed',
+          customer_mobile: '',
+          item_name: 'Parking',
+          item_price: 1500,
+          check_column: 'CT-OPEN-Parking',
+          id_status: 'Error: Text/Name detected'
+        },
+        {
+          reference_number: 'CT-KEEP',
+          payment_date: '2026-06-11',
+          student_id: '241000111',
+          customer_mobile: '01000000001',
+          customer_email: 'existing@nu.edu.eg',
+          customer_national_id: '30601010101010',
+          item_name: 'Tuition',
+          item_price: 5000,
+          check_column: 'CT-KEEP-Tuition',
+          id_status: 'Valid',
+          is_settled: true,
+          erp_batch_number: 'ERP-CT-1'
+        },
+        {
+          reference_number: 'CT-CLOSED',
+          payment_date: '2025-05-10',
+          student_id: 'Sara',
+          customer_mobile: '',
+          item_name: 'Parking',
+          item_price: 1500,
+          check_column: 'CT-CLOSED-Parking',
+          id_status: 'Error: Text/Name detected'
+        }
+      ]
+    }, freshOpToken);
+    expect(ins.status).toBe(200);
+
+    // Close 2025-05 and seed matching links
+    await db.batch([
+      {
+        sql: "INSERT INTO closed_periods (period_month, is_closed, closed_by) VALUES ('2025-05', 1, 'ammahmoud@nu.edu.eg')",
+        args: []
+      },
+      {
+        sql: `INSERT INTO links (payment_reference_number, customer_email, customer_national_id, customer_mobile)
+              VALUES
+              ('CT-OPEN', 'm.open@nu.edu.eg', '30701010101011', '01111111111'),
+              ('CT-KEEP', 'overwrite@nu.edu.eg', '30999999999999', '01222222222'),
+              ('CT-CLOSED', 'sara.closed@nu.edu.eg', '30501010101012', '01555555555')`,
+        args: []
+      }
+    ], 'write');
+
+    const syncRes = await callApi(rpcHandler, {
+      fn: 'sync_transaction_contacts_from_links',
+      args: { p_references: ['CT-OPEN', 'CT-KEEP', 'CT-CLOSED'] }
+    }, freshOpToken);
+    expect(syncRes.status).toBe(200);
+    expect(syncRes.body.data).toBe(1);
+
+    const openRow = (await db.execute("SELECT customer_email, customer_national_id, customer_mobile FROM transactions WHERE reference_number = 'CT-OPEN'")).rows[0];
+    expect(openRow.customer_email).toBe('m.open@nu.edu.eg');
+    expect(openRow.customer_national_id).toBe('30701010101011');
+    expect(openRow.customer_mobile).toBe('01111111111');
+
+    const keepRow = (await db.execute("SELECT customer_email, customer_national_id, customer_mobile FROM transactions WHERE reference_number = 'CT-KEEP'")).rows[0];
+    expect(keepRow.customer_email).toBe('existing@nu.edu.eg');
+    expect(keepRow.customer_national_id).toBe('30601010101010');
+    expect(keepRow.customer_mobile).toBe('01000000001');
+
+    const closedRow = (await db.execute("SELECT customer_email, customer_national_id, customer_mobile FROM transactions WHERE reference_number = 'CT-CLOSED'")).rows[0];
+    expect(closedRow.customer_email).toBeNull();
+    expect(closedRow.customer_national_id).toBeNull();
+
+    // Archive CT-KEEP and verify contact metadata is preserved in transactions_archive
+    const archRes = await callApi(rpcHandler, {
+      fn: 'archive_settled_transactions',
+      args: { p_before_date: '2026-08-01', p_dry_run: false }
+    }, freshAdminToken);
+    expect(archRes.status).toBe(200);
+    const archRow = (await db.execute("SELECT customer_email, customer_national_id FROM transactions_archive WHERE reference_number = 'CT-KEEP'")).rows[0];
+    expect(archRow.customer_email).toBe('existing@nu.edu.eg');
+    expect(archRow.customer_national_id).toBe('30601010101010');
+  });
 });

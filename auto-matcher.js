@@ -133,7 +133,7 @@ class AutoMatcherMixin {
                 console.warn("Large targeted filter, fetching all and filtering locally.");
             }
 
-            const matcherCols = 'id, reference_number, payment_date, student_id, original_student_id, customer_mobile, item_name, item_price, mapping, second_mapping, bank, id_status, is_settled, erp_batch_number';
+            const matcherCols = 'id, reference_number, payment_date, student_id, original_student_id, customer_mobile, customer_email, customer_national_id, item_name, item_price, mapping, second_mapping, bank, id_status, is_settled, erp_batch_number';
             const [rawInvalidTx, loadedStudents] = await Promise.all([
                 fetchAll('transactions', matcherCols, queryFn),
                 this.ensureFullStudentMaster()
@@ -289,6 +289,8 @@ class AutoMatcherMixin {
                         original_ref: tx.reference_number,
                         original_date: toDateOnly(tx.payment_date),
                         original_student_id: rawTxSid,
+                        customer_email: String(tx.customer_email || link?.customer_email || '').trim(),
+                        customer_national_id: String(tx.customer_national_id || link?.customer_national_id || '').trim(),
                         original_bank: tx.bank,
                         original_mapping: tx.mapping,
                         original_second_mapping: tx.second_mapping,
@@ -391,6 +393,8 @@ class AutoMatcherMixin {
                 const haystacks = [
                     proposal.original_ref,
                     proposal.original_student_id,
+                    proposal.customer_email,
+                    proposal.customer_national_id,
                     proposal.original_status,
                     proposal.original_item,
                     proposal.original_mapping,
@@ -511,6 +515,10 @@ class AutoMatcherMixin {
             const rawStatus = String(proposal.original_status || '');
             const isMissing = rawStatus.includes('Missing ID');
             const statusShort = isMissing ? 'Missing ID' : (rawStatus.includes('Error') ? rawStatus.replace(/^Error:\s*/i, '') : (rawStatus || 'Invalid'));
+            const contactMetaHtml = [
+                proposal.customer_email ? `<div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px; word-break: break-all;" title="Email from Invoice Report">${escapeHTML(proposal.customer_email)}</div>` : '',
+                proposal.customer_national_id ? `<div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 1px; font-family: monospace;" title="National ID from Invoice Report">NID: ${escapeHTML(proposal.customer_national_id)}</div>` : ''
+            ].join('');
             const currentIdHtml = `
                 <div style="font-family: monospace; font-weight: 600; font-size: 0.84rem; color: ${proposal.original_student_id ? 'var(--text-main)' : 'var(--text-muted)'};">
                     ${proposal.original_student_id ? escapeHTML(proposal.original_student_id) : '<span style="font-style: italic; font-weight: 400;">(Empty)</span>'}
@@ -518,6 +526,7 @@ class AutoMatcherMixin {
                 <span class="status-badge ${isMissing ? 'missing-id' : 'invalid-id'}" style="font-size: 0.7rem; padding: 0.1rem 0.45rem; margin-top: 2px; display: inline-block;" title="${escapeHTML(rawStatus)}">
                     ${escapeHTML(statusShort)}
                 </span>
+                ${contactMetaHtml}
             `;
 
             const canApplyFixes = this.hasRole('accountant');

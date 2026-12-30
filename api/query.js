@@ -15,6 +15,7 @@ import {
   assertPeriodsUnlocked,
   assertTableAccess,
   assertValidColumn,
+  ensureTransactionContactColumns,
   hasMinRole,
   normalizeAppRole,
   resolveStudentLevel,
@@ -565,6 +566,9 @@ export default async function handler(req, res) {
     }
     if (table === 'student_master') {
       await ensureStudentLevelColumn(db);
+    }
+    if (table === 'transactions' || table === 'transactions_archive') {
+      await ensureTransactionContactColumns(db);
     }
     if (table === 'import_batches' && operation !== 'select') {
       // Installs the triggers that turn finished imports into notifications.
