@@ -1090,7 +1090,7 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
     const bmNavLink = document.querySelector('.nav-link[data-tab="foreign-transactions"]');
     expect(bmNavLink?.querySelector('.nav-label-text')?.textContent?.trim()).toBe('Banque Misr');
     expect(bmNavLink?.getAttribute('title')).toBe('Banque Misr (BM) Transactions');
-    expect(document.querySelector('#view-foreign-transactions h1')?.textContent?.trim()).toBe('BM Transactions');
+    expect(document.querySelector('#view-foreign-transactions h1')?.textContent?.trim()).toBe('Banque Misr Transactions');
 
     // 16. Admin user deactivation, reactivation, and deletion + sign-in enforcement
     {
