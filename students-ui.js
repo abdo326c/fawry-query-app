@@ -15,6 +15,7 @@ import {
     getStudentDisplayEmails,
     writeCompressedExcel
 } from './rules.js';
+import { downloadExportFile } from './export-templates.js';
 import { convertUsdToEgp } from './fx-rates.js';
 import { CATALOG, cleanCollege, cleanStudentRow, normalizeLevel, programCollege, recognizeProgram, studentLevel } from './program-catalog.js';
 import {
@@ -370,6 +371,112 @@ class StudentsUiMixin {
         return `<span class="badge badge-level-pg" style="font-size: 0.68rem; padding: 0.08rem 0.38rem; border-radius: 4px; font-weight: 700; background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3); margin-left: 0.35rem; vertical-align: middle;" title="Postgraduate Program">(PG)</span>`;
     }
 
+    async exportStudentsList(templateOverride = null) {
+        const btn = document.getElementById('btn-export-students');
+        const oldHtml = btn?.innerHTML;
+        try {
+            const tpl = templateOverride || this.getActiveExportTemplate?.('students') || {
+                format: 'xlsx',
+                columns: [
+                    'student_id', 'level', 'full_name', 'arabic_name', 'email', 'personal_email',
+                    'mobile', 'national_id', 'college', 'program', 'guardian_name', 'guardian_mobile', 'source'
+                ]
+            };
+            Toast.show("Preparing export...", "info");
+            if (btn) {
+                btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Exporting...';
+                btn.disabled = true;
+                renderIcons(btn);
+            }
+
+            const exportSource = (this.filteredStudentsData && this.filteredStudentsData.length > 0)
+                ? this.filteredStudentsData
+                : await this.ensureFullStudentMaster();
+            if (tpl.format !== 'csv') await ensureXlsx();
+
+            const rowRecords = (exportSource || []).map(s => {
+                const { nuEmail, personalEmail } = getStudentDisplayEmails(s);
+                return {
+                    student_id: s.student_id || '',
+                    level: getStudentProgramLevel(s),
+                    full_name: s.full_name || '',
+                    arabic_name: s.arabic_name || '',
+                    email: nuEmail || '',
+                    personal_email: personalEmail || '',
+                    mobile: s.mobile || '',
+                    national_id: s.national_id || '',
+                    college: s.college || '',
+                    program: s.program || '',
+                    guardian_name: s.guardian_name || '',
+                    guardian_mobile: s.guardian_mobile || '',
+                    source: s.source || ''
+                };
+            });
+
+            const res = await downloadExportFile({ scope: 'students', template: tpl, rowRecords });
+            Toast.show(`Exported ${res.count.toLocaleString('en-US')} students (${res.columnCount} cols · ${res.format.toUpperCase()})`, "success");
+        } catch (err) {
+            Toast.show("Error exporting: " + err.message, "error");
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = oldHtml || '<i data-lucide="download"></i> Export Master List';
+                renderIcons(btn);
+            }
+        }
+    }
+
+    async exportAutoMatchResults(templateOverride = null) {
+        if (!this.automatchProposals || this.automatchProposals.length === 0) {
+            Toast.show('No results to export. Run Auto-Match first to generate matches.', 'warning');
+            return;
+        }
+        const tpl = templateOverride || this.getActiveExportTemplate?.('automatch') || {
+            format: 'xlsx',
+            columns: [
+                'reference_number', 'payment_date', 'current_student_id', 'current_status',
+                'confidence_tier', 'proposed_student_id', 'level', 'proposed_student_name',
+                'match_reason', 'item_name', 'mapping', 'second_mapping', 'amount', 'bank'
+            ]
+        };
+        const effectiveTpl = (tpl.format !== 'csv' && typeof XLSX === 'undefined')
+            ? await ensureXlsx().then(() => tpl).catch(() => ({ ...tpl, format: 'csv' }))
+            : tpl;
+
+        const tierLabels = {
+            high: 'High (ID / Email / National ID)',
+            phone: 'Phone Match',
+            name: 'Name Match',
+            unmatched: 'Unmatched'
+        };
+        const rowRecords = this.automatchProposals.map(tx => ({
+            reference_number: tx.original_ref,
+            payment_date: tx.original_date,
+            current_student_id: tx.original_student_id || '',
+            current_status: tx.original_status,
+            confidence_tier: tierLabels[tx.confidenceTier] || (tx.proposedStudent ? 'Matched' : 'Unmatched'),
+            proposed_student_id: tx.proposedStudent ? tx.proposedStudent.student_id : 'No Match Found',
+            level: tx.proposedStudent ? (tx.proposedStudent._levelTag || formatStudentLevelTag(getStudentProgramLevel(tx.proposedStudent))) : '',
+            proposed_student_name: tx.proposedStudent ? tx.proposedStudent.full_name : '',
+            match_reason: tx.matchReason || '',
+            item_name: tx.original_item,
+            mapping: tx.original_mapping || '',
+            second_mapping: tx.original_second_mapping || '',
+            amount: Number(tx.original_amount || 0),
+            bank: tx.original_bank || '',
+            customer_email: tx.customer_email || '',
+            customer_national_id: tx.customer_national_id || ''
+        }));
+
+        const res = await downloadExportFile({
+            scope: 'automatch',
+            template: effectiveTpl,
+            rowRecords,
+            rawDateGetter: (i) => this.automatchProposals[i]?.original_date
+        });
+        Toast.show(`Exported ${res.count.toLocaleString('en-US')} results (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
+    }
+
     initStudentMaster() {
         this.studentsCurrentPage = 1;
         this.studentsPageSize = 100;
@@ -465,62 +572,8 @@ class StudentsUiMixin {
             });
         }
 
-        document.getElementById('btn-export-students')?.addEventListener('click', async () => {
-            try {
-                Toast.show("Preparing export...", "info");
-                const btn = document.getElementById('btn-export-students');
-                const oldHtml = btn.innerHTML;
-                btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Exporting...';
-                btn.disabled = true;
-                renderIcons(btn);
-
-                const exportSource = (this.filteredStudentsData && this.filteredStudentsData.length > 0)
-                    ? this.filteredStudentsData
-                    : await this.ensureFullStudentMaster();
-                await ensureXlsx();
-
-                const rows = (exportSource || []).map(s => {
-                    const { nuEmail, personalEmail } = getStudentDisplayEmails(s);
-                    return {
-                        'Student ID': s.student_id || '',
-                        'Level': getStudentProgramLevel(s),
-                        'Full Name': s.full_name || '',
-                        'Arabic Name': s.arabic_name || '',
-                        'Email': nuEmail || '',
-                        'Personal Email': personalEmail || '',
-                        'Mobile': s.mobile || '',
-                        'National ID': s.national_id || '',
-                        'College': s.college || '',
-                        'Program': s.program || '',
-                        'Guardian Name': s.guardian_name || '',
-                        'Guardian Mobile': s.guardian_mobile || '',
-                        'Source': s.source || ''
-                    };
-                });
-
-                const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(rows));
-                ws['!cols'] = [
-                    { wch: 14 }, { wch: 10 }, { wch: 28 }, { wch: 26 }, { wch: 28 }, { wch: 28 },
-                    { wch: 16 }, { wch: 18 }, { wch: 22 }, { wch: 24 },
-                    { wch: 24 }, { wch: 16 }, { wch: 16 }
-                ];
-                const wb = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(wb, ws, "Students");
-                await writeCompressedExcel(wb, `Student_Master_Export_${toDateOnly(new Date())}.xlsx`);
-                Toast.show(`Exported ${rows.length.toLocaleString('en-US')} students`, "success");
-
-                btn.innerHTML = oldHtml;
-                btn.disabled = false;
-                renderIcons(btn);
-            } catch (err) {
-                Toast.show("Error exporting: " + err.message, "error");
-                const btn = document.getElementById('btn-export-students');
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerHTML = '<i data-lucide="download"></i> Export Master List';
-                    renderIcons(btn);
-                }
-            }
+        document.getElementById('btn-export-students')?.addEventListener('click', () => {
+            this.exportStudentsList();
         });
 
         const tbodyGlobal = document.getElementById('students-table-body');
@@ -698,57 +751,7 @@ class StudentsUiMixin {
         // Auto-Matcher Export Button
         const btnExportAm = document.getElementById('btn-export-automatch');
         if (btnExportAm) {
-            btnExportAm.addEventListener('click', async () => {
-                if (!this.automatchProposals || this.automatchProposals.length === 0) {
-                    Toast.show('No results to export. Run Auto-Match first to generate matches.', 'warning');
-                    return;
-                }
-                await ensureXlsx();
-                const tierLabels = {
-                    high: 'High (ID / Email / National ID)',
-                    phone: 'Phone Match',
-                    name: 'Name Match',
-                    unmatched: 'Unmatched'
-                };
-                const exportRows = this.automatchProposals.map(tx => ({
-                    "Reference Number": tx.original_ref,
-                    "Payment Date": tx.original_date,
-                    "Current Student ID": tx.original_student_id || '',
-                    "Current Status": tx.original_status,
-                    "Confidence Tier": tierLabels[tx.confidenceTier] || (tx.proposedStudent ? 'Matched' : 'Unmatched'),
-                    "Proposed Fix (Student ID)": tx.proposedStudent ? tx.proposedStudent.student_id : 'No Match Found',
-                    "Level": tx.proposedStudent ? (tx.proposedStudent._levelTag || formatStudentLevelTag(getStudentProgramLevel(tx.proposedStudent))) : '',
-                    "Proposed Fix (Student Name)": tx.proposedStudent ? tx.proposedStudent.full_name : '',
-                    "Match Reason": tx.matchReason || '',
-                    "Item Name": tx.original_item,
-                    "Mapping": tx.original_mapping || '',
-                    "2nd Mapping": tx.original_second_mapping || '',
-                    "Amount": Number(tx.original_amount || 0),
-                    "Bank": tx.original_bank || ''
-                }));
-                const safeExportRows = sanitizeExcelRows(exportRows);
-                if (typeof XLSX !== 'undefined' && XLSX.utils && typeof XLSX.writeFile === 'function') {
-                    const ws = XLSX.utils.json_to_sheet(safeExportRows);
-                    ws['!cols'] = [
-                        { wch: 16 }, { wch: 14 }, { wch: 18 }, { wch: 24 },
-                        { wch: 26 }, { wch: 22 }, { wch: 10 }, { wch: 30 }, { wch: 36 },
-                        { wch: 28 }, { wch: 22 }, { wch: 22 }, { wch: 12 }, { wch: 14 }
-                    ];
-                    const wb = XLSX.utils.book_new();
-                    XLSX.utils.book_append_sheet(wb, ws, 'Auto-Matcher Results');
-                    writeCompressedExcel(wb, `Auto_Matcher_Results_${toDateOnly(new Date())}.xlsx`);
-                } else {
-                    const csv = Papa.unparse(safeExportRows);
-                    // Include UTF-8 BOM so Microsoft Excel renders Arabic text cleanly when opening CSV exports
-                    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-                    const link = document.createElement('a');
-                    const url = URL.createObjectURL(blob);
-                    link.href = url;
-                    link.download = `Auto_Matcher_Results.csv`;
-                    link.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 100);
-                }
-            });
+            btnExportAm.addEventListener('click', () => this.exportAutoMatchResults());
         }
 
         const btnRunMatcher = document.getElementById('btn-run-automatcher');

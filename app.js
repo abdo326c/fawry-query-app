@@ -12,19 +12,16 @@ import {
     normalizeItemName,
     originalItemName,
     escapeHTML,
-    sanitizeExcelValue,
-    sanitizeExcelRows,
     toDateOnly,
     toPeriodMonth,
     isDateInClosedPeriods,
     analyzeBulkIdAssignment,
-    dateToExcelSerial,
     isSameDaySettlementBank,
     getStudentProgramLevel,
     formatStudentLevelTag,
-    buildImportIssuesCsv,
-    writeCompressedExcel
+    buildImportIssuesCsv
 } from './rules.js';
+import { downloadExportFile, getRequiredSelectCols, sanitizeTemplateColumns } from './export-templates.js';
 
 import {
     runConcurrent,
@@ -57,6 +54,7 @@ import { installErrorReporting, reportError } from './error-reports.js';
 import { applyPaymentLinksUiMixin } from './payment-links-ui.js';
 import { applyStudentsUiMixin } from './students-ui.js';
 import { applyMappingsFixesUiMixin } from './mappings-fixes-ui.js';
+import { applyExportTemplatesUiMixin } from './export-templates-ui.js';
 
 /**
  * Register a close guard / after-close hook with the shared modal mechanism in ui-chrome.js.
@@ -108,6 +106,9 @@ class App {
         this.closedPeriodSet = new Set();
         this.selectedTransactionsMap = new Map();
         this.lastImportIssues = [];
+        this.exportTemplates = [];
+        this.exportTemplateDefaults = {};
+        this._exportTemplatesLoaded = false;
         
         installErrorReporting({
             send: report => supabase.reportClientError?.(report),
@@ -144,6 +145,7 @@ class App {
         this._authUsersSynced = false;
         this._ar360Cache = new Map();
         this.initForeignTransactions();
+        this.initExportTemplateGears();
         renderIcons();
         this.initAuth();
     }
@@ -464,6 +466,10 @@ class App {
         // Logout
         document.getElementById('btn-logout').addEventListener('click', async () => {
             document.getElementById('change-password-popover')?.classList.add('hidden');
+            this.exportTemplates = [];
+            this.exportTemplateDefaults = {};
+            this._exportTemplatesLoaded = false;
+            this.updateExportButtonHints();
             await supabase.auth.signOut();
             Toast.show('Signed out', 'info');
         });
@@ -789,6 +795,7 @@ class App {
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
         this.startNotifications();
+        this.loadExportTemplates();
     }
 
     /** Removes cached student data (national IDs, phones) kept in this browser between visits. */
@@ -2642,42 +2649,54 @@ class App {
     }
 
     initExport() {
-        document.getElementById('btn-export').addEventListener('click', async () => {
-            const btn = document.getElementById('btn-export');
-            const originalText = btn.innerHTML;
+        document.getElementById('btn-export').addEventListener('click', () => this.exportTransactions());
+        document.getElementById('btn-export-mappings').addEventListener('click', () => this.exportMappingsList());
+        document.getElementById('btn-export-fixes').addEventListener('click', () => this.exportFixesList());
+    }
+
+    async exportTransactions(templateOverride = null) {
+        const btn = document.getElementById('btn-export');
+        const originalText = btn ? btn.innerHTML : '';
+        if (btn) {
             btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Exporting...';
             btn.disabled = true;
+        }
 
-            try {
-                await ensureXlsx();
-                const exportCols = 'id, reference_number, payment_date, student_id, student_level, customer_mobile, customer_email, customer_national_id, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, is_settled, settlement_batch, merchant_name, bank, check_column, id_status';
-                const allData = await fetchAll(
-                    'transactions',
-                    exportCols,
-                    q => this.applyTransactionFiltersToQuery(q),
-                    'id',
-                    {
-                        onProgress: (loaded) => {
-                            btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Exporting (${loaded.toLocaleString()})...`;
-                        }
+        try {
+            const tpl = templateOverride || this.getActiveExportTemplate('transactions');
+            const selectedCols = sanitizeTemplateColumns('transactions', tpl?.columns);
+            const isCsv = String(tpl?.format || 'xlsx').toLowerCase() === 'csv';
+            if (!isCsv) await ensureXlsx();
+
+            const exportCols = getRequiredSelectCols('transactions', selectedCols);
+            const allData = await fetchAll(
+                'transactions',
+                exportCols,
+                q => this.applyTransactionFiltersToQuery(q),
+                'id',
+                {
+                    onProgress: (loaded) => {
+                        if (btn) btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Exporting (${loaded.toLocaleString()})...`;
                     }
-                );
-
-                if (allData.length === 0) {
-                    Toast.show('No data to export.', 'warning');
-                    return;
                 }
+            );
 
-                // Preserve chronological export ordering after O(N) id-keyset fetch
-                allData.sort((a, b) => {
-                    const da = String(a.payment_date || '');
-                    const db = String(b.payment_date || '');
-                    if (da !== db) return da < db ? -1 : 1;
-                    return (Number(a.id) || 0) - (Number(b.id) || 0);
-                });
+            if (allData.length === 0) {
+                Toast.show('No data to export.', 'warning');
+                return;
+            }
 
-                // student_level is persisted directly on transactions via DB triggers;
-                // only resolve legacy/unpersisted rows lacking the column.
+            // Preserve chronological export ordering after O(N) id-keyset fetch
+            allData.sort((a, b) => {
+                const da = String(a.payment_date || '');
+                const db = String(b.payment_date || '');
+                if (da !== db) return da < db ? -1 : 1;
+                return (Number(a.id) || 0) - (Number(b.id) || 0);
+            });
+
+            // Only resolve student levels when the active template actually includes the Level column
+            const wantsLevel = selectedCols.includes('student_level');
+            if (wantsLevel) {
                 this.syncStudentMasterMapFromCache();
                 const legacyRows = [];
                 for (let i = 0; i < allData.length; i++) {
@@ -2688,119 +2707,111 @@ class App {
                     if (!this.lookupStudentBySid(raw)) legacyRows.push(t);
                 }
                 if (legacyRows.length > 0) {
-                    btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Resolving student levels...`;
+                    if (btn) btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Resolving student levels...`;
                     await this.ensureStudentLevelsForRows(legacyRows);
                 }
+            }
 
-                btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Building Excel (${allData.length.toLocaleString()})...`;
-                await new Promise(r => setTimeout(r, 0));
+            if (btn) btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Building ${isCsv ? 'CSV' : 'Excel'} (${allData.length.toLocaleString()})...`;
+            await new Promise(r => setTimeout(r, 0));
 
-                // Format and sanitize in a single pass to avoid duplicating 20k+ row objects
-                const len = allData.length;
-                const formattedData = new Array(len);
-                for (let i = 0; i < len; i++) {
-                    const t = allData[i];
-                    const pDateStr = toDateOnly(t.payment_date);
-                    const levelTag = formatStudentLevelTag(this.getTransactionStudentLevel(t));
+            const len = allData.length;
+            const rowRecords = new Array(len);
+            for (let i = 0; i < len; i++) {
+                const t = allData[i];
+                rowRecords[i] = {
+                    reference_number: t.reference_number || '',
+                    payment_date: toDateOnly(t.payment_date),
+                    student_id: t.student_id || '',
+                    student_level: wantsLevel ? formatStudentLevelTag(this.getTransactionStudentLevel(t)) : '',
+                    customer_mobile: t.customer_mobile || '',
+                    total_amount: t.total_amount,
+                    net_amount: t.net_amount,
+                    fawry_fees: t.fawry_fees,
+                    payment_status: t.payment_status || '',
+                    item_name: t.item_name || '',
+                    item_price: t.item_price,
+                    mapping: t.mapping || '',
+                    second_mapping: t.second_mapping || '',
+                    is_settled: t.is_settled ? 'Yes' : 'No',
+                    settlement_batch: t.settlement_batch || '',
+                    merchant_name: t.merchant_name || '',
+                    bank: t.bank || '',
+                    check_column: t.check_column || '',
+                    id_status: t.id_status || '',
+                    customer_email: t.customer_email || '',
+                    customer_national_id: t.customer_national_id || '',
+                    erp_batch_number: t.erp_batch_number || '',
+                    erp_voucher: t.erp_voucher || '',
+                    file_name: t.file_name || ''
+                };
+            }
 
-                    formattedData[i] = {
-                        "Reference Number": sanitizeExcelValue(t.reference_number),
-                        "Payment Date": pDateStr,
-                        "Student ID": sanitizeExcelValue(t.student_id),
-                        "Level": levelTag,
-                        "Customer Mobile Number": sanitizeExcelValue(t.customer_mobile),
-                        "Total Amount Plus Fees": t.total_amount,
-                        "Net Amount": t.net_amount,
-                        "Fawry Fees": t.fawry_fees,
-                        "Payment Status": sanitizeExcelValue(t.payment_status),
-                        "Item Name": sanitizeExcelValue(t.item_name),
-                        "Item Price": t.item_price,
-                        "Mapping": sanitizeExcelValue(t.mapping),
-                        "2nd Mapping": sanitizeExcelValue(t.second_mapping),
-                        "Is Settled": t.is_settled ? 'Yes' : 'No',
-                        "Settlement Batch": sanitizeExcelValue(t.settlement_batch || ''),
-                        "Merchant Name": sanitizeExcelValue(t.merchant_name),
-                        "Bank": sanitizeExcelValue(t.bank),
-                        "Check Column": sanitizeExcelValue(t.check_column),
-                        "ID Status": sanitizeExcelValue(t.id_status),
-                        "Customer Email": sanitizeExcelValue(t.customer_email || ''),
-                        "Customer National ID": sanitizeExcelValue(t.customer_national_id || '')
-                    };
-                }
-
-                const worksheet = XLSX.utils.json_to_sheet(formattedData);
-                // Write integer Excel date serials (z: 'yyyy-mm-dd') so Excel shows a true Date with zero time component
-                for (let idx = 0; idx < len; idx++) {
-                    const serial = dateToExcelSerial(allData[idx].payment_date);
-                    if (serial !== null) {
-                        worksheet[`B${idx + 2}`] = { t: 'n', v: serial, z: 'yyyy-mm-dd' };
-                    }
-                }
-                const workbook = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(workbook, worksheet, "Fawry Query");
-                
-                // Trigger download
-                await writeCompressedExcel(workbook, `Fawry_Query_Export_${toDateOnly(new Date())}.xlsx`);
-
-            } catch (err) {
-                Toast.show('Export failed: ' + err.message, 'error');
-            } finally {
+            const res = await downloadExportFile({
+                scope: 'transactions',
+                template: { ...tpl, columns: selectedCols, format: isCsv ? 'csv' : 'xlsx' },
+                rowRecords,
+                rawDateGetter: (i) => allData[i]?.payment_date
+            });
+            Toast.show(`Exported ${res.count.toLocaleString()} transactions (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
+        } catch (err) {
+            Toast.show('Export failed: ' + err.message, 'error');
+        } finally {
+            if (btn) {
                 btn.innerHTML = originalText;
                 btn.disabled = false;
                 if (window.lucide) lucide.createIcons({ root: btn });
             }
-        });
+        }
+    }
 
-        document.getElementById('btn-export-mappings').addEventListener('click', async () => {
-            try {
-                await ensureXlsx();
-                const allData = (this.allMappingsData && this.allMappingsData.length > 0)
-                    ? this.allMappingsData
-                    : await fetchAll('item_mappings', '*', null, 'item_name');
+    async exportMappingsList(templateOverride = null) {
+        try {
+            const tpl = templateOverride || this.getActiveExportTemplate('mappings');
+            if (tpl?.format !== 'csv') await ensureXlsx();
+            const allData = (this.allMappingsData && this.allMappingsData.length > 0)
+                ? this.allMappingsData
+                : await fetchAll('item_mappings', '*', null, 'item_name');
 
-                if (allData.length === 0) return Toast.show('No mappings to export.', 'warning');
+            if (allData.length === 0) return Toast.show('No mappings to export.', 'warning');
 
-                const formattedData = allData.map(m => ({
-                    "Item Name": m.item_name,
-                    "Adjusted Item Name": m.adjusted_item_name || "",
-                    "Mapping": m.mapping || "",
-                    "2nd Mapping": m.second_mapping || ""
-                }));
+            const rowRecords = allData.map(m => ({
+                item_name: m.item_name || '',
+                adjusted_item_name: m.adjusted_item_name || '',
+                mapping: m.mapping || '',
+                second_mapping: m.second_mapping || ''
+            }));
 
-                const worksheet = XLSX.utils.json_to_sheet(sanitizeExcelRows(formattedData));
-                const workbook = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(workbook, worksheet, "Item Mappings");
-                writeCompressedExcel(workbook, `Item_Mappings_Export_${toDateOnly(new Date())}.xlsx`);
-            } catch (err) {
-                Toast.show('Export failed: ' + err.message, 'error');
-            }
-        });
+            const res = await downloadExportFile({ scope: 'mappings', template: tpl, rowRecords });
+            Toast.show(`Exported ${res.count.toLocaleString()} mappings (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
+        } catch (err) {
+            Toast.show('Export failed: ' + err.message, 'error');
+        }
+    }
 
-        document.getElementById('btn-export-fixes').addEventListener('click', async () => {
-            try {
-                await ensureXlsx();
-                const allData = (this.allFixesData && this.allFixesData.length > 0)
-                    ? this.allFixesData
-                    : await fetchAll('manual_fixes', '*', null, 'reference_number');
+    async exportFixesList(templateOverride = null) {
+        try {
+            const tpl = templateOverride || this.getActiveExportTemplate('fixes');
+            if (tpl?.format !== 'csv') await ensureXlsx();
+            const allData = (this.allFixesData && this.allFixesData.length > 0)
+                ? this.allFixesData
+                : await fetchAll('manual_fixes', '*', null, 'reference_number');
 
-                if (allData.length === 0) return Toast.show('No fixes to export.', 'warning');
+            if (allData.length === 0) return Toast.show('No fixes to export.', 'warning');
 
-                const formattedData = allData.map(f => ({
-                    "Reference Number": f.reference_number,
-                    "Correct ID": f.correct_id || "",
-                    "Item Name": f.item_name || "",
-                    "Mapping": f.mapping || "",
-                    "2nd Mapping": f.second_mapping || ""
-                }));
+            const rowRecords = allData.map(f => ({
+                reference_number: f.reference_number || '',
+                correct_id: f.correct_id || '',
+                item_name: f.item_name || '',
+                mapping: f.mapping || '',
+                second_mapping: f.second_mapping || ''
+            }));
 
-                const worksheet = XLSX.utils.json_to_sheet(sanitizeExcelRows(formattedData));
-                const workbook = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(workbook, worksheet, "Manual Fixes");
-                writeCompressedExcel(workbook, `Manual_Fixes_Export_${toDateOnly(new Date())}.xlsx`);
-            } catch (err) {
-                Toast.show('Export failed: ' + err.message, 'error');
-            }
-        });
+            const res = await downloadExportFile({ scope: 'fixes', template: tpl, rowRecords });
+            Toast.show(`Exported ${res.count.toLocaleString()} fixes (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
+        } catch (err) {
+            Toast.show('Export failed: ' + err.message, 'error');
+        }
     }
 
     getTransactionsFilterKey() {
@@ -4326,6 +4337,7 @@ applyForeignImportMixin(App);
 applyPaymentLinksUiMixin(App);
 applyStudentsUiMixin(App);
 applyMappingsFixesUiMixin(App);
+applyExportTemplatesUiMixin(App);
 
 export { App };
 

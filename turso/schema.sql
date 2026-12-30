@@ -662,3 +662,28 @@ CREATE TABLE IF NOT EXISTS student_program_backup (
   undone_at   TEXT,
   PRIMARY KEY (run_id, student_id)
 );
+
+-- 21. Per-user (and optional Admin-shared) custom export templates (api/_lib/export-templates.js,
+--     which also creates them on first use).
+CREATE TABLE IF NOT EXISTS export_templates (
+  id           TEXT PRIMARY KEY,
+  owner_email  TEXT NOT NULL,
+  scope        TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  format       TEXT NOT NULL DEFAULT 'xlsx',
+  columns_json TEXT NOT NULL,
+  is_shared    INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_export_templates_owner_scope ON export_templates(owner_email, scope);
+CREATE INDEX IF NOT EXISTS idx_export_templates_shared ON export_templates(is_shared, scope);
+
+CREATE TABLE IF NOT EXISTS export_template_defaults (
+  user_email  TEXT NOT NULL,
+  scope       TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  PRIMARY KEY (user_email, scope)
+);

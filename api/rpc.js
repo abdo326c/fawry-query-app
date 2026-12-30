@@ -18,6 +18,12 @@ import {
 } from './_lib/rbac.js';
 import { ensureNotificationsSchema, notificationStatement } from './_lib/notifications.js';
 import { applyProgramCleanup, previewProgramCleanup, undoProgramCleanup } from './_lib/student-programs.js';
+import {
+  deleteExportTemplate,
+  listExportTemplates,
+  saveExportTemplate,
+  setDefaultExportTemplate
+} from './_lib/export-templates.js';
 
 /** Most elements any array argument of an RPC may have (413 above). */
 export const MAX_RPC_ARRAY = 5000;
@@ -1602,6 +1608,31 @@ export default async function handler(req, res) {
             erp_batch_number: r.erp_batch_number || null,
             is_settled: Boolean(r.is_settled)
           }))
+        });
+      }
+
+      case 'list_export_templates': {
+        requireRole(user, 'viewer', 'list export templates');
+        return sendJson(res, 200, { data: await listExportTemplates(db, user, args.p_scope || null) });
+      }
+
+      case 'save_export_template': {
+        requireRole(user, 'viewer', 'save export template');
+        return sendJson(res, 200, { data: await saveExportTemplate(db, user, args) });
+      }
+
+      case 'delete_export_template': {
+        requireRole(user, 'viewer', 'delete export template');
+        return sendJson(res, 200, { data: await deleteExportTemplate(db, user, args.p_id) });
+      }
+
+      case 'set_default_export_template': {
+        requireRole(user, 'viewer', 'set default export template');
+        return sendJson(res, 200, {
+          data: await setDefaultExportTemplate(db, user, {
+            scope: args.p_scope,
+            template_id: args.p_template_id
+          })
         });
       }
 

@@ -3,16 +3,54 @@ import {
     fetchAll,
     fetchByIn,
     escapeHTML,
-    sanitizeExcelRows,
     toDateOnly,
     writeCompressedExcel
 } from './rules.js';
+import { downloadExportFile } from './export-templates.js';
 import { renderIcons, ensureXlsx, formatMoney, Toast } from './app-utils.js';
 
 class PaymentLinksUiMixin {
     // ==========================================
     // Payment Links Catalog
     // ==========================================
+    async exportPaymentLinksList(templateOverride = null) {
+        try {
+            const tpl = templateOverride || this.getActiveExportTemplate?.('payment_links') || {
+                format: 'xlsx',
+                columns: ['name', 'amount', 'invoice_number', 'status', 'creation_date', 'expiry_date', 'invoice_link']
+            };
+            Toast.show("Preparing export...", "info");
+            if (tpl.format !== 'csv') await ensureXlsx();
+            const source = (this.filteredPaymentLinks && this.filteredPaymentLinks.length > 0)
+                ? this.filteredPaymentLinks
+                : await fetchAll('payment_links', '*', null, 'id');
+
+            const now = new Date();
+            const rowRecords = (source || []).map(l => {
+                const statusInfo = this.getPaymentLinkStatus(l, now);
+                return {
+                    name: l.name || '',
+                    amount: l.amount ? Number(parseFloat(l.amount).toFixed(2)) : '',
+                    invoice_number: l.invoice_number || '',
+                    status: statusInfo.label,
+                    creation_date: toDateOnly(l.creation_date) || '',
+                    expiry_date: toDateOnly(l.expiry_date) || '',
+                    invoice_link: l.invoice_link || ''
+                };
+            });
+
+            const res = await downloadExportFile({
+                scope: 'payment_links',
+                template: tpl,
+                rowRecords,
+                rawDateGetter: (i, colKey) => colKey === 'creation_date' ? source[i]?.creation_date : source[i]?.expiry_date
+            });
+            Toast.show(`Exported ${res.count.toLocaleString('en-US')} links (${res.columnCount} cols · ${res.format.toUpperCase()})`, "success");
+        } catch (err) {
+            Toast.show("Error exporting: " + err.message, "error");
+        }
+    }
+
     initPaymentLinks() {
         this.paymentLinksPage = 1;
         this.paymentLinksSearch = '';
@@ -309,40 +347,8 @@ class PaymentLinksUiMixin {
         });
 
         // Export Links
-        document.getElementById('btn-export-links')?.addEventListener('click', async () => {
-            try {
-                Toast.show("Preparing export...", "info");
-                await ensureXlsx();
-                const source = (this.filteredPaymentLinks && this.filteredPaymentLinks.length > 0)
-                    ? this.filteredPaymentLinks
-                    : await fetchAll('payment_links', '*', null, 'id');
-
-                const now = new Date();
-                const exportRows = (source || []).map(l => {
-                    const statusInfo = this.getPaymentLinkStatus(l, now);
-                    return {
-                        'Item Name': l.name || '',
-                        'Amount (EGP)': l.amount ? Number(parseFloat(l.amount).toFixed(2)) : '',
-                        'Invoice Number': l.invoice_number || '',
-                        'Status': statusInfo.label,
-                        'Creation Date': toDateOnly(l.creation_date) || '',
-                        'Expiry Date': toDateOnly(l.expiry_date) || '',
-                        'Payment Link': l.invoice_link || ''
-                    };
-                });
-
-                const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(exportRows));
-                ws['!cols'] = [
-                    { wch: 42 }, { wch: 15 }, { wch: 18 },
-                    { wch: 16 }, { wch: 15 }, { wch: 15 }, { wch: 55 }
-                ];
-                const wb = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(wb, ws, "Payment Links");
-                writeCompressedExcel(wb, `Payment_Links_Export_${toDateOnly(new Date())}.xlsx`);
-                Toast.show(`Exported ${exportRows.length.toLocaleString('en-US')} links`, "success");
-            } catch (err) {
-                Toast.show("Error exporting: " + err.message, "error");
-            }
+        document.getElementById('btn-export-links')?.addEventListener('click', () => {
+            this.exportPaymentLinksList();
         });
         
         // Setup pagination

@@ -95,6 +95,9 @@ export default defineConfig({
           if (id.endsWith('/payment-links-ui.js') || id.endsWith('\\payment-links-ui.js')) {
             return 'feature-payment-links';
           }
+          if (id.endsWith('/export-templates-ui.js') || id.endsWith('\\export-templates-ui.js')) {
+            return 'feature-export-templates';
+          }
         }
       }
     }

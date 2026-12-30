@@ -5,14 +5,13 @@ import {
     isNonInvalidTransaction,
     fetchAll,
     escapeHTML,
-    sanitizeExcelRows,
     toDateOnly,
     toPeriodMonth,
     findClosedPeriodsInRows,
     getStudentProgramLevel,
-    formatStudentLevelTag,
-    writeCompressedExcel
+    formatStudentLevelTag
 } from './rules.js';
+import { downloadExportFile } from './export-templates.js';
 import {
     mergeForeignCloudAndLocal,
     matchForeignDepositsToStudents,
@@ -1401,34 +1400,54 @@ class ForeignUiMixin {
         }
     }
 
-    exportForeignTransactionsExcel() {
+    async exportForeignTransactionsExcel(templateOverride = null) {
         const rows = this.filteredForeignTransactions?.length ? this.filteredForeignTransactions : this.foreignTransactions;
         if (!rows || rows.length === 0) {
             Toast.show('No BM transactions to export', 'warning');
             return;
         }
-        if (typeof XLSX === 'undefined') {
-            ensureXlsx().then(() => this.exportForeignTransactionsExcel()).catch(() => Toast.show('Excel library failed to load.', 'error'));
-            return;
+        const tpl = templateOverride || this.getActiveExportTemplate?.('foreign_transactions') || {
+            format: 'xlsx',
+            columns: [
+                'reference_number', 'date', 'student_id', 'student_level', 'amount',
+                'currency', 'description', 'mapping', 'second_mapping', 'bank', 'id_status'
+            ]
+        };
+        if (tpl.format !== 'csv' && typeof XLSX === 'undefined') {
+            try {
+                await ensureXlsx();
+            } catch (_err) {
+                Toast.show('Excel library failed to load.', 'error');
+                return;
+            }
         }
-        const exportData = rows.map(r => ({
-            'Ref Number': r.reference_number || '',
-            'Date': toDateOnly(r.value_date || r.payment_date || r.transaction_date),
-            'Student ID': r.student_id || '',
-            'Level': formatStudentLevelTag(this.getTransactionStudentLevel(r)),
-            'Item Price': Number(r.amount ?? r.item_price) || 0,
-            'Currency': r.currency || 'USD',
-            'Description': r.description || '',
-            'Mapping': r.mapping || DEFAULT_FOREIGN_MAPPING,
-            '2nd Mapping': r.second_mapping || '',
-            'Bank': r.bank || DEFAULT_FOREIGN_BANK,
-            'ID Status': r.id_status || 'Missing ID'
+        const rowRecords = rows.map(r => ({
+            reference_number: r.reference_number || '',
+            date: toDateOnly(r.value_date || r.payment_date || r.transaction_date),
+            student_id: r.student_id || '',
+            student_level: formatStudentLevelTag(this.getTransactionStudentLevel(r)),
+            amount: Number(r.amount ?? r.item_price) || 0,
+            currency: r.currency || 'USD',
+            description: r.description || '',
+            mapping: r.mapping || DEFAULT_FOREIGN_MAPPING,
+            second_mapping: r.second_mapping || '',
+            bank: r.bank || DEFAULT_FOREIGN_BANK,
+            id_status: r.id_status || 'Missing ID',
+            matched_student_name: r.matched_student_name || '',
+            extracted_name: r.extracted_name || '',
+            handler_name: r.handler_name || '',
+            deposit_method: r.deposit_method || '',
+            account_number: r.account_number || '',
+            erp_batch_number: r.erp_batch_number || '',
+            erp_voucher: r.erp_voucher || ''
         }));
-        const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(exportData));
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'BM_Transactions');
-        writeCompressedExcel(wb, `BM_Transactions_${toDateOnly(new Date())}.xlsx`);
-        Toast.show(`Exported ${exportData.length} BM transactions to Excel`, 'success');
+        const res = await downloadExportFile({
+            scope: 'foreign_transactions',
+            template: tpl,
+            rowRecords,
+            rawDateGetter: (i) => rows[i]?.value_date || rows[i]?.payment_date || rows[i]?.transaction_date
+        });
+        Toast.show(`Exported ${res.count} BM transactions (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
     }
 
     async copyForeignTransactionsForEmail() {
