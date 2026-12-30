@@ -4,7 +4,7 @@ import { supabase } from './supabase.js';
 import { renderIcons } from './app-utils.js';
 import { escapeHTML } from './rules.js';
 
-const POLL_MS = 120000;
+const POLL_MS = 300000;
 const SEVERITY_ICON = { error: 'alert-octagon', warning: 'alert-triangle', success: 'check-circle', info: 'info' };
 const CATEGORY_LABEL = {
     import: 'Import', period: 'Period lock', daily_check: 'Daily check', sync: 'Student sync',

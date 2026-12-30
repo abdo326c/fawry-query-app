@@ -42,7 +42,7 @@ export function buildSessionCookie(token, req, { clear = false } = {}) {
 
 const scryptAsync = promisify(crypto.scrypt);
 
-const ROLE_CACHE_TTL_MS = 5000;
+const ROLE_CACHE_TTL_MS = 30000;
 const _roleCache = new Map();
 
 function canUseRemoteRoleCache() {

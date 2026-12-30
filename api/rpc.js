@@ -7,6 +7,7 @@ import {
   PRIMARY_ADMIN_EMAIL,
   verifyServerPayload
 } from './_lib/auth.js';
+import { getCached, invalidateReadCache, setCached } from './_lib/cache.js';
 import {
   assertPeriodsUnlocked,
   AUDIT_REVERT_SIG_PURPOSE,
@@ -395,9 +396,15 @@ export default async function handler(req, res) {
         const whereArgs = cur.args;
         const prevRange = previousPeriodRange(startDate, endDate);
 
+        const dashCacheKey = `dash:${JSON.stringify({ startDate, endDate, groupCol, banks, statusFilter })}`;
+        const cachedDash = getCached(dashCacheKey);
+        if (cachedDash) {
+          return sendJson(res, 200, { data: cachedDash });
+        }
+
         const stmts = [
           {
-            // Exempt = not Valid, but id_status 'Exempt' or a Dip/Diploma/Workshop mapping
+            // Merged KPI + UG/PG level aggregate in ONE covering pass over idx_transactions_dashboard_cover_v2
             // (same precedence as rules.js getEffectiveIdStatus: Valid wins).
             sql: `SELECT
                     COUNT(*) AS total_count,
@@ -405,7 +412,13 @@ export default async function handler(req, res) {
                     SUM(CASE WHEN COALESCE(id_status, '') != 'Valid' AND (id_status = 'Exempt' OR ${EXEMPT_MAPPING_SQL}) THEN 1 ELSE 0 END) AS exempt_count,
                     SUM(CASE WHEN COALESCE(is_settled, 0) = 1 THEN 1 ELSE 0 END) AS settled_count,
                     SUM(CASE WHEN TRIM(COALESCE(erp_batch_number, '')) != '' THEN 1 ELSE 0 END) AS erp_count,
-                    SUM(CASE WHEN TRIM(COALESCE(mapping, '')) = '' THEN 1 ELSE 0 END) AS unmapped_count
+                    SUM(CASE WHEN TRIM(COALESCE(mapping, '')) = '' THEN 1 ELSE 0 END) AS unmapped_count,
+                    SUM(CASE WHEN student_level = 'UG' THEN 1 ELSE 0 END) AS ug_count,
+                    ROUND(COALESCE(SUM(CASE WHEN student_level = 'UG' THEN item_price END), 0), 2) AS ug_total,
+                    SUM(CASE WHEN student_level = 'PG' THEN 1 ELSE 0 END) AS pg_count,
+                    ROUND(COALESCE(SUM(CASE WHEN student_level = 'PG' THEN item_price END), 0), 2) AS pg_total,
+                    SUM(CASE WHEN COALESCE(student_level, '') NOT IN ('UG', 'PG') THEN 1 ELSE 0 END) AS unknown_count,
+                    ROUND(COALESCE(SUM(CASE WHEN COALESCE(student_level, '') NOT IN ('UG', 'PG') THEN item_price END), 0), 2) AS unknown_total
                   FROM transactions ${whereSql}`,
             args: whereArgs
           },
@@ -415,26 +428,18 @@ export default async function handler(req, res) {
                   GROUP BY 1, bank
                   ORDER BY 1, bank`,
             args: whereArgs
-          },
-          {
+          }
+        ];
+        const needSeparateCats = groupCol !== 'mapping';
+        if (needSeparateCats) {
+          stmts.push({
             sql: `SELECT COALESCE(NULLIF(TRIM(mapping), ''), 'Unmapped') AS group_key, ROUND(COALESCE(SUM(item_price), 0), 2) AS total_amount
                   FROM transactions ${whereSql}
                   GROUP BY 1
                   ORDER BY 2 DESC`,
             args: whereArgs
-          },
-          {
-            sql: `SELECT
-                    SUM(CASE WHEN student_level = 'UG' THEN 1 ELSE 0 END) AS ug_count,
-                    ROUND(COALESCE(SUM(CASE WHEN student_level = 'UG' THEN item_price END), 0), 2) AS ug_total,
-                    SUM(CASE WHEN student_level = 'PG' THEN 1 ELSE 0 END) AS pg_count,
-                    ROUND(COALESCE(SUM(CASE WHEN student_level = 'PG' THEN item_price END), 0), 2) AS pg_total,
-                    SUM(CASE WHEN COALESCE(student_level, '') NOT IN ('UG', 'PG') THEN 1 ELSE 0 END) AS unknown_count,
-                    ROUND(COALESCE(SUM(CASE WHEN COALESCE(student_level, '') NOT IN ('UG', 'PG') THEN item_price END), 0), 2) AS unknown_total
-                  FROM transactions ${whereSql}`,
-            args: whereArgs
-          }
-        ];
+          });
+        }
         if (prevRange) {
           const prev = buildWhere(prevRange.start_date, prevRange.end_date);
           stmts.push({
@@ -443,46 +448,64 @@ export default async function handler(req, res) {
             args: prev.args
           });
         }
-        const [kpiRes, pivotRes, catRes, levelRes, prevRes] = await withDbRetry(() => db.batch(stmts, 'read'));
+        const batchResults = await withDbRetry(() => db.batch(stmts, 'read'));
+        let rIdx = 0;
+        const kpiRes = batchResults[rIdx++];
+        const pivotRes = batchResults[rIdx++];
+        const catRes = needSeparateCats ? batchResults[rIdx++] : null;
+        const prevRes = prevRange ? batchResults[rIdx++] : null;
 
         const kpiRow = kpiRes.rows[0] || {};
-        const lvlRow = levelRes.rows[0] || {};
         const prevRow = prevRes?.rows?.[0] || null;
-        return sendJson(res, 200, {
-          data: {
-            kpis: {
-              total_count: Number(kpiRow.total_count || 0),
-              valid_count: Number(kpiRow.valid_count || 0),
-              exempt_count: Number(kpiRow.exempt_count || 0),
-              settled_count: Number(kpiRow.settled_count || 0),
-              erp_count: Number(kpiRow.erp_count || 0),
-              unmapped_count: Number(kpiRow.unmapped_count || 0)
-            },
-            pivot: pivotRes.rows.map(r => ({
-              group_key: String(r.group_key ?? ''),
-              bank: r.bank,
-              total_amount: Number(r.total_amount || 0)
-            })),
-            categories: catRes.rows.map(r => ({
-              group_key: String(r.group_key ?? 'Unmapped'),
-              total_amount: Number(r.total_amount || 0)
-            })),
-            levels: {
-              ug_count: Number(lvlRow.ug_count || 0),
-              ug_total: Number(lvlRow.ug_total || 0),
-              pg_count: Number(lvlRow.pg_count || 0),
-              pg_total: Number(lvlRow.pg_total || 0),
-              unknown_count: Number(lvlRow.unknown_count || 0),
-              unknown_total: Number(lvlRow.unknown_total || 0)
-            },
-            prev_period: prevRange && prevRow ? {
-              start_date: prevRange.start_date,
-              end_date: prevRange.end_date,
-              total_count: Number(prevRow.total_count || 0),
-              total_egp: Number(prevRow.total_egp || 0)
-            } : null
+        const pivotRows = pivotRes.rows.map(r => ({
+          group_key: String(r.group_key ?? ''),
+          bank: r.bank,
+          total_amount: Number(r.total_amount || 0)
+        }));
+        let categories;
+        if (catRes) {
+          categories = catRes.rows.map(r => ({
+            group_key: String(r.group_key ?? 'Unmapped'),
+            total_amount: Number(r.total_amount || 0)
+          }));
+        } else {
+          const catMap = new Map();
+          for (const row of pivotRows) {
+            const k = row.group_key.trim() || 'Unmapped';
+            catMap.set(k, (catMap.get(k) || 0) + row.total_amount);
           }
-        });
+          categories = [...catMap.entries()]
+            .map(([group_key, total_amount]) => ({ group_key, total_amount: Math.round(total_amount * 100) / 100 }))
+            .sort((a, b) => b.total_amount - a.total_amount);
+        }
+        const dashPayload = {
+          kpis: {
+            total_count: Number(kpiRow.total_count || 0),
+            valid_count: Number(kpiRow.valid_count || 0),
+            exempt_count: Number(kpiRow.exempt_count || 0),
+            settled_count: Number(kpiRow.settled_count || 0),
+            erp_count: Number(kpiRow.erp_count || 0),
+            unmapped_count: Number(kpiRow.unmapped_count || 0)
+          },
+          pivot: pivotRows,
+          categories,
+          levels: {
+            ug_count: Number(kpiRow.ug_count || 0),
+            ug_total: Number(kpiRow.ug_total || 0),
+            pg_count: Number(kpiRow.pg_count || 0),
+            pg_total: Number(kpiRow.pg_total || 0),
+            unknown_count: Number(kpiRow.unknown_count || 0),
+            unknown_total: Number(kpiRow.unknown_total || 0)
+          },
+          prev_period: prevRange && prevRow ? {
+            start_date: prevRange.start_date,
+            end_date: prevRange.end_date,
+            total_count: Number(prevRow.total_count || 0),
+            total_egp: Number(prevRow.total_egp || 0)
+          } : null
+        };
+        setCached(dashCacheKey, dashPayload, 45000);
+        return sendJson(res, 200, { data: dashPayload });
       }
 
       case 'get_distinct_transaction_values': {
@@ -491,9 +514,13 @@ export default async function handler(req, res) {
         if (!['mapping', 'item_name', 'second_mapping', 'bank', 'id_status'].includes(colName)) {
           return sendJson(res, 400, { error: `Invalid column name for distinct lookup: ${colName}` });
         }
+        const distinctKey = `distinct:${colName}`;
+        const cachedDistinct = getCached(distinctKey);
+        if (cachedDistinct) return sendJson(res, 200, { data: cachedDistinct });
         const result = await withDbRetry(() => db.execute({
           sql: `SELECT DISTINCT "${colName}" AS val FROM transactions WHERE "${colName}" IS NOT NULL AND "${colName}" != '' ORDER BY 1`
         }));
+        setCached(distinctKey, result.rows, 300000);
         return sendJson(res, 200, { data: result.rows });
       }
 
@@ -558,6 +585,16 @@ export default async function handler(req, res) {
 
       case 'get_unresolved_tx_count': {
         requireRole(user, 'viewer', 'count unresolved transactions');
+        try {
+          const fastRes = await withDbRetry(() => db.execute({
+            sql: 'SELECT unresolved_count FROM transactions_live_stats WHERE id = 1'
+          }));
+          if (fastRes.rows.length > 0) {
+            return sendJson(res, 200, { data: Number(fastRes.rows[0]?.unresolved_count || 0) });
+          }
+        } catch (err) {
+          if (!/no such table/i.test(String(err?.message || ''))) throw err;
+        }
         const cntRes = await withDbRetry(() => db.execute({
           sql: `SELECT COUNT(*) AS cnt FROM transactions
                 WHERE COALESCE(id_status, '') NOT IN ('Valid', 'Exempt')
@@ -568,11 +605,102 @@ export default async function handler(req, res) {
 
       case 'get_student_master_version': {
         requireRole(user, 'viewer', 'check student master version');
+        try {
+          const fastRes = await withDbRetry(() => db.execute({
+            sql: `SELECT
+                    (SELECT row_count FROM student_master_stats WHERE id = 1) AS row_count,
+                    COALESCE((SELECT MAX(student_id) FROM student_master), '') AS max_student_id,
+                    (SELECT MAX(updated_at) FROM student_master) AS max_updated_at`
+          }));
+          const row = fastRes.rows[0];
+          if (row && row.row_count !== null && row.row_count !== undefined) {
+            return sendJson(res, 200, {
+              data: {
+                row_count: Number(row.row_count || 0),
+                max_student_id: String(row.max_student_id || ''),
+                max_updated_at: row.max_updated_at ?? null
+              }
+            });
+          }
+        } catch (err) {
+          if (!/no such table/i.test(String(err?.message || ''))) throw err;
+        }
         const result = await withDbRetry(() => db.execute({
           sql: `SELECT COUNT(*) AS row_count, COALESCE(MAX(student_id), '') AS max_student_id, MAX(updated_at) AS max_updated_at
                 FROM student_master`
         }));
         return sendJson(res, 200, { data: result.rows[0] });
+      }
+
+      case 'get_app_bootstrap': {
+        requireRole(user, 'viewer', 'load application startup data');
+        let closedPeriods = [];
+        let mappingsRows = [];
+        let unresolvedCount = 0;
+        let archiveCount = 0;
+        try {
+          const [cpRes, mapRes, statsRes, archRes] = await withDbRetry(() => db.batch([
+            {
+              sql: 'SELECT period_month, is_closed, closed_by, closed_at, reopened_by, reopened_at, notes, updated_at FROM closed_periods ORDER BY period_month DESC',
+              args: []
+            },
+            { sql: 'SELECT mapping, item_name FROM item_mappings', args: [] },
+            { sql: 'SELECT unresolved_count FROM transactions_live_stats WHERE id = 1', args: [] },
+            { sql: 'SELECT COUNT(*) AS cnt FROM transactions_archive', args: [] }
+          ], 'read'));
+          closedPeriods = cpRes.rows.map(r => ({
+            ...r,
+            is_closed: Boolean(r.is_closed)
+          }));
+          mappingsRows = mapRes.rows;
+          unresolvedCount = Number(statsRes.rows[0]?.unresolved_count || 0);
+          archiveCount = Number(archRes.rows[0]?.cnt || 0);
+        } catch (err) {
+          if (!/no such table/i.test(String(err?.message || ''))) throw err;
+          // Graceful fallback on legacy test schemas missing transactions_live_stats or transactions_archive
+          const [cpRes, mapRes, cntRes] = await withDbRetry(() => db.batch([
+            {
+              sql: 'SELECT period_month, is_closed, closed_by, closed_at, reopened_by, reopened_at, notes, updated_at FROM closed_periods ORDER BY period_month DESC',
+              args: []
+            },
+            { sql: 'SELECT mapping, item_name FROM item_mappings', args: [] },
+            {
+              sql: `SELECT COUNT(*) AS cnt FROM transactions
+                    WHERE COALESCE(id_status, '') NOT IN ('Valid', 'Exempt')
+                      AND NOT (${EXEMPT_MAPPING_SQL})`,
+              args: []
+            }
+          ], 'read'));
+          closedPeriods = cpRes.rows.map(r => ({ ...r, is_closed: Boolean(r.is_closed) }));
+          mappingsRows = mapRes.rows;
+          unresolvedCount = Number(cntRes.rows[0]?.cnt || 0);
+          try {
+            const aRes = await withDbRetry(() => db.execute('SELECT COUNT(*) AS cnt FROM transactions_archive'));
+            archiveCount = Number(aRes.rows[0]?.cnt || 0);
+          } catch {
+            archiveCount = 0;
+          }
+        }
+        const uniqueMappings = [...new Set(mappingsRows.map(d => d.mapping).filter(Boolean))].sort();
+        const uniqueItems = [...new Set(mappingsRows.map(d => d.item_name).filter(Boolean))].sort();
+        let exportTemplatesData = { templates: [], defaults: {} };
+        try {
+          exportTemplatesData = await listExportTemplates(db, user, null);
+        } catch {
+          // Optional feature table
+        }
+        return sendJson(res, 200, {
+          data: {
+            closed_periods: closedPeriods,
+            unique_filters: {
+              mapping: uniqueMappings,
+              item_name: uniqueItems
+            },
+            unresolved_tx_count: unresolvedCount,
+            archive_count: archiveCount,
+            export_templates: exportTemplatesData
+          }
+        });
       }
 
       case 'get_database_storage_stats': {
@@ -666,6 +794,7 @@ export default async function handler(req, res) {
           for (const r of results) {
             updatedCount += r.rowsAffected || 0;
           }
+          invalidateReadCache();
         }
         return sendJson(res, 200, { data: updatedCount });
       }
@@ -719,6 +848,7 @@ export default async function handler(req, res) {
         for (const r of results) {
           updatedCount += r.rowsAffected || 0;
         }
+        invalidateReadCache();
         return sendJson(res, 200, { data: updatedCount });
       }
 
@@ -905,6 +1035,7 @@ export default async function handler(req, res) {
           }
         ], 'write'));
 
+        invalidateReadCache();
         return sendJson(res, 200, {
           data: { period_month: periodMonth, is_closed: Boolean(isClosed), notes }
         });
@@ -995,6 +1126,7 @@ export default async function handler(req, res) {
           }
         ], 'write'));
         const archivedCount = insRes?.rowsAffected || 0;
+        invalidateReadCache();
 
         return sendJson(res, 200, {
           data: {
@@ -1177,6 +1309,7 @@ export default async function handler(req, res) {
           const delRes = await withDbWriteRetry(() => db.batch(delStmts, 'write'));
           if (mapIdx >= 0) cleanedMappings = delRes[mapIdx]?.rowsAffected || 0;
           if (fixIdx >= 0) cleanedFixes = delRes[fixIdx]?.rowsAffected || 0;
+          invalidateReadCache();
         }
 
         const healthScore = totalTx === 0
@@ -1240,17 +1373,22 @@ export default async function handler(req, res) {
 
       case 'apply_program_cleanup': {
         requireRole(user, 'admin', 'clean student programs');
-        return sendJson(res, 200, { data: await applyProgramCleanup(db, user) });
+        const out = await applyProgramCleanup(db, user);
+        invalidateReadCache();
+        return sendJson(res, 200, { data: out });
       }
 
       case 'undo_program_cleanup': {
         requireRole(user, 'admin', 'undo the student program cleanup');
-        return sendJson(res, 200, { data: await undoProgramCleanup(db, user) });
+        const out = await undoProgramCleanup(db, user);
+        invalidateReadCache();
+        return sendJson(res, 200, { data: out });
       }
 
       case 'rollback_database_hygiene_audit': {
         requireRole(user, 'admin', 'rollback database hygiene audit');
         const result = await executeHygieneRollback(db, user, Number(args.p_audit_id));
+        invalidateReadCache();
         return sendJson(res, 200, { data: result });
       }
 
@@ -1408,6 +1546,7 @@ export default async function handler(req, res) {
             })
           ]
         }));
+        invalidateReadCache();
 
         return sendJson(res, 200, {
           data: {
@@ -1421,65 +1560,95 @@ export default async function handler(req, res) {
 
       case 'get_operational_checklist': {
         requireRole(user, 'viewer', 'view operational checklist');
-        const [fawryRes, foreignRes, unmappedRes, unsettledRes, erpFawryRes, erpForeignRes] = await withDbRetry(() => db.batch([
-          {
-            sql: `SELECT COUNT(*) AS cnt, COALESCE(SUM(item_price), 0) AS total
-                  FROM transactions
-                  WHERE COALESCE(id_status, '') NOT IN ('Valid', 'Exempt')
-                    AND NOT (${EXEMPT_MAPPING_SQL})`,
-            args: []
-          },
-          {
-            sql: `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total
-                  FROM foreign_transactions
-                  WHERE COALESCE(id_status, '') NOT IN ('Valid', 'Exempt')`,
-            args: []
-          },
-          {
-            sql: `SELECT COUNT(*) AS cnt, COUNT(DISTINCT NULLIF(TRIM(item_name), '')) AS distinct_cnt
-                  FROM transactions
-                  WHERE mapping IS NULL OR TRIM(mapping) = ''`,
-            args: []
-          },
-          {
-            sql: `SELECT COUNT(*) AS cnt, COALESCE(SUM(item_price), 0) AS total
-                  FROM transactions
-                  WHERE COALESCE(is_settled, 0) = 0`,
-            args: []
-          },
-          {
-            sql: `SELECT COUNT(*) AS cnt
-                  FROM transactions
-                  WHERE (COALESCE(id_status, '') IN ('Valid', 'Exempt') OR ${EXEMPT_MAPPING_SQL})
-                    AND (erp_batch_number IS NULL OR TRIM(erp_batch_number) = '')`,
-            args: []
-          },
-          {
-            sql: `SELECT COUNT(*) AS cnt
-                  FROM foreign_transactions
-                  WHERE COALESCE(id_status, '') IN ('Valid', 'Exempt')
-                    AND (erp_batch_number IS NULL OR TRIM(erp_batch_number) = '')`,
-            args: []
+        let fawryUnresolvedCnt = 0;
+        let fawryUnresolvedEgp = 0;
+        let unmappedCnt = 0;
+        let unmappedDistinct = 0;
+        let unsettledCnt = 0;
+        let unsettledEgp = 0;
+        let erpFawry = 0;
+        let foreignRow = {};
+
+        try {
+          const [statsRes, foreignRes] = await withDbRetry(() => db.batch([
+            { sql: 'SELECT * FROM transactions_live_stats WHERE id = 1', args: [] },
+            {
+              sql: `SELECT
+                      SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') THEN 1 ELSE 0 END) AS unresolved_cnt,
+                      COALESCE(SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') THEN amount ELSE 0 END), 0) AS unresolved_total,
+                      SUM(CASE WHEN COALESCE(id_status, '') IN ('Valid', 'Exempt') AND (erp_batch_number IS NULL OR TRIM(erp_batch_number) = '') THEN 1 ELSE 0 END) AS erp_ready_cnt
+                    FROM foreign_transactions`,
+              args: []
+            }
+          ], 'read'));
+          if (statsRes.rows.length > 0) {
+            const s = statsRes.rows[0];
+            fawryUnresolvedCnt = Number(s.unresolved_count || 0);
+            fawryUnresolvedEgp = Number(s.unresolved_price_micros || 0) / 1e6;
+            unmappedCnt = Number(s.unmapped_count || 0);
+            unsettledCnt = Number(s.unsettled_count || 0);
+            unsettledEgp = Number(s.unsettled_price_micros || 0) / 1e6;
+            erpFawry = Number(s.erp_ready_count || 0);
+            foreignRow = foreignRes.rows[0] || {};
+            if (unmappedCnt > 0) {
+              const distRes = await withDbRetry(() => db.execute({
+                sql: "SELECT COUNT(DISTINCT NULLIF(TRIM(item_name), '')) AS distinct_cnt FROM transactions WHERE mapping IS NULL OR TRIM(mapping) = ''"
+              }));
+              unmappedDistinct = Number(distRes.rows[0]?.distinct_cnt || 0);
+            }
+          } else {
+            throw Object.assign(new Error('no such table: transactions_live_stats'), { _fallback: true });
           }
-        ], 'read'));
+        } catch (err) {
+          if (!err?._fallback && !/no such table/i.test(String(err?.message || ''))) throw err;
+          // Single-pass fallback when transactions_live_stats has not been created yet
+          const [fawryAggRes, unmappedDistRes, foreignRes] = await withDbRetry(() => db.batch([
+            {
+              sql: `SELECT
+                      SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (${EXEMPT_MAPPING_SQL}) THEN 1 ELSE 0 END) AS unresolved_cnt,
+                      COALESCE(SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (${EXEMPT_MAPPING_SQL}) THEN item_price ELSE 0 END), 0) AS unresolved_total,
+                      SUM(CASE WHEN mapping IS NULL OR TRIM(mapping) = '' THEN 1 ELSE 0 END) AS unmapped_cnt,
+                      SUM(CASE WHEN COALESCE(is_settled, 0) = 0 THEN 1 ELSE 0 END) AS unsettled_cnt,
+                      COALESCE(SUM(CASE WHEN COALESCE(is_settled, 0) = 0 THEN item_price ELSE 0 END), 0) AS unsettled_total,
+                      SUM(CASE WHEN (COALESCE(id_status, '') IN ('Valid', 'Exempt') OR ${EXEMPT_MAPPING_SQL}) AND (erp_batch_number IS NULL OR TRIM(erp_batch_number) = '') THEN 1 ELSE 0 END) AS erp_ready_cnt
+                    FROM transactions`,
+              args: []
+            },
+            {
+              sql: "SELECT COUNT(DISTINCT NULLIF(TRIM(item_name), '')) AS distinct_cnt FROM transactions WHERE mapping IS NULL OR TRIM(mapping) = ''",
+              args: []
+            },
+            {
+              sql: `SELECT
+                      SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') THEN 1 ELSE 0 END) AS unresolved_cnt,
+                      COALESCE(SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') THEN amount ELSE 0 END), 0) AS unresolved_total,
+                      SUM(CASE WHEN COALESCE(id_status, '') IN ('Valid', 'Exempt') AND (erp_batch_number IS NULL OR TRIM(erp_batch_number) = '') THEN 1 ELSE 0 END) AS erp_ready_cnt
+                    FROM foreign_transactions`,
+              args: []
+            }
+          ], 'read'));
+          const fa = fawryAggRes.rows[0] || {};
+          fawryUnresolvedCnt = Number(fa.unresolved_cnt || 0);
+          fawryUnresolvedEgp = Number(fa.unresolved_total || 0);
+          unmappedCnt = Number(fa.unmapped_cnt || 0);
+          unmappedDistinct = Number(unmappedDistRes.rows[0]?.distinct_cnt || 0);
+          unsettledCnt = Number(fa.unsettled_cnt || 0);
+          unsettledEgp = Number(fa.unsettled_total || 0);
+          erpFawry = Number(fa.erp_ready_cnt || 0);
+          foreignRow = foreignRes.rows[0] || {};
+        }
 
-        const fawryRow = fawryRes.rows[0] || {};
-        const foreignRow = foreignRes.rows[0] || {};
-        const unmappedRow = unmappedRes.rows[0] || {};
-        const unsettledRow = unsettledRes.rows[0] || {};
-        const erpFawry = Number(erpFawryRes.rows[0]?.cnt || 0);
-        const erpForeign = Number(erpForeignRes.rows[0]?.cnt || 0);
-
+        const erpForeign = Number(foreignRow.erp_ready_cnt || 0);
         return sendJson(res, 200, {
           data: {
-            unresolved_fawry_count: Number(fawryRow.cnt || 0),
-            unresolved_fawry_egp: Math.round(Number(fawryRow.total || 0) * 100) / 100,
-            unresolved_foreign_count: Number(foreignRow.cnt || 0),
-            unresolved_foreign_usd: Math.round(Number(foreignRow.total || 0) * 100) / 100,
-            unmapped_fawry_count: Number(unmappedRow.cnt || 0),
-            unmapped_distinct_items: Number(unmappedRow.distinct_cnt || 0),
-            unsettled_fawry_count: Number(unsettledRow.cnt || 0),
-            unsettled_fawry_egp: Math.round(Number(unsettledRow.total || 0) * 100) / 100,
+            unresolved_fawry_count: fawryUnresolvedCnt,
+            unresolved_fawry_egp: Math.round(fawryUnresolvedEgp * 100) / 100,
+            unresolved_foreign_count: Number(foreignRow.unresolved_cnt || 0),
+            unresolved_foreign_usd: Math.round(Number(foreignRow.unresolved_total || 0) * 100) / 100,
+            unmapped_fawry_count: unmappedCnt,
+            unmapped_distinct_items: unmappedDistinct,
+            unsettled_fawry_count: unsettledCnt,
+            unsettled_fawry_egp: Math.round(unsettledEgp * 100) / 100,
             erp_ready_count: erpFawry + erpForeign,
             erp_ready_fawry_count: erpFawry,
             erp_ready_foreign_count: erpForeign
@@ -1618,22 +1787,26 @@ export default async function handler(req, res) {
 
       case 'save_export_template': {
         requireRole(user, 'viewer', 'save export template');
-        return sendJson(res, 200, { data: await saveExportTemplate(db, user, args) });
+        const out = await saveExportTemplate(db, user, args);
+        invalidateReadCache();
+        return sendJson(res, 200, { data: out });
       }
 
       case 'delete_export_template': {
         requireRole(user, 'viewer', 'delete export template');
-        return sendJson(res, 200, { data: await deleteExportTemplate(db, user, args.p_id) });
+        const out = await deleteExportTemplate(db, user, args.p_id);
+        invalidateReadCache();
+        return sendJson(res, 200, { data: out });
       }
 
       case 'set_default_export_template': {
         requireRole(user, 'viewer', 'set default export template');
-        return sendJson(res, 200, {
-          data: await setDefaultExportTemplate(db, user, {
-            scope: args.p_scope,
-            template_id: args.p_template_id
-          })
+        const out = await setDefaultExportTemplate(db, user, {
+          scope: args.p_scope,
+          template_id: args.p_template_id
         });
+        invalidateReadCache();
+        return sendJson(res, 200, { data: out });
       }
 
       default:

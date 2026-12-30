@@ -45,6 +45,7 @@ const TRANSIENT_MSG_RE = /locked|busy|timeout|econnreset|fetch failed/i;
 const WRITE_SAFE_HTTP_STATUSES = new Set([429, 503]);
 const WRITE_SAFE_MSG_RE = /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i;
 const READ_ONLY_RPCS = new Set([
+  'get_app_bootstrap', 'list_export_templates',
   'get_dashboard_pivot', 'get_dashboard_pivot_by', 'get_dashboard_summary',
   'get_distinct_transaction_values', 'get_keyset_bounds', 'get_unresolved_tx_count',
   'get_student_master_version', 'get_database_storage_stats', 'detect_double_payments',

@@ -35,9 +35,9 @@ describe('Stage 1 Multi-User Performance Optimizations & DB Storage Meter', () =
     }
   });
 
-  test('rules.js caps parallel bursts to 4 concurrent requests per user', () => {
+  test('rules.js caps parallel bursts via a bounded sliding worker pool', () => {
     const rulesSrc = fs.readFileSync(path.join(rootDir, 'rules.js'), 'utf8');
-    expect(rulesSrc).toContain('const PARALLEL_CHUNKS = 4;');
+    expect(rulesSrc).toContain('const CONCURRENCY = Math.min(6, bounds.length);');
     expect(rulesSrc).toContain('concurrency = 4) {');
     expect(rulesSrc).toContain('idChunkSize = 300, concurrency = 4');
     expect(rulesSrc).not.toContain('const PARALLEL_CHUNKS = 12;');

@@ -158,11 +158,21 @@ class App {
         if (tabIds.length === 0) {
             this._tabLoadedAt = {};
             this._txCountCache = null;
+            this._txPrefetchCache = null;
+            clearTimeout(this._txPrefetchTimer);
+            this._dashSummaryCache?.clear?.();
             return;
         }
         for (const id of tabIds) {
             this._dirtyTabs.add(id);
-            if (id === 'transactions') this._txCountCache = null;
+            if (id === 'transactions') {
+                this._txCountCache = null;
+                this._txPrefetchCache = null;
+                clearTimeout(this._txPrefetchTimer);
+            }
+            if (id === 'dashboard') {
+                this._dashSummaryCache?.clear?.();
+            }
             if (id === 'erp-export') {
                 this.erpBaseData = null;
                 this.erpBaseKey = null;
@@ -786,19 +796,81 @@ class App {
         document.getElementById('user-email-display').innerText = user.email;
         this.applyRolePermissionsToUI();
         renderIcons(document.querySelector('.sidebar'));
-        this.fetchUniqueFilters();
-        this.loadClosedPeriods({ silent: true });
+        void this.bootstrapAppData();
         if (!this.restoreActiveTabFromUrl()) {
             this.loadTransactions();
         }
-        this.updateSidebarBadges();
-        if (this.hasRole('admin')) {
-            this.checkAndShowHygieneReportModal();
-        }
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
-        this.startNotifications();
-        this.loadExportTemplates();
+        setTimeout(() => {
+            if (!this.currentUser) return;
+            this.startNotifications();
+            if (this.hasRole('admin')) {
+                this.checkAndShowHygieneReportModal();
+            }
+        }, 250);
+    }
+
+    async bootstrapAppData() {
+        let applied = false;
+        if (typeof supabase.rpc === 'function') {
+            try {
+                const { data, error } = await supabase.rpc('get_app_bootstrap', {});
+                if (!error && data && typeof data === 'object' && Array.isArray(data.closed_periods)) {
+                    applied = true;
+                    this.closedPeriods = data.closed_periods;
+                    this.closedPeriodSet = new Set(
+                        data.closed_periods.filter(p => p && p.is_closed).map(p => String(p.period_month))
+                    );
+                    this.updateClosedPeriodIndicators?.();
+                    if (data.unique_filters) {
+                        this.uniqueLists.mapping = Array.isArray(data.unique_filters.mapping) ? data.unique_filters.mapping : [];
+                        this.uniqueLists.item_name = Array.isArray(data.unique_filters.item_name) ? data.unique_filters.item_name : [];
+                        try {
+                            if (typeof sessionStorage !== 'undefined') {
+                                sessionStorage.setItem('spdb-unique-filters-v1', JSON.stringify({
+                                    ts: Date.now(),
+                                    mapping: this.uniqueLists.mapping,
+                                    item_name: this.uniqueLists.item_name
+                                }));
+                            }
+                        } catch (_e) { /* ignore storage errors */ }
+                    }
+                    if (typeof data.unresolved_tx_count === 'number' && Number.isFinite(data.unresolved_tx_count)) {
+                        this._badgeCache = { count: Math.max(0, data.unresolved_tx_count), ts: Date.now() };
+                        const badge = document.getElementById('sidebar-automatch-badge');
+                        if (badge) {
+                            const c = Math.max(0, data.unresolved_tx_count);
+                            if (c > 0) {
+                                badge.textContent = c > 999 ? '999+' : String(c);
+                                badge.style.display = 'inline-flex';
+                            } else {
+                                badge.style.display = 'none';
+                            }
+                        }
+                    }
+                    if (typeof data.archive_count === 'number') {
+                        this._archiveCount = data.archive_count;
+                    }
+                    if (data.export_templates && typeof data.export_templates === 'object') {
+                        this.exportTemplates = Array.isArray(data.export_templates.templates) ? data.export_templates.templates : [];
+                        this.exportTemplateDefaults = (data.export_templates.defaults && typeof data.export_templates.defaults === 'object')
+                            ? data.export_templates.defaults
+                            : {};
+                        this._exportTemplatesLoaded = true;
+                        this.updateExportButtonHints?.();
+                    }
+                }
+            } catch (_e) {
+                // Fallback below
+            }
+        }
+        if (!applied) {
+            this.fetchUniqueFilters();
+            this.loadClosedPeriods({ silent: true });
+            this.updateSidebarBadges();
+            this.loadExportTemplates();
+        }
     }
 
     /** Removes cached student data (national IDs, phones) kept in this browser between visits. */
@@ -855,6 +927,10 @@ class App {
 
     markLocalTxMutation() {
         this._lastLocalTxMutationAt = Date.now();
+        this._txPrefetchCache = null;
+        clearTimeout(this._txPrefetchTimer);
+        this._dashSummaryCache?.clear?.();
+        this._arSummaryCache = null;
     }
 
     refreshActiveViewFromRealtime() {
@@ -1539,6 +1615,10 @@ class App {
         try {
             if (typeof sessionStorage !== 'undefined') {
                 sessionStorage.removeItem('spdb-unique-filters-v1');
+                for (let i = sessionStorage.length - 1; i >= 0; i--) {
+                    const k = sessionStorage.key(i);
+                    if (k && k.startsWith('spdb-distinct-')) sessionStorage.removeItem(k);
+                }
             }
         } catch (_e) { /* ignore */ }
     }
@@ -2105,8 +2185,21 @@ class App {
                 renderIcons(listContainer);
                 try {
                     this.distinctCache = this.distinctCache || {};
-                    const cached = this.distinctCache[currentColumn];
-                    if (!cached || Date.now() - cached.at > 5 * 60 * 1000) {
+                    const storageKey = `spdb-distinct-${currentColumn}`;
+                    let cached = this.distinctCache[currentColumn];
+                    if ((!cached || Date.now() - cached.at > 15 * 60 * 1000) && typeof sessionStorage !== 'undefined') {
+                        try {
+                            const raw = sessionStorage.getItem(storageKey);
+                            if (raw) {
+                                const parsed = JSON.parse(raw);
+                                if (parsed && Array.isArray(parsed.values) && Date.now() - (parsed.at || 0) <= 15 * 60 * 1000) {
+                                    cached = parsed;
+                                    this.distinctCache[currentColumn] = cached;
+                                }
+                            }
+                        } catch (_se) { /* ignore storage errors */ }
+                    }
+                    if (!cached || Date.now() - cached.at > 15 * 60 * 1000) {
                         let values = null;
                         if (typeof supabase.rpc === 'function') {
                             const { data: rpcVals, error: rpcErr } = await supabase.rpc('get_distinct_transaction_values', { col_name: currentColumn });
@@ -2122,6 +2215,11 @@ class App {
                             at: Date.now(),
                             values
                         };
+                        try {
+                            if (typeof sessionStorage !== 'undefined') {
+                                sessionStorage.setItem(storageKey, JSON.stringify(this.distinctCache[currentColumn]));
+                            }
+                        } catch (_se) { /* ignore storage errors */ }
                     }
                     options = [...this.distinctCache[currentColumn].values];
                     if (currentColumn === 'mapping' || currentColumn === 'second_mapping') {
@@ -2407,9 +2505,20 @@ class App {
             } else {
                 const safeSearch = sanitizeForFilter(search);
                 if (safeSearch) {
-                    query = query.or(
-                        `student_id.ilike.%${safeSearch}%,reference_number.ilike.%${safeSearch}%,customer_mobile.ilike.%${safeSearch}%,customer_email.ilike.%${safeSearch}%,customer_national_id.ilike.%${safeSearch}%,item_name.ilike.%${safeSearch}%,mapping.ilike.%${safeSearch}%,second_mapping.ilike.%${safeSearch}%`
-                    );
+                    if (/^\d{8,14}$/.test(safeSearch)) {
+                        const candidates = new Set([safeSearch]);
+                        if (safeSearch.startsWith('0')) candidates.add(safeSearch.replace(/^0+/, '') || '0');
+                        if (safeSearch.length === 8) candidates.add(safeSearch.padStart(9, '0'));
+                        const inList = [...candidates].join(',');
+                        const clauses = [`reference_number.in.(${inList})`, `student_id.in.(${inList})`];
+                        if (safeSearch.length === 14) clauses.push(`customer_national_id.eq.${safeSearch}`);
+                        else if (safeSearch.length === 11 && safeSearch.startsWith('01')) clauses.push(`customer_mobile.eq.${safeSearch}`);
+                        query = query.or(clauses.join(','));
+                    } else {
+                        query = query.or(
+                            `student_id.ilike.%${safeSearch}%,reference_number.ilike.%${safeSearch}%,customer_mobile.ilike.%${safeSearch}%,customer_email.ilike.%${safeSearch}%,customer_national_id.ilike.%${safeSearch}%,item_name.ilike.%${safeSearch}%,mapping.ilike.%${safeSearch}%,second_mapping.ilike.%${safeSearch}%`
+                        );
+                    }
                 }
             }
         }
@@ -2609,23 +2718,40 @@ class App {
         tbody.innerHTML = Array(5).fill('<tr class="skeleton-row">' + '<td><div class="skeleton-cell" style="width:80%"></div></td>'.repeat(11) + '</tr>').join('');
 
         const filterKey = this.getTransactionsFilterKey();
+        const sortCol = this.txSortCol || 'payment_date';
+        const sortAsc = Boolean(this.txSortAsc);
+        const pageCacheKey = JSON.stringify([filterKey, sortCol, sortAsc, this.currentPage, this.pageSize]);
+        clearTimeout(this._txPrefetchTimer);
+
         const reuseCount = this.currentPage > 1 && this._txCountCache?.key === filterKey && typeof this._txCountCache.count === 'number'
             && this._txCountCache.sums != null;
         const txCols = 'id, reference_number, payment_date, student_id, original_student_id, student_level, customer_mobile, customer_email, customer_national_id, total_amount, net_amount, fawry_fees, payment_status, item_name, item_price, mapping, second_mapping, merchant_name, bank, check_column, file_name, id_status, is_settled, settlement_batch, erp_batch_number, erp_voucher';
 
-        let query = this.applyTransactionFiltersToQuery(
-            supabase.from('transactions').select(txCols, reuseCount ? {} : { count: 'exact', sum: ['item_price'] })
-        );
+        let data;
+        let fetchedCount;
+        let fetchedSums;
+        let error;
 
-        const fromRange = (this.currentPage - 1) * this.pageSize;
-        const toRange = fromRange + this.pageSize - 1;
-        const sortCol = this.txSortCol || 'payment_date';
-        const sortAsc = Boolean(this.txSortAsc);
-
-        const { data, count: fetchedCount, sums: fetchedSums, error } = await query
-            .order(sortCol, { ascending: sortAsc })
-            .order('id', { ascending: sortAsc })
-            .range(fromRange, toRange);
+        const prefetched = this._txPrefetchCache?.key === pageCacheKey && (Date.now() - (this._txPrefetchCache.ts || 0)) < 30000
+            ? this._txPrefetchCache
+            : null;
+        if (prefetched) {
+            data = prefetched.data;
+            fetchedCount = this._txCountCache?.count;
+            fetchedSums = this._txCountCache?.sums;
+            error = null;
+            this._txPrefetchCache = null;
+        } else {
+            const fromRange = (this.currentPage - 1) * this.pageSize;
+            const toRange = fromRange + this.pageSize - 1;
+            let query = this.applyTransactionFiltersToQuery(
+                supabase.from('transactions').select(txCols, reuseCount ? {} : { count: 'exact', sum: ['item_price'] })
+            );
+            ({ data, count: fetchedCount, sums: fetchedSums, error } = await query
+                .order(sortCol, { ascending: sortAsc })
+                .order('id', { ascending: sortAsc })
+                .range(fromRange, toRange));
+        }
 
         if (!error && Array.isArray(data) && data.length > 0) {
             const legacyRows = data.filter(r => r && !Object.prototype.hasOwnProperty.call(r, 'student_level'));
@@ -2789,6 +2915,29 @@ class App {
 
         this.updateTxBulkSelectionUI();
         renderIcons(tbody);
+
+        // Silently prefetch the next page so clicking Next opens immediately (zero count scan)
+        if (!error && this.currentPage < totalPages && typeof document !== 'undefined' && !document.hidden) {
+            const nextPage = this.currentPage + 1;
+            const nextKey = JSON.stringify([filterKey, sortCol, sortAsc, nextPage, this.pageSize]);
+            const nextFrom = (nextPage - 1) * this.pageSize;
+            const nextTo = nextFrom + this.pageSize - 1;
+            this._txPrefetchTimer = setTimeout(async () => {
+                if (this.currentPage !== nextPage - 1 || this.getTransactionsFilterKey() !== filterKey) return;
+                try {
+                    const pq = this.applyTransactionFiltersToQuery(
+                        supabase.from('transactions').select(txCols)
+                    );
+                    const { data: nextRows, error: nextErr } = await pq
+                        .order(sortCol, { ascending: sortAsc })
+                        .order('id', { ascending: sortAsc })
+                        .range(nextFrom, nextTo);
+                    if (!nextErr && Array.isArray(nextRows)) {
+                        this._txPrefetchCache = { key: nextKey, ts: Date.now(), data: nextRows };
+                    }
+                } catch (_e) { /* silent prefetch */ }
+            }, 150);
+        }
     }
 
     async openQuickMapForItem(rawItemName) {
@@ -3355,19 +3504,46 @@ class App {
                     if (!cleanQ) return;
                     if (seq !== searchSeq) return;
 
+                    const isExactNum = /^\d{8,14}$/.test(cleanQ);
+                    let txOrFilter = `reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,item_name.ilike.%${cleanQ}%`;
+                    if (isExactNum) {
+                        const candidates = new Set([cleanQ]);
+                        if (cleanQ.startsWith('0')) candidates.add(cleanQ.replace(/^0+/, '') || '0');
+                        if (cleanQ.length === 8) candidates.add(cleanQ.padStart(9, '0'));
+                        const inList = [...candidates].join(',');
+                        txOrFilter = `reference_number.in.(${inList}),student_id.in.(${inList})`;
+                    }
+
+                    const localStudents = (Array.isArray(this.allStudentsData) && this.allStudentsData.length > 0)
+                        ? (() => {
+                            const ql = cleanQ.toLowerCase();
+                            const hits = [];
+                            for (const s of this.allStudentsData) {
+                                if (!s) continue;
+                                if (String(s.student_id || '').toLowerCase().includes(ql) || String(s.full_name || '').toLowerCase().includes(ql)) {
+                                    hits.push(s);
+                                    if (hits.length >= 5) break;
+                                }
+                            }
+                            return hits;
+                        })()
+                        : null;
+
                     const [txRes, archRes, foreignRes, studentRes] = await Promise.all([
                         supabase.from('transactions')
                             .select('id, reference_number, student_id, item_name, item_price, payment_date')
-                            .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,item_name.ilike.%${cleanQ}%`)
+                            .or(txOrFilter)
                             .order('payment_date', { ascending: false })
                             .limit(5),
-                        supabase.from('transactions_archive')
-                            .select('id, reference_number, student_id, item_name, item_price, payment_date')
-                            .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,item_name.ilike.%${cleanQ}%`)
-                            .order('payment_date', { ascending: false })
-                            .limit(5)
-                            .then(res => res)
-                            .catch(() => ({ data: [] })),
+                        this._archiveCount === 0
+                            ? Promise.resolve({ data: [] })
+                            : supabase.from('transactions_archive')
+                                .select('id, reference_number, student_id, item_name, item_price, payment_date')
+                                .or(txOrFilter)
+                                .order('payment_date', { ascending: false })
+                                .limit(5)
+                                .then(res => res)
+                                .catch(() => ({ data: [] })),
                         supabase.from('foreign_transactions')
                             .select('reference_number, student_id, description, amount, currency, value_date')
                             .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,description.ilike.%${cleanQ}%,matched_student_name.ilike.%${cleanQ}%`)
@@ -3375,10 +3551,12 @@ class App {
                             .limit(5)
                             .then(res => res)
                             .catch(() => ({ data: [] })),
-                        supabase.from('student_master')
-                            .select('student_id, full_name, college, program, email, personal_email')
-                            .or(`student_id.ilike.%${cleanQ}%,full_name.ilike.%${cleanQ}%`)
-                            .limit(5)
+                        localStudents !== null
+                            ? Promise.resolve({ data: localStudents, error: null })
+                            : supabase.from('student_master')
+                                .select('student_id, full_name, college, program, email, personal_email')
+                                .or(`student_id.ilike.%${cleanQ}%,full_name.ilike.%${cleanQ}%`)
+                                .limit(5)
                     ]);
 
                     if (seq !== searchSeq) return; // a newer query superseded this one
@@ -3511,7 +3689,7 @@ class App {
                         </div>
                     `;
                 }
-            }, 300);
+            }, 450);
         });
     }
 

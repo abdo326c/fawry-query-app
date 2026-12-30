@@ -11,6 +11,7 @@ import {
   PRIMARY_ADMIN_EMAIL,
   userManagementDenial
 } from './_lib/auth.js';
+import { invalidateReadCache } from './_lib/cache.js';
 import {
   assertPeriodsUnlocked,
   assertTableAccess,
@@ -607,9 +608,32 @@ export default async function handler(req, res) {
         let totalCount = null;
         let sums;
         if (body.count === 'exact') {
-          const countRes = await withDbRetry(() => db.execute({ sql: countSql, args: allArgs }));
-          totalCount = Number(countRes.rows[0]?.cnt || 0);
-          sums = readSums(countRes.rows[0]);
+          const canUseLiveStats = table === 'transactions'
+            && whereSql === ''
+            && allArgs.length === 0
+            && (sumCols.length === 0 || (sumCols.length === 1 && sumCols[0] === 'item_price'));
+          let usedFast = false;
+          if (canUseLiveStats) {
+            try {
+              const fastRes = await withDbRetry(() => db.execute({
+                sql: 'SELECT total_count, total_price_micros FROM transactions_live_stats WHERE id = 1'
+              }));
+              if (fastRes.rows.length > 0) {
+                totalCount = Number(fastRes.rows[0]?.total_count || 0);
+                if (sumCols.length === 1) {
+                  sums = { item_price: Number(fastRes.rows[0]?.total_price_micros || 0) / 1e6 };
+                }
+                usedFast = true;
+              }
+            } catch (err) {
+              if (!/no such table/i.test(String(err?.message || ''))) throw err;
+            }
+          }
+          if (!usedFast) {
+            const countRes = await withDbRetry(() => db.execute({ sql: countSql, args: allArgs }));
+            totalCount = Number(countRes.rows[0]?.cnt || 0);
+            sums = readSums(countRes.rows[0]);
+          }
         }
         return sendJson(res, 200, { data: null, count: totalCount, ...(sums ? { sums } : {}) });
       }
@@ -632,13 +656,38 @@ export default async function handler(req, res) {
       let result;
 
       if (body.count === 'exact') {
-        const [countRes, selectRes] = await withDbRetry(() => db.batch([
-          { sql: countSql, args: allArgs },
-          { sql: selectSql, args: allArgs }
-        ], 'read'));
-        totalCount = Number(countRes.rows[0]?.cnt || 0);
-        sums = readSums(countRes.rows[0]);
-        result = selectRes;
+        const canUseLiveStats = table === 'transactions'
+          && whereSql === ''
+          && allArgs.length === 0
+          && (sumCols.length === 0 || (sumCols.length === 1 && sumCols[0] === 'item_price'));
+        let usedFast = false;
+        if (canUseLiveStats) {
+          try {
+            const [fastRes, selectRes] = await withDbRetry(() => db.batch([
+              { sql: 'SELECT total_count, total_price_micros FROM transactions_live_stats WHERE id = 1', args: [] },
+              { sql: selectSql, args: allArgs }
+            ], 'read'));
+            if (fastRes.rows.length > 0) {
+              totalCount = Number(fastRes.rows[0]?.total_count || 0);
+              if (sumCols.length === 1) {
+                sums = { item_price: Number(fastRes.rows[0]?.total_price_micros || 0) / 1e6 };
+              }
+              result = selectRes;
+              usedFast = true;
+            }
+          } catch (err) {
+            if (!/no such table/i.test(String(err?.message || ''))) throw err;
+          }
+        }
+        if (!usedFast) {
+          const [countRes, selectRes] = await withDbRetry(() => db.batch([
+            { sql: countSql, args: allArgs },
+            { sql: selectSql, args: allArgs }
+          ], 'read'));
+          totalCount = Number(countRes.rows[0]?.cnt || 0);
+          sums = readSums(countRes.rows[0]);
+          result = selectRes;
+        }
       } else {
         result = await withDbRetry(() => db.execute({ sql: selectSql, args: allArgs }));
       }
@@ -831,6 +880,7 @@ export default async function handler(req, res) {
         await bumpTokensForEmails(db, processedRows.map(r => r.email));
         clearRoleCache();
       }
+      invalidateReadCache();
 
       if (body.single) {
         return sendJson(res, 200, { data: insertedRows[0] || null });
@@ -934,6 +984,7 @@ export default async function handler(req, res) {
           await withDbWriteRetry(() => db.batch(slice, 'write'));
         }
       }
+      invalidateReadCache();
 
       if (body.single) {
         return sendJson(res, 200, { data: rows[0] || null });
@@ -976,6 +1027,7 @@ export default async function handler(req, res) {
         await bumpTokensForEmails(db, deletedRoleEmails);
         clearRoleCache();
       }
+      invalidateReadCache();
 
       return sendJson(res, 200, { data: body.returning ? rows : null });
     }

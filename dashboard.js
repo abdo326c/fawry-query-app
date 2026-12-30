@@ -84,7 +84,7 @@ class DashboardMixin {
             cb.addEventListener('change', () => this.loadDashboard());
         });
 
-        document.getElementById('btn-refresh-dashboard')?.addEventListener('click', () => this.loadDashboard());
+        document.getElementById('btn-refresh-dashboard')?.addEventListener('click', () => this.loadDashboard({ force: true }));
 
         // USD -> EGP Daily Exchange Rate Controls
         this.fxStore = loadFxStore();
@@ -731,7 +731,7 @@ class DashboardMixin {
         return res;
     }
 
-    async loadDashboard() {
+    async loadDashboard({ force = false } = {}) {
         const dateFrom = document.getElementById('dashboard-date-from')?.value;
         const dateTo = document.getElementById('dashboard-date-to')?.value;
         const groupBy = document.getElementById('dashboard-group-by')?.value || 'date';
@@ -818,7 +818,24 @@ class DashboardMixin {
                 if (statusFilter !== 'all') {
                     rpcArgs.status_filter = statusFilter;
                 }
-                const { data: summaryRes, error: summaryErr } = await supabase.rpc('get_dashboard_summary', rpcArgs);
+                const dashCacheKey = JSON.stringify(rpcArgs);
+                if (force) this._dashSummaryCache?.delete(dashCacheKey);
+                const cachedDash = !force ? this._dashSummaryCache?.get(dashCacheKey) : null;
+                let summaryRes = null;
+                let summaryErr = null;
+                if (cachedDash && (Date.now() - cachedDash.ts) < 30000) {
+                    summaryRes = cachedDash.data;
+                } else {
+                    ({ data: summaryRes, error: summaryErr } = await supabase.rpc('get_dashboard_summary', rpcArgs));
+                    if (!summaryErr && summaryRes && summaryRes.kpis && Array.isArray(summaryRes.pivot)) {
+                        if (!this._dashSummaryCache) this._dashSummaryCache = new Map();
+                        if (this._dashSummaryCache.size > 16) {
+                            const oldestKey = this._dashSummaryCache.keys().next().value;
+                            if (oldestKey !== undefined) this._dashSummaryCache.delete(oldestKey);
+                        }
+                        this._dashSummaryCache.set(dashCacheKey, { ts: Date.now(), data: summaryRes });
+                    }
+                }
                 if (!summaryErr && summaryRes && summaryRes.kpis && Array.isArray(summaryRes.pivot)) {
                     rpcSucceeded = true;
                     summaryRpcData = summaryRes;
@@ -1599,7 +1616,7 @@ class DashboardMixin {
             }
 
             this.updateSidebarBadges();
-            this.loadMorningChecklist();
+            this.loadMorningChecklist({ force });
             this.markTabLoaded('dashboard');
             renderIcons(document.getElementById('view-dashboard'));
 
@@ -1608,10 +1625,10 @@ class DashboardMixin {
         }
     }
 
-    async loadMorningChecklist() {
+    async loadMorningChecklist({ force = false } = {}) {
         const container = document.getElementById('dashboard-morning-checklist');
         if (!container || typeof supabase.rpc !== 'function') return null;
-        void this.loadArChecklist();
+        void this.loadArChecklist({ force });
         try {
             const { data, error } = await supabase.rpc('get_operational_checklist');
             if (error || !data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -1671,7 +1688,7 @@ class DashboardMixin {
      * and the last automatic daily check. Loaded on their own, so a slow A/R never
      * holds up the rest of the checklist.
      */
-    async loadArChecklist() {
+    async loadArChecklist({ force = false } = {}) {
         const container = document.getElementById('dashboard-morning-checklist');
         const pills = ['ar_unposted', 'ar_daily_check']
             .map(a => container?.querySelector(`[data-checklist-action="${a}"]`))
@@ -1691,10 +1708,18 @@ class DashboardMixin {
         };
 
         let data;
-        try {
-            ({ data } = await supabase.ar.getPaymentsSummary());
-        } catch (_e) {
-            data = null;
+        const cachedAr = !force ? this._arSummaryCache : null;
+        if (cachedAr && (Date.now() - cachedAr.ts) < 180000) {
+            data = cachedAr.data;
+        } else {
+            try {
+                ({ data } = await supabase.ar.getPaymentsSummary());
+                if (data?.available && data.modules) {
+                    this._arSummaryCache = { ts: Date.now(), data };
+                }
+            } catch (_e) {
+                data = null;
+            }
         }
         if (!data?.available || !data.modules) {
             const why = data?.error || 'Finance A/R could not be reached.';

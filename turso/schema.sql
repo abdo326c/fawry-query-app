@@ -687,3 +687,217 @@ CREATE TABLE IF NOT EXISTS export_template_defaults (
   updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
   PRIMARY KEY (user_email, scope)
 );
+
+-- 22. Performance Indexes & O(1) Trigger-Maintained Live Summary Counters
+--     Eliminates full-table scans for Morning Checklist, sidebar badge, unfiltered
+--     transactions count/sum, student_master version checks, and Dashboard UG/PG split.
+CREATE INDEX IF NOT EXISTS idx_transactions_unmapped_item
+  ON transactions(item_name)
+  WHERE mapping IS NULL OR TRIM(mapping) = '';
+
+CREATE INDEX IF NOT EXISTS idx_transactions_dashboard_cover_v2
+  ON transactions(payment_date, bank, item_price, mapping, second_mapping, id_status, is_settled, erp_batch_number, student_level);
+
+CREATE TABLE IF NOT EXISTS transactions_live_stats (
+  id                      INTEGER PRIMARY KEY CHECK (id = 1),
+  total_count             INTEGER NOT NULL DEFAULT 0,
+  total_price_micros      INTEGER NOT NULL DEFAULT 0,
+  unresolved_count        INTEGER NOT NULL DEFAULT 0,
+  unresolved_price_micros INTEGER NOT NULL DEFAULT 0,
+  unmapped_count          INTEGER NOT NULL DEFAULT 0,
+  unsettled_count         INTEGER NOT NULL DEFAULT 0,
+  unsettled_price_micros  INTEGER NOT NULL DEFAULT 0,
+  erp_ready_count         INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO transactions_live_stats (id) VALUES (1);
+
+DROP TRIGGER IF EXISTS trg_tx_live_stats_ins;
+DROP TRIGGER IF EXISTS trg_tx_live_stats_del;
+DROP TRIGGER IF EXISTS trg_tx_live_stats_upd;
+
+CREATE TRIGGER IF NOT EXISTS trg_tx_live_stats_ins
+AFTER INSERT ON transactions
+BEGIN
+  UPDATE transactions_live_stats SET
+    total_count = total_count + 1,
+    total_price_micros = total_price_micros + CAST(ROUND(COALESCE(NEW.item_price, 0) * 1000000) AS INTEGER),
+    unresolved_count = unresolved_count + CASE WHEN COALESCE(NEW.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+      LOWER(COALESCE(NEW.mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+    ) THEN 1 ELSE 0 END,
+    unresolved_price_micros = unresolved_price_micros + CASE WHEN COALESCE(NEW.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+      LOWER(COALESCE(NEW.mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+    ) THEN CAST(ROUND(COALESCE(NEW.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END,
+    unmapped_count = unmapped_count + CASE WHEN NEW.mapping IS NULL OR TRIM(NEW.mapping) = '' THEN 1 ELSE 0 END,
+    unsettled_count = unsettled_count + CASE WHEN COALESCE(NEW.is_settled, 0) = 0 THEN 1 ELSE 0 END,
+    unsettled_price_micros = unsettled_price_micros + CASE WHEN COALESCE(NEW.is_settled, 0) = 0 THEN CAST(ROUND(COALESCE(NEW.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END,
+    erp_ready_count = erp_ready_count + CASE WHEN (COALESCE(NEW.id_status, '') IN ('Valid', 'Exempt') OR (
+      LOWER(COALESCE(NEW.mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+    )) AND (NEW.erp_batch_number IS NULL OR TRIM(NEW.erp_batch_number) = '') THEN 1 ELSE 0 END
+  WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_tx_live_stats_del
+AFTER DELETE ON transactions
+BEGIN
+  UPDATE transactions_live_stats SET
+    total_count = MAX(0, total_count - 1),
+    total_price_micros = total_price_micros - CAST(ROUND(COALESCE(OLD.item_price, 0) * 1000000) AS INTEGER),
+    unresolved_count = MAX(0, unresolved_count - CASE WHEN COALESCE(OLD.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+      LOWER(COALESCE(OLD.mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+    ) THEN 1 ELSE 0 END),
+    unresolved_price_micros = unresolved_price_micros - CASE WHEN COALESCE(OLD.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+      LOWER(COALESCE(OLD.mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+    ) THEN CAST(ROUND(COALESCE(OLD.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END,
+    unmapped_count = MAX(0, unmapped_count - CASE WHEN OLD.mapping IS NULL OR TRIM(OLD.mapping) = '' THEN 1 ELSE 0 END),
+    unsettled_count = MAX(0, unsettled_count - CASE WHEN COALESCE(OLD.is_settled, 0) = 0 THEN 1 ELSE 0 END),
+    unsettled_price_micros = unsettled_price_micros - CASE WHEN COALESCE(OLD.is_settled, 0) = 0 THEN CAST(ROUND(COALESCE(OLD.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END,
+    erp_ready_count = MAX(0, erp_ready_count - CASE WHEN (COALESCE(OLD.id_status, '') IN ('Valid', 'Exempt') OR (
+      LOWER(COALESCE(OLD.mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+      OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+    )) AND (OLD.erp_batch_number IS NULL OR TRIM(OLD.erp_batch_number) = '') THEN 1 ELSE 0 END)
+  WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_tx_live_stats_upd
+AFTER UPDATE OF item_price, id_status, mapping, second_mapping, is_settled, erp_batch_number ON transactions
+BEGIN
+  UPDATE transactions_live_stats SET
+    total_price_micros = total_price_micros
+      - CAST(ROUND(COALESCE(OLD.item_price, 0) * 1000000) AS INTEGER)
+      + CAST(ROUND(COALESCE(NEW.item_price, 0) * 1000000) AS INTEGER),
+    unresolved_count = MAX(0, unresolved_count
+      - CASE WHEN COALESCE(OLD.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+        LOWER(COALESCE(OLD.mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      ) THEN 1 ELSE 0 END
+      + CASE WHEN COALESCE(NEW.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+        LOWER(COALESCE(NEW.mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      ) THEN 1 ELSE 0 END),
+    unresolved_price_micros = unresolved_price_micros
+      - CASE WHEN COALESCE(OLD.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+        LOWER(COALESCE(OLD.mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      ) THEN CAST(ROUND(COALESCE(OLD.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END
+      + CASE WHEN COALESCE(NEW.id_status, '') NOT IN ('Valid', 'Exempt') AND NOT (
+        LOWER(COALESCE(NEW.mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      ) THEN CAST(ROUND(COALESCE(NEW.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END,
+    unmapped_count = MAX(0, unmapped_count
+      - CASE WHEN OLD.mapping IS NULL OR TRIM(OLD.mapping) = '' THEN 1 ELSE 0 END
+      + CASE WHEN NEW.mapping IS NULL OR TRIM(NEW.mapping) = '' THEN 1 ELSE 0 END),
+    unsettled_count = MAX(0, unsettled_count
+      - CASE WHEN COALESCE(OLD.is_settled, 0) = 0 THEN 1 ELSE 0 END
+      + CASE WHEN COALESCE(NEW.is_settled, 0) = 0 THEN 1 ELSE 0 END),
+    unsettled_price_micros = unsettled_price_micros
+      - CASE WHEN COALESCE(OLD.is_settled, 0) = 0 THEN CAST(ROUND(COALESCE(OLD.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END
+      + CASE WHEN COALESCE(NEW.is_settled, 0) = 0 THEN CAST(ROUND(COALESCE(NEW.item_price, 0) * 1000000) AS INTEGER) ELSE 0 END,
+    erp_ready_count = MAX(0, erp_ready_count
+      - CASE WHEN (COALESCE(OLD.id_status, '') IN ('Valid', 'Exempt') OR (
+        LOWER(COALESCE(OLD.mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(OLD.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(OLD.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      )) AND (OLD.erp_batch_number IS NULL OR TRIM(OLD.erp_batch_number) = '') THEN 1 ELSE 0 END
+      + CASE WHEN (COALESCE(NEW.id_status, '') IN ('Valid', 'Exempt') OR (
+        LOWER(COALESCE(NEW.mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'dip[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]dip[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'diploma[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]diploma[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshop[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshop[^a-z0-9_]*'
+        OR LOWER(COALESCE(NEW.second_mapping, '')) = 'workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB 'workshops[^a-z0-9_]*' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops' OR LOWER(COALESCE(NEW.second_mapping, '')) GLOB '*[^a-z0-9_]workshops[^a-z0-9_]*'
+      )) AND (NEW.erp_batch_number IS NULL OR TRIM(NEW.erp_batch_number) = '') THEN 1 ELSE 0 END)
+  WHERE id = 1;
+END;
+
+CREATE TABLE IF NOT EXISTS student_master_stats (
+  id        INTEGER PRIMARY KEY CHECK (id = 1),
+  row_count INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO student_master_stats (id, row_count) VALUES (1, 0);
+
+DROP TRIGGER IF EXISTS trg_student_master_stats_ins;
+DROP TRIGGER IF EXISTS trg_student_master_stats_del;
+
+CREATE TRIGGER IF NOT EXISTS trg_student_master_stats_ins
+AFTER INSERT ON student_master
+BEGIN
+  UPDATE student_master_stats SET row_count = row_count + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_student_master_stats_del
+AFTER DELETE ON student_master
+BEGIN
+  UPDATE student_master_stats SET row_count = MAX(0, row_count - 1) WHERE id = 1;
+END;

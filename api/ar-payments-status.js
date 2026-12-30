@@ -4,11 +4,13 @@
 // Forwarded with a short-lived bridge token; A/R decides what the user may see.
 import { getDb, readJsonBody, sendJson } from './_lib/db.js';
 import { createBridgeToken, getAuthUser } from './_lib/auth.js';
+import { getCached, setCached } from './_lib/cache.js';
 import { roleLevel } from './_lib/rbac.js';
 
 export const BRIDGE_STATUS_PURPOSE = 'fawry-bridge-status';
 export const MAX_STATUS_REFS = 200;
 const UPSTREAM_TIMEOUT_MS = 8000;
+const AR_SUMMARY_CACHE_TTL_MS = 90000;
 
 function arBaseUrl() {
   return String(process.env.AR_API_URL || process.env.AR_APP_URL || 'https://finance-a-r.vercel.app')
@@ -45,6 +47,7 @@ export default async function handler(req, res) {
   const body = await readJsonBody(req).catch(() => ({}));
   const action = String(body?.action || '').trim();
   let request;
+  let summaryCacheKey = null;
   if (action === 'posting-status') {
     const fawryRefs = cleanRefs(body?.fawry_refs);
     const bmRefs = cleanRefs(body?.bm_refs);
@@ -58,6 +61,9 @@ export default async function handler(req, res) {
       body: JSON.stringify({ fawry_refs: fawryRefs, bm_refs: bmRefs })
     };
   } else if (action === 'summary') {
+    summaryCacheKey = `ar-summary:${user.email}:${user.ar_role || ''}:${user.pg_role || ''}:${user.ug_role || ''}`;
+    const cachedSummary = getCached(summaryCacheKey);
+    if (cachedSummary) return sendJson(res, 200, cachedSummary);
     request = { url: `${arBaseUrl()}/api/payments-status/summary`, method: 'GET' };
   } else {
     return sendJson(res, 400, { error: 'Unknown action.' });
@@ -91,7 +97,9 @@ export default async function handler(req, res) {
         error: detail || `Finance A/R returned HTTP ${upstream.status}.`
       });
     }
-    return sendJson(res, 200, { available: true, ...(await upstream.json()) });
+    const payload = { available: true, ...(await upstream.json()) };
+    if (summaryCacheKey) setCached(summaryCacheKey, payload, AR_SUMMARY_CACHE_TTL_MS);
+    return sendJson(res, 200, payload);
   } catch (err) {
     const isAbort = err?.name === 'AbortError';
     return sendJson(res, 200, {

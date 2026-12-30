@@ -5,6 +5,7 @@
 //   { action: 'undo-preview' | 'undo', import_id, ar_posted? }  admin
 import { getDb, readJsonBody, sendJson, sendServerError } from './_lib/db.js';
 import { getAuthUser } from './_lib/auth.js';
+import { invalidateReadCache } from './_lib/cache.js';
 import { hasMinRole } from './_lib/rbac.js';
 import { recordApiWrite } from './_lib/write-log.js';
 import { getBmImportContext, listBmImports, previewBmUndo, saveBmImport, undoBmImport } from './_lib/bm-imports.js';
@@ -37,10 +38,12 @@ export default async function handler(req, res) {
       recordApiWrite(db, req, user, { table: 'foreign_transactions', operation, rowCount, filters: { import_id: importId } });
     if (action === 'save') {
       const out = await saveBmImport(db, user, body);
+      invalidateReadCache();
       await log('bm_import', out.added + out.updated, out.import_id);
       return sendJson(res, 200, out);
     }
     const out = await undoBmImport(db, user, body);
+    invalidateReadCache();
     await log('bm_import_undo', out.delete_count + out.restore_count, String(body.import_id));
     return sendJson(res, 200, out);
   } catch (err) {

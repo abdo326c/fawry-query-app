@@ -294,7 +294,7 @@ export function buildMappingLookup(mappings) {
  * @param {string} [orderByCol] a unique, stable column to page by
  * @param {{pageSize?:number, onProgress?:(loaded:number)=>void}} [opts]
  */
-export async function fetchAll(table, selectCols = '*', queryFn = null, orderByCol = 'id', { pageSize = (supabase?.isTurso ? 4000 : PAGE_SIZE), onProgress = null } = {}) {
+export async function fetchAll(table, selectCols = '*', queryFn = null, orderByCol = 'id', { pageSize = (supabase?.isTurso ? 5000 : PAGE_SIZE), onProgress = null } = {}) {
     const isTimeoutError = (err) => {
         const msg = String(err?.message || err?.details || err || '').toLowerCase();
         return err?.code === '57014' || msg.includes('statement timeout') || msg.includes('canceling statement');
@@ -336,7 +336,8 @@ export async function fetchAll(table, selectCols = '*', queryFn = null, orderByC
     const canKeyset = sampleCursor !== undefined && sampleCursor !== null && typeof probeQuery?.gt === 'function';
 
     if (canKeyset) {
-        const canParallelKeyset = typeof supabase.rpc === 'function'
+        const canParallelKeyset = !queryFn
+            && typeof supabase.rpc === 'function'
             && typeof probeQuery?.gte === 'function'
             && typeof probeQuery?.lte === 'function';
 
@@ -352,7 +353,7 @@ export async function fetchAll(table, selectCols = '*', queryFn = null, orderByC
                     if (bounds.length === 0) return allData;
                     const numericCursor = typeof sampleCursor === 'number' && Number.isFinite(sampleCursor);
                     const coerceBound = (val) => (numericCursor ? Number(val) : val);
-                    const PARALLEL_CHUNKS = 4;
+                    const CONCURRENCY = Math.min(6, bounds.length);
                     let loadedCount = allData.length;
 
                     const fetchBoundRange = async (bound) => {
@@ -386,19 +387,23 @@ export async function fetchAll(table, selectCols = '*', queryFn = null, orderByC
                         return bucketRows;
                     };
 
-                    // Collect bucket rows separately and only append them once EVERY bucket has
-                    // succeeded. Appending as we go meant that a failure in a later bucket fell
-                    // through to the sequential fallback below, which re-read the same rows and
-                    // returned them twice.
-                    const parallelRows = [];
-                    for (let i = 0; i < bounds.length; i += PARALLEL_CHUNKS) {
-                        const slice = bounds.slice(i, i + PARALLEL_CHUNKS);
-                        const chunkResults = await Promise.all(slice.map(b => fetchBoundRange(b)));
-                        for (const chunkRows of chunkResults) {
-                            for (let j = 0; j < chunkRows.length; j++) parallelRows.push(chunkRows[j]);
+                    // Collect bucket rows into indexed slots via a sliding worker pool and only
+                    // append once EVERY bucket has succeeded (zero duplicates on fallback, no
+                    // wave-end straggler stalls, exact chunk ordering preserved).
+                    const resultsByIdx = new Array(bounds.length);
+                    let nextIdx = 0;
+                    const worker = async () => {
+                        while (true) {
+                            const idx = nextIdx++;
+                            if (idx >= bounds.length) return;
+                            resultsByIdx[idx] = await fetchBoundRange(bounds[idx]);
                         }
+                    };
+                    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+                    for (let i = 0; i < resultsByIdx.length; i++) {
+                        const chunkRows = resultsByIdx[i];
+                        for (let j = 0; j < chunkRows.length; j++) allData.push(chunkRows[j]);
                     }
-                    for (let j = 0; j < parallelRows.length; j++) allData.push(parallelRows[j]);
                     return allData;
                 }
             } catch (_rpcErr) {

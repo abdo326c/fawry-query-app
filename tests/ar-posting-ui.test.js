@@ -114,7 +114,7 @@ test('morning checklist shows A/R unposted counts and the daily check gaps', asy
 
 test('morning checklist A/R pills say offline when A/R cannot be reached, and hide without A/R access', async () => {
     ar.getPaymentsSummary.mockResolvedValue({ data: { available: false, error: 'Finance A/R is unavailable.' }, error: null });
-    await app.loadArChecklist();
+    await app.loadArChecklist({ force: true });
     expect(document.getElementById('checklist-ar-unposted-val').textContent).toBe('A/R offline');
 
     app.currentUser = { email: 'x@nu.edu.eg', ar_role: 'none' };
