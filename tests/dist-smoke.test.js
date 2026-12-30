@@ -54,6 +54,10 @@ describe('Production dist/ Bundle, Governance & Disaster Recovery Smoke Tests', 
       'payment-links-ui.js',
       'students-ui.js',
       'mappings-fixes-ui.js',
+      'export-templates.js',
+      'export-templates-ui.js',
+      'ar-integration-ui.js',
+      'tx-bulk-history-ui.js',
       'manifest.json'
     ]) {
       expect(fs.existsSync(path.join(distDir, critical)), `Missing critical dist/${critical}`).toBe(true);

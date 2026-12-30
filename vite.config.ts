@@ -98,6 +98,12 @@ export default defineConfig({
           if (id.endsWith('/export-templates-ui.js') || id.endsWith('\\export-templates-ui.js')) {
             return 'feature-export-templates';
           }
+          if (id.endsWith('/ar-integration-ui.js') || id.endsWith('\\ar-integration-ui.js')) {
+            return 'feature-ar-integration';
+          }
+          if (id.endsWith('/tx-bulk-history-ui.js') || id.endsWith('\\tx-bulk-history-ui.js')) {
+            return 'feature-tx-bulk-history';
+          }
         }
       }
     }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fawry-app-cache-v76';
+const CACHE_NAME = 'fawry-app-cache-v77';
 const urlsToCache = [
   './',
   './index.html',
@@ -29,6 +29,10 @@ const urlsToCache = [
   './program-catalog.js',
   './program-catalog-data.js',
   './mappings-fixes-ui.js',
+  './export-templates.js',
+  './export-templates-ui.js',
+  './ar-integration-ui.js',
+  './tx-bulk-history-ui.js',
   './ui-chrome.js?v=1.0.0',
   './rules.js',
   './csv-processor.js',

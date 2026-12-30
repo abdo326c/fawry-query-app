@@ -58,7 +58,7 @@
     "jszip": "3.10.1",
     "lucide": "0.294.0",
     "nodemailer": "^10.6.3",
-    "papaparse": "5.4.1",
+    "papaparse": "5.7.2",
     "pdfjs-dist": "4.10.38",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
