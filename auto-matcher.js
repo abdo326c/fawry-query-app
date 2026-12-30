@@ -15,7 +15,7 @@ import {
     buildStudentLookupIndex,
     matchTransactionToStudent
 } from './rules.js';
-import { ensureXlsx, renderIcons, setButtonProgress, clearButtonProgress, Toast } from './app-utils.js';
+import { ensureXlsx, renderIcons, parseMultiSearchQuery, setButtonProgress, clearButtonProgress, Toast } from './app-utils.js';
 
 class AutoMatcherMixin {
     async handleTargetedMatcherImport(file) {
@@ -395,23 +395,34 @@ class AutoMatcherMixin {
                 }
             }
 
-            // Unified client-side search across Ref, Current ID, Status, Item, Mapping, Proposed Student ID/Name, and Match Reason
+            // Unified client-side search (supports single term or multi-value comma/newline paste)
             if (search) {
-                const haystacks = [
-                    proposal.original_ref,
-                    proposal.original_student_id,
-                    proposal.customer_email,
-                    proposal.customer_national_id,
-                    proposal.original_status,
-                    proposal.original_item,
-                    proposal.original_mapping,
-                    proposal.original_second_mapping,
-                    proposal.proposedStudent?.student_id,
-                    proposal.proposedStudent?.full_name,
-                    proposal.matchReason
-                ];
-                const matchedSearch = haystacks.some(val => val && String(val).toLowerCase().includes(search));
-                if (!matchedSearch) return false;
+                const parsed = parseMultiSearchQuery(search);
+                if (parsed.isMultiIdList) {
+                    const ref = String(proposal.original_ref || '').trim().toLowerCase();
+                    const curSid = String(proposal.original_student_id || '').trim().toLowerCase();
+                    const propSid = String(proposal.proposedStudent?.student_id || '').trim().toLowerCase();
+                    if (!parsed.tokenSet.has(ref) && !parsed.tokenSet.has(curSid) && !parsed.tokenSet.has(propSid)) {
+                        return false;
+                    }
+                } else {
+                    const haystacks = [
+                        proposal.original_ref,
+                        proposal.original_student_id,
+                        proposal.customer_email,
+                        proposal.customer_national_id,
+                        proposal.original_status,
+                        proposal.original_item,
+                        proposal.original_mapping,
+                        proposal.original_second_mapping,
+                        proposal.proposedStudent?.student_id,
+                        proposal.proposedStudent?.full_name,
+                        proposal.matchReason
+                    ].map(v => v ? String(v).toLowerCase() : '').filter(Boolean);
+                    const terms = parsed.tokens.length >= 2 ? parsed.tokens : [search];
+                    const matchedSearch = terms.some(t => haystacks.some(h => h.includes(t)));
+                    if (!matchedSearch) return false;
+                }
             }
 
             return true;

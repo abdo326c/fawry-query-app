@@ -7,7 +7,7 @@ import {
     writeCompressedExcel
 } from './rules.js';
 import { downloadExportFile } from './export-templates.js';
-import { renderIcons, ensureXlsx, formatMoney, Toast } from './app-utils.js';
+import { renderIcons, ensureXlsx, formatMoney, parseMultiSearchQuery, attachMultiPasteHandler, Toast } from './app-utils.js';
 
 class PaymentLinksUiMixin {
     // ==========================================
@@ -61,6 +61,12 @@ class PaymentLinksUiMixin {
 
         let linksSearchTimeout;
         const searchInput = document.getElementById('links-search');
+        attachMultiPasteHandler(searchInput, (normalized) => {
+            clearTimeout(linksSearchTimeout);
+            this.paymentLinksSearch = normalized.trim().toLowerCase();
+            this.paymentLinksPage = 1;
+            this.loadPaymentLinks();
+        });
         searchInput?.addEventListener('input', (e) => {
             clearTimeout(linksSearchTimeout);
             linksSearchTimeout = setTimeout(() => {
@@ -487,7 +493,6 @@ class PaymentLinksUiMixin {
 
             const now = new Date();
             const search = (this.paymentLinksSearch || '').trim().toLowerCase();
-            const searchNum = search.replace(/,/g, '');
             const statusFilter = this.paymentLinksStatusFilter || 'all';
             const sortMode = this.paymentLinksSort || 'created_desc';
 
@@ -508,11 +513,16 @@ class PaymentLinksUiMixin {
                 if (statusFilter === 'missing_invoice' && link.invoice_number && String(link.invoice_number).trim()) return false;
 
                 if (search) {
+                    const parsed = parseMultiSearchQuery(search);
                     const name = String(link.name || '').toLowerCase();
                     const inv = String(link.invoice_number || '').toLowerCase();
                     const url = String(link.invoice_link || '').toLowerCase();
                     const amtStr = link.amount != null ? String(link.amount) : '';
-                    const match = name.includes(search) || inv.includes(search) || url.includes(search) || (searchNum && amtStr.includes(searchNum));
+                    const terms = parsed.tokens.length >= 2 ? parsed.tokens : [search];
+                    const match = terms.some(t => {
+                        const tNum = t.replace(/,/g, '');
+                        return name.includes(t) || inv.includes(t) || url.includes(t) || (tNum && amtStr.includes(tNum));
+                    });
                     if (!match) return false;
                 }
                 return true;

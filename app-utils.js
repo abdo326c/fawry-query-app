@@ -456,6 +456,97 @@ export function deleteFilterPreset(presets, id) {
     return presets.filter(p => p.id !== id);
 }
 
+/**
+ * Parses a single search term or pasted comma/semicolon/tab/newline list.
+ */
+export function parseMultiSearchQuery(raw) {
+    const trimmed = String(raw || '').trim();
+    const lower = trimmed.toLowerCase();
+    const tokens = trimmed
+        ? trimmed.split(/[\r\n\t,;]+/).map(t => t.trim().toLowerCase()).filter(Boolean)
+        : [];
+    const isMultiIdList = tokens.length >= 2 && tokens.every(t => /^[a-z0-9_-]{3,40}$/.test(t));
+    return { raw: trimmed, lower, tokens, isMultiIdList, tokenSet: new Set(tokens) };
+}
+
+/**
+ * Normalizes multi-line Excel/TSV pastes into comma-separated lists inside a search input.
+ */
+export function attachMultiPasteHandler(inputEl, onApply) {
+    if (!inputEl || inputEl.dataset?.multiPasteBound === '1') return;
+    if (inputEl.dataset) inputEl.dataset.multiPasteBound = '1';
+    inputEl.addEventListener('paste', (e) => {
+        const pasted = e.clipboardData?.getData('text');
+        if (pasted && /[\r\n\t]/.test(pasted)) {
+            e.preventDefault();
+            const normalized = pasted
+                .split(/[\r\n\t,;]+/)
+                .map(s => s.trim())
+                .filter(Boolean)
+                .join(', ');
+            inputEl.value = normalized;
+            if (typeof onApply === 'function') onApply(normalized);
+        }
+    });
+}
+
+/**
+ * Builds a clean, Email/WhatsApp-ready follow-up summary for a Fawry or Banque Misr transaction.
+ */
+export function buildFollowUpMessage(tx, { type = 'fawry', conflictMessage = '' } = {}) {
+    if (!tx) return '';
+    const ref = String(tx.reference_number || '-').trim();
+    const dateVal = String(tx.value_date || tx.payment_date || tx.transaction_date || '-').slice(0, 10);
+    const isBm = type === 'bm';
+    const currency = isBm ? String(tx.currency || 'USD').toUpperCase() : 'EGP';
+    const amount = formatMoney(tx.amount ?? tx.item_price);
+    const sid = String(tx.student_id || '').trim() || 'Missing';
+    const label = isBm ? 'Name on Slip' : 'Item';
+    const detail = isBm
+        ? String(tx.extracted_name || tx.description || '-').trim()
+        : String(tx.item_name || '-').trim();
+    const status = String(tx.id_status || 'Missing ID').trim();
+    const lines = [
+        `Payment Follow-Up (${isBm ? 'Banque Misr' : 'Fawry'})`,
+        `Ref #: ${ref}`,
+        `Date: ${dateVal}`,
+        `Amount: ${currency} ${amount}`,
+        `Student ID: ${sid}`,
+        `${label}: ${detail}`,
+        `Issue: ${conflictMessage || status}`
+    ];
+    return lines.join('\n');
+}
+
+function pinnedPresetKey(storageKey, userEmail) {
+    return `${storageKey}:pinned:${String(userEmail || 'default').trim().toLowerCase()}`;
+}
+
+/** Reads the per-user pinned default saved-view ID from localStorage. */
+export function getPinnedPresetId(storageKey, userEmail) {
+    if (!storageKey) return '';
+    try {
+        if (typeof localStorage === 'undefined') return '';
+        return localStorage.getItem(pinnedPresetKey(storageKey, userEmail)) || '';
+    } catch (_e) {
+        return '';
+    }
+}
+
+/** Saves or clears the per-user pinned default saved-view ID in localStorage. */
+export function setPinnedPresetId(storageKey, userEmail, presetId) {
+    if (!storageKey) return false;
+    try {
+        if (typeof localStorage === 'undefined') return false;
+        const key = pinnedPresetKey(storageKey, userEmail);
+        if (presetId) localStorage.setItem(key, String(presetId));
+        else localStorage.removeItem(key);
+        return true;
+    } catch (_e) {
+        return false;
+    }
+}
+
 const IDB_CACHE_DB = 'spdb-local-cache-v1';
 const IDB_CACHE_STORE = 'kv';
 

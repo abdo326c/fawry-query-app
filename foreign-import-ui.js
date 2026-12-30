@@ -184,7 +184,7 @@ class ForeignImportMixin {
             const historyRows = (Array.isArray(context.history) && context.history.length > 0)
                 ? context.history
                 : (this.foreignTransactions || []);
-            const historyGuard = applyHistoryConsistencyGuard(matched, historyRows);
+            const historyGuard = applyHistoryConsistencyGuard(matched, historyRows, this.studentMasterByIdMap);
             const incoming = historyGuard.rows;
 
             const closedMonths = new Set(context.closed_months || []);

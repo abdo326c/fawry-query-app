@@ -175,7 +175,7 @@
                     // Ctrl+Enter submits the active edit modal
                     const modalSubmitMap = [
                         ['modal-fix', e.shiftKey ? 'btn-save-fix-next' : 'btn-save-fix'],
-                        ['modal-foreign-fix', 'btn-save-foreign-fix'],
+                        ['modal-foreign-fix', e.shiftKey ? 'btn-save-foreign-fix-next' : 'btn-save-foreign-fix'],
                         ['modal-mapping', 'btn-save-mapping'],
                         ['modal-student', 'btn-save-student'],
                         ['modal-link', 'btn-save-link']

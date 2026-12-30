@@ -226,15 +226,113 @@ function formatConflictList(conflicts) {
     }).join('; ');
 }
 
+const isArabicScript = (s) => /[\u0600-\u06FF]/.test(String(s || ''));
+const COMPANY_NAME_TOKEN_RE = /\b(ltd|llc|inc|corp|company|co|ag|gmbh|foundation|bank)\b/i;
+
+function splitScriptTokens(str, script) {
+    const norm = normalizePersonName(str || '');
+    if (!norm) return [];
+    const tokens = norm.split(' ').filter(t => t.length >= 2 && !/^\d+$/.test(t));
+    if (script === 'ar') {
+        return tokens.filter(t => isArabicScript(t)).map(stripAlPrefix);
+    }
+    return tokens.filter(t => /[a-z]/.test(t) && !isArabicScript(t));
+}
+
+function isWithinEditDistanceOne(a, b) {
+    if (a === b) return true;
+    const la = a.length;
+    const lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < la && j < lb) {
+        if (a[i] === b[j]) {
+            i++;
+            j++;
+        } else {
+            if (++edits > 1) return false;
+            if (la > lb) i++;
+            else if (lb > la) j++;
+            else { i++; j++; }
+        }
+    }
+    if (i < la || j < lb) edits++;
+    return edits <= 1;
+}
+
+function tokensOverlap(slipTokens, dirTokens) {
+    const dirSet = new Set(dirTokens);
+    for (const st of slipTokens) {
+        if (dirSet.has(st)) return true;
+        if (dirTokens.some(dt =>
+            (dt.length >= 4 && st.length >= 4 && (dt.startsWith(st) || st.startsWith(dt))) ||
+            (dt.length >= 5 && st.length >= 5 && /[a-z]/.test(st) && /[a-z]/.test(dt) && isWithinEditDistanceOne(st, dt))
+        )) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
- * Guards a batch of matched BM deposits against historical name ↔ Student ID conflicts:
+ * Teller typo check: compares the name written on the bank slip against the Student Directory
+ * record for the assigned Student ID (same-script only, skipping manual fixes, SWIFT transfers,
+ * and company/corporate payers).
+ */
+export function checkDepositDirectoryNameMatch(deposit, studentRecord) {
+    if (!deposit || deposit.id_status !== 'Valid' || !deposit.student_id || !studentRecord) {
+        return { status: 'unchecked', directoryName: '' };
+    }
+    if (deposit.match_source === 'manual' || deposit.deposit_method === 'SWIFT Transfer') {
+        return { status: 'unchecked', directoryName: '' };
+    }
+    const rawName = getRowStudentNameForHistory(deposit);
+    if (!rawName || COMPANY_NAME_TOKEN_RE.test(rawName)) {
+        return { status: 'unchecked', directoryName: '' };
+    }
+    const directoryName = String(studentRecord.full_name || studentRecord.arabic_name || '').trim();
+
+    const slipAr = splitScriptTokens(rawName, 'ar');
+    const slipEn = splitScriptTokens(rawName, 'en');
+    const dirAr = [
+        ...splitScriptTokens(studentRecord.arabic_name, 'ar'),
+        ...splitScriptTokens(studentRecord.guardian_name, 'ar')
+    ];
+    const dirEn = [
+        ...splitScriptTokens(studentRecord.full_name, 'en'),
+        ...splitScriptTokens(studentRecord.guardian_name, 'en')
+    ];
+
+    const canCompareAr = slipAr.length >= 2 && dirAr.length >= 2;
+    const canCompareEn = slipEn.length >= 2 && dirEn.length >= 2;
+    if (!canCompareAr && !canCompareEn) {
+        return { status: 'unchecked', directoryName };
+    }
+
+    if ((canCompareAr && tokensOverlap(slipAr, dirAr)) || (canCompareEn && tokensOverlap(slipEn, dirEn))) {
+        return { status: 'match', directoryName };
+    }
+
+    return {
+        status: 'mismatch',
+        directoryName,
+        slipName: rawName,
+        message: `Teller typo check: ID ${deposit.student_id} belongs to "${directoryName}", which does not match "${rawName}" on the slip.`
+    };
+}
+
+/**
+ * Guards a batch of matched BM deposits against historical name ↔ Student ID conflicts
+ * and (optionally, when studentByIdMap is supplied) teller-typo mismatches against the Student Directory:
  *  - First-time names pass cleanly.
  *  - Consistent repeat names are marked 'consistent'.
  *  - Conflicting automatic Student Directory guesses ('name_match') are held back to 'Missing ID'
  *    so a wrong guess is never silently saved.
  *  - Conflicting 'statement_id' / 'manual' rows keep their ID and emit a prominent warning.
  */
-export function applyHistoryConsistencyGuard(deposits, historyRows) {
+export function applyHistoryConsistencyGuard(deposits, historyRows, studentByIdMap = null) {
     const historyIndex = buildHistoricalNameIndex(historyRows || []);
     const byRef = new Map();
     const warnings = [];
@@ -243,62 +341,77 @@ export function applyHistoryConsistencyGuard(deposits, historyRows) {
         consistentCount: 0,
         firstTimeCount: 0,
         conflictCount: 0,
-        heldBackCount: 0
+        heldBackCount: 0,
+        directoryMismatchCount: 0
     };
 
     const rows = (deposits || []).map(dep => {
         const ref = String(dep?.reference_number || '').trim();
         const res = checkDepositHistoryConsistency(dep, historyIndex, deposits);
+        let nextRow = dep;
+
         if (res.status === 'consistent') {
             summary.consistentCount++;
             byRef.set(ref, { ...res, heldBack: false, message: '' });
-            return dep;
-        }
-        if (res.status === 'first_time') {
+        } else if (res.status === 'first_time') {
             summary.firstTimeCount++;
             byRef.set(ref, { ...res, heldBack: false, message: '' });
-            return dep;
-        }
-        if (res.status !== 'conflict') {
+        } else if (res.status !== 'conflict') {
             byRef.set(ref, { ...res, heldBack: false, message: '' });
-            return dep;
+        } else {
+            const rawName = getRowStudentNameForHistory(dep) || 'this student';
+            const conflictSummary = formatConflictList(res.conflicts);
+
+            if (dep.match_source === 'name_match') {
+                summary.heldBackCount++;
+                const candidateId = String(dep.student_id || '').trim();
+                const candidateName = String(dep.matched_student_name || '').trim();
+                const message = `Auto-match held back: "${rawName}" matched directory ID ${candidateId}, but prior BM deposit(s) used ${conflictSummary}. Verify and assign manually.`;
+                warnings.push(`${ref}: ${message}`);
+                byRef.set(ref, {
+                    ...res,
+                    heldBack: true,
+                    heldBackCandidateId: candidateId,
+                    heldBackCandidateName: candidateName,
+                    message
+                });
+                nextRow = {
+                    ...dep,
+                    student_id: '',
+                    student_level: null,
+                    matched_student_name: '',
+                    id_status: 'Missing ID',
+                    match_source: 'unmatched'
+                };
+            } else {
+                summary.conflictCount++;
+                const currentId = String(dep.student_id || '').trim();
+                const message = `History conflict: "${rawName}" has ID ${currentId} here, but prior BM deposit(s) used ${conflictSummary}. Double-check before saving.`;
+                warnings.push(`${ref}: ${message}`);
+                byRef.set(ref, { ...res, heldBack: false, message });
+            }
         }
 
-        const rawName = getRowStudentNameForHistory(dep) || 'this student';
-        const conflictSummary = formatConflictList(res.conflicts);
-
-        if (dep.match_source === 'name_match') {
-            summary.heldBackCount++;
-            const candidateId = String(dep.student_id || '').trim();
-            const candidateName = String(dep.matched_student_name || '').trim();
-            const message = `Auto-match held back: "${rawName}" matched directory ID ${candidateId}, but prior BM deposit(s) used ${conflictSummary}. Verify and assign manually.`;
-            warnings.push(`${ref}: ${message}`);
-            byRef.set(ref, {
-                ...res,
-                heldBack: true,
-                heldBackCandidateId: candidateId,
-                heldBackCandidateName: candidateName,
-                message
-            });
-            return {
-                ...dep,
-                student_id: '',
-                student_level: null,
-                matched_student_name: '',
-                id_status: 'Missing ID',
-                match_source: 'unmatched'
-            };
+        if (studentByIdMap instanceof Map && nextRow?.id_status === 'Valid' && nextRow?.student_id) {
+            const dirCheck = checkDepositDirectoryNameMatch(nextRow, studentByIdMap.get(String(nextRow.student_id).trim()));
+            if (dirCheck.status === 'mismatch') {
+                summary.directoryMismatchCount++;
+                warnings.push(`${ref}: ${dirCheck.message}`);
+                const existing = byRef.get(ref) || { status: 'unchecked', sameIdCount: 0, conflicts: [], heldBack: false, message: '' };
+                const combinedMessage = existing.message ? `${existing.message} ${dirCheck.message}` : dirCheck.message;
+                byRef.set(ref, {
+                    ...existing,
+                    status: 'conflict',
+                    directoryMismatch: dirCheck,
+                    message: combinedMessage
+                });
+            }
         }
 
-        summary.conflictCount++;
-        const currentId = String(dep.student_id || '').trim();
-        const message = `History conflict: "${rawName}" has ID ${currentId} here, but prior BM deposit(s) used ${conflictSummary}. Double-check before saving.`;
-        warnings.push(`${ref}: ${message}`);
-        byRef.set(ref, { ...res, heldBack: false, message });
-        return dep;
+        return nextRow;
     });
 
-    if (summary.conflictCount === 0 && summary.heldBackCount === 0 && (summary.consistentCount + summary.firstTimeCount) > 0) {
+    if (summary.conflictCount === 0 && summary.heldBackCount === 0 && summary.directoryMismatchCount === 0 && (summary.consistentCount + summary.firstTimeCount) > 0) {
         const parts = [];
         if (summary.consistentCount > 0) {
             parts.push(`${summary.consistentCount} matched prior BM deposit(s) with the same Student ID`);

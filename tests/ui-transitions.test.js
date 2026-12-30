@@ -2,7 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { setButtonProgress, clearButtonProgress } from '../app-utils.js';
+import {
+  setButtonProgress,
+  clearButtonProgress,
+  parseMultiSearchQuery,
+  buildFollowUpMessage,
+  getPinnedPresetId,
+  setPinnedPresetId
+} from '../app-utils.js';
 
 const uiChromeSrc = fs.readFileSync(path.resolve(__dirname, '..', 'ui-chrome.js'), 'utf8');
 
@@ -90,5 +97,32 @@ describe('High-Craft UI Transitions (Pack 1 & Pack 2)', () => {
     expect(tbody.classList.contains('skeleton-handoff-rows')).toBe(true);
     vi.advanceTimersByTime(400);
     expect(tbody.classList.contains('skeleton-handoff-rows')).toBe(false);
+  });
+
+  test('parseMultiSearchQuery, buildFollowUpMessage, and per-user pinned preset helpers work properly', () => {
+    const multi = parseMultiSearchQuery('231002395\nFJB2636171446266, 241002692');
+    expect(multi.isMultiIdList).toBe(true);
+    expect([...multi.tokenSet]).toEqual(['231002395', 'fjb2636171446266', '241002692']);
+
+    const names = parseMultiSearchQuery('رزينة خالد, لوجين طارق');
+    expect(names.isMultiIdList).toBe(false);
+    expect(names.tokens).toEqual(['رزينة خالد', 'لوجين طارق']);
+
+    const msg = buildFollowUpMessage(
+      { reference_number: 'FJB123', value_date: '2026-12-20', amount: 1500, currency: 'USD', student_id: '', extracted_name: 'Test Student', id_status: 'Missing ID' },
+      { type: 'bm', conflictMessage: 'History conflict with 231000001' }
+    );
+    expect(msg).toContain('Banque Misr');
+    expect(msg).toContain('FJB123');
+    expect(msg).toContain('USD 1,500.00');
+    expect(msg).toContain('Student ID: Missing');
+    expect(msg).toContain('History conflict with 231000001');
+
+    setPinnedPresetId('spdb-tx-filter-presets-v1', 'a@nu.edu.eg', 'p1');
+    setPinnedPresetId('spdb-tx-filter-presets-v1', 'b@nu.edu.eg', 'p2');
+    expect(getPinnedPresetId('spdb-tx-filter-presets-v1', 'a@nu.edu.eg')).toBe('p1');
+    expect(getPinnedPresetId('spdb-tx-filter-presets-v1', 'b@nu.edu.eg')).toBe('p2');
+    setPinnedPresetId('spdb-tx-filter-presets-v1', 'a@nu.edu.eg', '');
+    expect(getPinnedPresetId('spdb-tx-filter-presets-v1', 'a@nu.edu.eg')).toBe('');
   });
 });

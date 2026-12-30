@@ -683,6 +683,7 @@
                             <div id="tx-saved-presets-pills" style="display: inline-flex; align-items: center; gap: 0.25rem; flex-wrap: wrap;"></div>
                             <input type="text" id="tx-preset-name-input" class="input-text" placeholder="Save view as..." style="width: 132px;">
                             <button type="button" class="btn btn-outline btn-sm" id="btn-save-tx-preset" title="Save current filters as a view"><i data-lucide="bookmark-plus"></i> Save</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="btn-pin-tx-preset" disabled title="Pin selected view as your default when opening Transactions" style="width: 26px; padding: 0; justify-content: center;"><i data-lucide="pin"></i></button>
                             <button type="button" class="btn btn-ghost btn-sm" id="btn-delete-tx-preset" disabled title="Delete selected saved view" style="width: 26px; padding: 0; justify-content: center; color: var(--danger);"><i data-lucide="trash-2"></i></button>
                         </div>
                     </div>
@@ -907,6 +908,7 @@
                             <button type="button" class="btn btn-outline btn-sm" data-foreign-quick-filter="error_id">Error ID</button>
                             <button type="button" class="btn btn-outline btn-sm" data-foreign-quick-filter="valid_id">Valid ID</button>
                             <button type="button" class="btn btn-outline btn-sm" data-foreign-quick-filter="name_match">Matched by Name</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-foreign-quick-filter="conflicts" id="btn-foreign-filter-conflicts">Conflicts <span id="foreign-conflicts-badge" class="nav-badge hidden" style="margin-left: 0.3rem;">0</span></button>
                         </div>
                         <div style="font-size: 0.75rem; color: var(--text-muted);">
                             <span id="foreign-stat-account-badge">Bank: NuMisrUsd5 · Click any row for details or Fix icon to edit Student ID</span>
@@ -1070,6 +1072,9 @@
                         </div>
                         <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 0.5rem;">
                             <button type="button" class="btn btn-outline" data-close-modal="modal-foreign-fix">Cancel</button>
+                            <button type="button" class="btn btn-secondary" id="btn-save-foreign-fix-next" title="Save and open the next BM deposit needing review (Ctrl+Shift+Enter)">
+                                <i data-lucide="skip-forward"></i> Save &amp; Next Issue
+                            </button>
                             <button type="button" class="btn btn-primary" id="btn-save-foreign-fix">
                                 <i data-lucide="check"></i> Save Student Match
                             </button>
@@ -1978,6 +1983,7 @@
                                     <div id="erp-saved-presets-pills" style="display: inline-flex; align-items: center; gap: 0.25rem; flex-wrap: wrap;"></div>
                                     <input type="text" id="erp-preset-name-input" class="input-text" placeholder="Save view as..." style="width: 132px;">
                                     <button type="button" class="btn btn-outline btn-sm" id="btn-save-erp-preset" title="Save current ERP filters as a view"><i data-lucide="bookmark-plus"></i> Save</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" id="btn-pin-erp-preset" disabled title="Pin selected view as your default when opening ERP Export" style="width: 26px; padding: 0; justify-content: center;"><i data-lucide="pin"></i></button>
                                     <button type="button" class="btn btn-ghost btn-sm" id="btn-delete-erp-preset" disabled title="Delete selected saved view" style="width: 26px; padding: 0; justify-content: center; color: var(--danger);"><i data-lucide="trash-2"></i></button>
                                 </div>
                             </div>

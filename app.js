@@ -38,6 +38,10 @@ import {
     saveFilterPresetList,
     upsertFilterPreset,
     deleteFilterPreset,
+    getPinnedPresetId,
+    setPinnedPresetId,
+    buildFollowUpMessage,
+    attachMultiPasteHandler,
     formatDateTime,
     clearIndexedDbCache,
     setButtonProgress,
@@ -2095,7 +2099,13 @@ class App {
         });
 
         let automatchSearchTimeout;
-        document.getElementById('automatcher-search')?.addEventListener('input', () => {
+        const automatchSearchInput = document.getElementById('automatcher-search');
+        attachMultiPasteHandler(automatchSearchInput, () => {
+            clearTimeout(automatchSearchTimeout);
+            this.automatchPage = 1;
+            this.renderAutoMatcherPage();
+        });
+        automatchSearchInput?.addEventListener('input', () => {
             clearTimeout(automatchSearchTimeout);
             // Search is a client-side filter over the current proposals only — it never reruns
             // the matcher (that happens from the Run button and the date inputs).
@@ -2155,6 +2165,7 @@ class App {
         const selectEl = document.getElementById('tx-saved-preset-select');
         const nameInput = document.getElementById('tx-preset-name-input');
         const btnSave = document.getElementById('btn-save-tx-preset');
+        const btnPin = document.getElementById('btn-pin-tx-preset');
         const btnDelete = document.getElementById('btn-delete-tx-preset');
         const pillsEl = document.getElementById('tx-saved-presets-pills');
 
@@ -2162,8 +2173,25 @@ class App {
             const id = selectEl.value;
             this.activeTxPresetId = id;
             if (btnDelete) btnDelete.disabled = !id;
+            if (btnPin) btnPin.disabled = !id;
             const preset = this.txFilterPresets.find(p => p.id === id);
             if (preset) this.applyTransactionFilterPreset(preset);
+        });
+
+        btnPin?.addEventListener('click', () => {
+            const id = this.activeTxPresetId || selectEl?.value;
+            if (!id) return;
+            const currentPinned = getPinnedPresetId(this._txPresetStorageKey, this.currentUser?.email);
+            const nextPinned = currentPinned === id ? '' : id;
+            setPinnedPresetId(this._txPresetStorageKey, this.currentUser?.email, nextPinned);
+            this.renderTransactionFilterPresets();
+            const target = this.txFilterPresets.find(p => p.id === id);
+            Toast.show(
+                nextPinned
+                    ? `Pinned "${target?.name || 'view'}" as your default Transactions view.`
+                    : 'Unpinned default Transactions view.',
+                'info'
+            );
         });
 
         btnSave?.addEventListener('click', () => {
@@ -2219,23 +2247,49 @@ class App {
     renderTransactionFilterPresets() {
         const selectEl = document.getElementById('tx-saved-preset-select');
         const pillsEl = document.getElementById('tx-saved-presets-pills');
+        const btnPin = document.getElementById('btn-pin-tx-preset');
         const btnDelete = document.getElementById('btn-delete-tx-preset');
         const presets = Array.isArray(this.txFilterPresets) ? this.txFilterPresets : [];
+        const pinnedId = getPinnedPresetId(this._txPresetStorageKey, this.currentUser?.email);
 
         if (selectEl) {
             selectEl.innerHTML = '<option value="">Load saved view...</option>' +
-                presets.map(p => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.name)}</option>`).join('');
+                presets.map(p => `<option value="${escapeHTML(p.id)}">${p.id === pinnedId ? '★ ' : ''}${escapeHTML(p.name)}</option>`).join('');
             selectEl.value = presets.some(p => p.id === this.activeTxPresetId) ? this.activeTxPresetId : '';
         }
+        const hasActivePreset = Boolean(this.activeTxPresetId && presets.some(p => p.id === this.activeTxPresetId));
         if (btnDelete) {
-            btnDelete.disabled = !(this.activeTxPresetId && presets.some(p => p.id === this.activeTxPresetId));
+            btnDelete.disabled = !hasActivePreset;
+        }
+        if (btnPin) {
+            const isPinned = hasActivePreset && this.activeTxPresetId === pinnedId;
+            btnPin.disabled = !hasActivePreset;
+            btnPin.style.color = isPinned ? 'var(--primary)' : '';
+            btnPin.title = isPinned
+                ? 'Unpin default Transactions view'
+                : 'Pin selected view as your default when opening Transactions';
         }
         if (pillsEl) {
             pillsEl.innerHTML = presets.slice(0, 4).map(p => {
                 const isActive = p.id === this.activeTxPresetId;
-                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-tx-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">${escapeHTML(p.name)}</button>`;
+                const star = p.id === pinnedId ? '★ ' : '';
+                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-tx-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">${star}${escapeHTML(p.name)}</button>`;
             }).join('');
         }
+    }
+
+    applyPinnedTransactionPresetIfAny() {
+        if (this._txPinnedApplied || !this.currentUser?.email) return false;
+        this._txPinnedApplied = true;
+        const hash = String(window.location?.hash || '');
+        if (hash.includes('?')) return false;
+        const pinnedId = getPinnedPresetId(this._txPresetStorageKey, this.currentUser.email);
+        if (!pinnedId) return false;
+        const preset = (this.txFilterPresets || []).find(p => p.id === pinnedId);
+        if (!preset) return false;
+        this.activeTxPresetId = preset.id;
+        this.applyTransactionFilterPreset(preset);
+        return true;
     }
 
     applyTransactionFilterPreset(preset) {
@@ -2836,6 +2890,7 @@ class App {
     }
 
     async loadTransactions() {
+        if (this.applyPinnedTransactionPresetIfAny()) return;
         this.renderFilterChips('transactions');
         const requestId = (this.txRequestId = (this.txRequestId || 0) + 1);
         const tbody = document.getElementById('transactions-body');
@@ -3563,6 +3618,9 @@ class App {
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap;">
+                <button type="button" class="btn btn-outline" id="btn-tx-detail-copy-followup">
+                    <i data-lucide="message-square-text" style="width: 14px; height: 14px;"></i> Copy Follow-up
+                </button>
                 ${!tx._isArchived && this.hasRole('accountant') ? `
                 <button type="button" class="btn btn-outline" id="btn-tx-detail-map">
                     <i data-lucide="layers" style="width: 14px; height: 14px;"></i> Map Item
@@ -3586,6 +3644,11 @@ class App {
                 navigator.clipboard.writeText(String(tx.reference_number));
                 Toast.show(`Copied Reference "${tx.reference_number}"`, 'success');
             }
+        });
+
+        document.getElementById('btn-tx-detail-copy-followup')?.addEventListener('click', () => {
+            const msg = buildFollowUpMessage(tx, { type: 'fawry' });
+            this.copyTextWithToast(msg, 'Follow-up message');
         });
 
         document.getElementById('btn-tx-detail-fix')?.addEventListener('click', () => {

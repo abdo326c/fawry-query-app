@@ -23,6 +23,8 @@ import {
     saveFilterPresetList,
     upsertFilterPreset,
     deleteFilterPreset,
+    getPinnedPresetId,
+    setPinnedPresetId,
     Toast
 } from './app-utils.js';
 
@@ -217,6 +219,7 @@ class ErpExportMixin {
         const selectEl = document.getElementById('erp-saved-preset-select');
         const nameInput = document.getElementById('erp-preset-name-input');
         const btnSave = document.getElementById('btn-save-erp-preset');
+        const btnPin = document.getElementById('btn-pin-erp-preset');
         const btnDelete = document.getElementById('btn-delete-erp-preset');
         const pillsEl = document.getElementById('erp-saved-presets-pills');
 
@@ -224,8 +227,25 @@ class ErpExportMixin {
             const id = selectEl.value;
             this.activeErpPresetId = id;
             if (btnDelete) btnDelete.disabled = !id;
+            if (btnPin) btnPin.disabled = !id;
             const preset = this.erpFilterPresets.find(p => p.id === id);
             if (preset) this.applyErpFilterPreset(preset);
+        });
+
+        btnPin?.addEventListener('click', () => {
+            const id = this.activeErpPresetId || selectEl?.value;
+            if (!id) return;
+            const currentPinned = getPinnedPresetId(this._erpPresetStorageKey, this.currentUser?.email);
+            const nextPinned = currentPinned === id ? '' : id;
+            setPinnedPresetId(this._erpPresetStorageKey, this.currentUser?.email, nextPinned);
+            this.renderErpFilterPresets();
+            const target = this.erpFilterPresets.find(p => p.id === id);
+            Toast.show(
+                nextPinned
+                    ? `Pinned "${target?.name || 'view'}" as your default ERP view.`
+                    : 'Unpinned default ERP view.',
+                'info'
+            );
         });
 
         btnSave?.addEventListener('click', () => {
@@ -291,21 +311,33 @@ class ErpExportMixin {
     renderErpFilterPresets() {
         const selectEl = document.getElementById('erp-saved-preset-select');
         const pillsEl = document.getElementById('erp-saved-presets-pills');
+        const btnPin = document.getElementById('btn-pin-erp-preset');
         const btnDelete = document.getElementById('btn-delete-erp-preset');
         const presets = Array.isArray(this.erpFilterPresets) ? this.erpFilterPresets : [];
+        const pinnedId = getPinnedPresetId(this._erpPresetStorageKey, this.currentUser?.email);
 
         if (selectEl) {
             selectEl.innerHTML = '<option value="">Load saved view...</option>' +
-                presets.map(p => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.name)}</option>`).join('');
+                presets.map(p => `<option value="${escapeHTML(p.id)}">${p.id === pinnedId ? '★ ' : ''}${escapeHTML(p.name)}</option>`).join('');
             selectEl.value = presets.some(p => p.id === this.activeErpPresetId) ? this.activeErpPresetId : '';
         }
+        const hasActivePreset = Boolean(this.activeErpPresetId && presets.some(p => p.id === this.activeErpPresetId));
         if (btnDelete) {
-            btnDelete.disabled = !(this.activeErpPresetId && presets.some(p => p.id === this.activeErpPresetId));
+            btnDelete.disabled = !hasActivePreset;
+        }
+        if (btnPin) {
+            const isPinned = hasActivePreset && this.activeErpPresetId === pinnedId;
+            btnPin.disabled = !hasActivePreset;
+            btnPin.style.color = isPinned ? 'var(--primary)' : '';
+            btnPin.title = isPinned
+                ? 'Unpin default ERP view'
+                : 'Pin selected view as your default when opening ERP Export';
         }
         if (pillsEl) {
             pillsEl.innerHTML = presets.slice(0, 4).map(p => {
                 const isActive = p.id === this.activeErpPresetId;
-                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-erp-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">${escapeHTML(p.name)}</button>`;
+                const star = p.id === pinnedId ? '★ ' : '';
+                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-erp-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">${star}${escapeHTML(p.name)}</button>`;
             }).join('');
         }
     }
@@ -488,6 +520,17 @@ class ErpExportMixin {
      */
     async loadErpExport({ refresh = true } = {}) {
         if (!this.currentUser) return;
+        if (!this._erpPinnedApplied && this.currentUser?.email) {
+            this._erpPinnedApplied = true;
+            const pinnedId = getPinnedPresetId(this._erpPresetStorageKey, this.currentUser.email);
+            const preset = pinnedId ? (this.erpFilterPresets || []).find(p => p.id === pinnedId) : null;
+            if (preset) {
+                this.activeErpPresetId = preset.id;
+                this.renderErpFilterPresets();
+                await this.applyErpFilterPreset(preset);
+                return;
+            }
+        }
         const requestId = (this.erpRequestId = (this.erpRequestId || 0) + 1);
         
         const dateFrom = document.getElementById('erp-filter-date-from').value;

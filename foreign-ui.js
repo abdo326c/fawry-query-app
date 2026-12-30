@@ -24,6 +24,7 @@ import {
     applyHistoryConsistencyGuard,
     buildHistoricalNameIndex,
     buildPastMatchIndex,
+    checkDepositDirectoryNameMatch,
     checkDepositHistoryConsistency,
     suggestFromPastMatches
 } from './bm-suggestions.js';
@@ -34,6 +35,7 @@ import {
     inlineIcon,
     formatIdStatusMeta,
     formatMoney,
+    buildFollowUpMessage,
     setButtonProgress,
     clearButtonProgress,
     Toast,
@@ -620,7 +622,10 @@ class ForeignUiMixin {
         }
 
         document.getElementById('btn-save-foreign-fix')?.addEventListener('click', () => {
-            this.saveForeignTransactionFix();
+            this.saveForeignTransactionFix({ advanceToNext: false });
+        });
+        document.getElementById('btn-save-foreign-fix-next')?.addEventListener('click', () => {
+            this.saveForeignTransactionFix({ advanceToNext: true });
         });
     }
 
@@ -744,10 +749,23 @@ class ForeignUiMixin {
         if (dateTo) {
             rows = rows.filter(r => toDateOnly(r.value_date || r.payment_date || r.transaction_date || '') <= dateTo);
         }
+        const historyIndex = this.getHistoryNameIndex();
+        let conflictTotal = 0;
+        for (const r of this.foreignTransactions) {
+            if (this.getForeignRowConflictInfo(r, historyIndex).hasConflict) conflictTotal++;
+        }
+        const conflictBadge = document.getElementById('foreign-conflicts-badge');
+        if (conflictBadge) {
+            conflictBadge.textContent = conflictTotal.toLocaleString();
+            conflictBadge.classList.toggle('hidden', conflictTotal === 0);
+        }
+
         if (this.foreignQuickFilter === 'valid_id') {
             rows = rows.filter(r => getEffectiveIdStatus(r) === 'Valid');
         } else if (this.foreignQuickFilter === 'name_match') {
             rows = rows.filter(r => r.match_source === 'name_match');
+        } else if (this.foreignQuickFilter === 'conflicts') {
+            rows = rows.filter(r => this.getForeignRowConflictInfo(r, historyIndex).hasConflict);
         } else if (this.foreignQuickFilter === 'missing_id') {
             rows = rows.filter(r => !isNonInvalidTransaction(r) && (!r.student_id || String(r.id_status || '').includes('Missing')));
         } else if (this.foreignQuickFilter === 'error_id') {
@@ -793,6 +811,31 @@ class ForeignUiMixin {
         const index = buildHistoricalNameIndex(this.foreignTransactions);
         this._historyNameCache = { source: this.foreignTransactions, version, index };
         return index;
+    }
+
+    /** Combines historical name/ID conflict check and teller-typo directory name check for one BM row. */
+    getForeignRowConflictInfo(row, historyIndex = null) {
+        const idx = historyIndex || this.getHistoryNameIndex();
+        const hc = checkDepositHistoryConsistency(row, idx);
+        const dirCheck = checkDepositDirectoryNameMatch(row, this.lookupStudentBySid?.(row?.student_id));
+        const hasHistoryConflict = hc.status === 'conflict';
+        const hasDirMismatch = dirCheck.status === 'mismatch';
+        const parts = [];
+        if (hasHistoryConflict) {
+            parts.push(`History conflict: prior deposit(s) used ${hc.conflicts.map(c => `${c.student_id} [ref: ${c.refs.slice(0, 3).join(', ')}]`).join('; ')}`);
+        }
+        if (hasDirMismatch) {
+            parts.push(dirCheck.message);
+        }
+        return {
+            hasConflict: hasHistoryConflict || hasDirMismatch,
+            hc,
+            dirCheck,
+            message: parts.join(' '),
+            shortLabel: hasHistoryConflict
+                ? `History conflict: ${hc.conflicts.map(c => c.student_id).join(', ')}`
+                : (hasDirMismatch ? 'Teller typo: name mismatch' : '')
+        };
     }
 
     renderForeignFixSuggestions(row) {
@@ -865,13 +908,9 @@ class ForeignUiMixin {
         const historyIndex = this.getHistoryNameIndex();
         tbody.innerHTML = pageRows.map((t, idx) => {
             const [suggestion] = suggestFromPastMatches(t, pastMatches);
-            const hc = checkDepositHistoryConsistency(t, historyIndex);
-            const conflictHint = hc.status === 'conflict'
-                ? (() => {
-                    const otherIds = hc.conflicts.map(c => c.student_id).join(', ');
-                    const detail = hc.conflicts.map(c => `${c.student_id} (${c.refs.slice(0, 3).join(', ')})`).join('; ');
-                    return `<div class="foreign-history-conflict-hint" style="font-size: 0.72rem; color: var(--warning, #f59e0b); font-weight: 600; margin-top: 0.15rem;" title="Name matches prior deposit(s) with different ID: ${escapeHTML(detail)}">⚠ History conflict: ${escapeHTML(otherIds)}</div>`;
-                })()
+            const ci = this.getForeignRowConflictInfo(t, historyIndex);
+            const conflictHint = ci.hasConflict
+                ? `<div class="foreign-history-conflict-hint" style="font-size: 0.72rem; color: var(--warning, #f59e0b); font-weight: 600; margin-top: 0.15rem;" title="${escapeHTML(ci.message)}">⚠ ${escapeHTML(ci.shortLabel)}</div>`
                 : '';
             const { statusClass, shortStatus } = formatIdStatusMeta(t, { defaultStatus: 'Missing ID' });
 
@@ -946,10 +985,10 @@ class ForeignUiMixin {
                     ? 'Manual Fix'
                     : 'Unmatched';
 
-        const hc = checkDepositHistoryConsistency(row, this.getHistoryNameIndex());
-        const historyBanner = hc.status === 'conflict'
+        const ci = this.getForeignRowConflictInfo(row);
+        const historyBanner = ci.hasConflict
             ? `<div style="padding: 0.65rem 0.9rem; border-radius: 8px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning, #f59e0b); font-size: 0.82rem; line-height: 1.45;">
-                <strong>⚠ Historical Name / ID Conflict:</strong> Earlier deposit(s) with this student name used a different Student ID: ${hc.conflicts.map(c => `<strong>${escapeHTML(c.student_id)}</strong>${c.name ? ` (${escapeHTML(c.name)})` : ''} [ref: ${escapeHTML(c.refs.slice(0, 3).join(', '))}]`).join('; ')}. Please verify which Student ID is correct.
+                <strong>⚠ Verification Alert:</strong> ${escapeHTML(ci.message)}
                </div>`
             : '';
 
@@ -1007,6 +1046,9 @@ class ForeignUiMixin {
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap;">
+                <button type="button" class="btn btn-outline" id="btn-foreign-detail-copy-followup">
+                    <i data-lucide="message-square-text" style="width: 14px; height: 14px;"></i> Copy Follow-up
+                </button>
                 ${this.hasRole('accountant') ? `
                 <button type="button" class="btn btn-primary" id="btn-foreign-detail-fix">
                     <i data-lucide="wrench" style="width: 14px; height: 14px;"></i> Fix Student ID
@@ -1027,6 +1069,11 @@ class ForeignUiMixin {
                 navigator.clipboard.writeText(String(row.reference_number));
                 Toast.show(`Copied Reference "${row.reference_number}"`, 'success');
             }
+        });
+
+        document.getElementById('btn-foreign-detail-copy-followup')?.addEventListener('click', () => {
+            const msg = buildFollowUpMessage(row, { type: 'bm', conflictMessage: ci.message });
+            this.copyTextWithToast(msg, 'Follow-up message');
         });
 
         document.getElementById('btn-foreign-detail-fix')?.addEventListener('click', () => {
@@ -1087,19 +1134,29 @@ class ForeignUiMixin {
 
         const box = document.getElementById('foreign-fix-narrative-box');
         if (box) {
-            const hc = checkDepositHistoryConsistency(row, this.getHistoryNameIndex());
-            const conflictAlert = hc.status === 'conflict'
+            const ci = this.getForeignRowConflictInfo(row);
+            const conflictAlert = ci.hasConflict
                 ? `<div style="margin-top: 0.5rem; padding: 0.45rem 0.65rem; border-radius: 6px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning, #f59e0b); font-size: 0.78rem; line-height: 1.4;">
-                    <strong>⚠ History conflict:</strong> Earlier deposit(s) with this name used ${hc.conflicts.map(c => `<strong>${escapeHTML(c.student_id)}</strong> [ref: ${escapeHTML(c.refs.slice(0, 3).join(', '))}]`).join('; ')}. Confirm the right ID before saving.
+                    <strong>⚠ Verification alert:</strong> ${escapeHTML(ci.message)} Confirm the right ID before saving.
                    </div>`
                 : '';
             box.innerHTML = `
-                <div><strong>Ref:</strong> <code>${escapeHTML(row.reference_number)}</code> &nbsp;|&nbsp; <strong>Date:</strong> ${escapeHTML(toDateOnly(row.value_date || row.payment_date || '-'))} &nbsp;|&nbsp; <strong>Amount:</strong> <span style="color: #38bdf8; font-weight: 700;">${escapeHTML(row.currency || 'USD')} ${escapeHTML(formatMoney(row.amount))}</span></div>
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; flex-wrap: wrap;">
+                    <div><strong>Ref:</strong> <code>${escapeHTML(row.reference_number)}</code> &nbsp;|&nbsp; <strong>Date:</strong> ${escapeHTML(toDateOnly(row.value_date || row.payment_date || '-'))} &nbsp;|&nbsp; <strong>Amount:</strong> <span style="color: #38bdf8; font-weight: 700;">${escapeHTML(row.currency || 'USD')} ${escapeHTML(formatMoney(row.amount))}</span></div>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-foreign-fix-copy-followup" title="Copy formatted follow-up summary for Email or WhatsApp"><i data-lucide="message-square-text"></i> Copy Follow-up</button>
+                </div>
                 <div style="margin-top: 0.35rem;"><strong>Extracted Student:</strong> ${escapeHTML(row.extracted_name || '-')} &nbsp;|&nbsp; <strong>Depositor (بمناولة):</strong> ${escapeHTML(row.handler_name || '-')}</div>
                 <div style="margin-top: 0.35rem; color: var(--text-muted);"><strong>Description:</strong> ${escapeHTML(row.description || '')}</div>
                 ${conflictAlert}
             `;
+            document.getElementById('btn-foreign-fix-copy-followup')?.addEventListener('click', () => {
+                const msg = buildFollowUpMessage(row, { type: 'bm', conflictMessage: ci.message });
+                this.copyTextWithToast(msg, 'Follow-up message');
+            });
         }
+
+        const btnSaveNext = document.getElementById('btn-save-foreign-fix-next');
+        if (btnSaveNext) btnSaveNext.style.display = this.hasRole?.('accountant') ? '' : 'none';
 
         this.renderForeignFixSuggestions(row);
 
@@ -1110,7 +1167,7 @@ class ForeignUiMixin {
         if (window.lucide) lucide.createIcons({ root: modal });
     }
 
-    async saveForeignTransactionFix() {
+    async saveForeignTransactionFix({ advanceToNext = false } = {}) {
         const ref = document.getElementById('foreign-fix-ref')?.value;
         const newId = (document.getElementById('foreign-fix-student-id')?.value || '').trim();
         const newName = (document.getElementById('foreign-fix-student-name')?.value || '').trim();
@@ -1188,13 +1245,29 @@ class ForeignUiMixin {
 
         this.persistForeignTransactionsLocal();
 
-        document.getElementById('modal-foreign-fix')?.classList.add('hidden');
         this.erpBaseKey = null;
         this.applyForeignFilters();
         if (document.getElementById('view-erp-export')?.classList.contains('active')) {
             await this.loadErpExport({ refresh: true });
         }
         Toast.show(newId ? `Saved Student ID ${newId} for Ref ${ref}` : `Updated Ref ${ref}`, 'success');
+
+        if (advanceToNext) {
+            const historyIndex = this.getHistoryNameIndex();
+            const nextIssue = (this.foreignTransactions || []).find(r => {
+                if (!r || r.reference_number === ref) return false;
+                if (this.isDateInClosedPeriod(r.value_date || r.transaction_date)) return false;
+                const isInvalid = !isNonInvalidTransaction(r) && getEffectiveIdStatus(r) !== 'Valid';
+                const hasConflict = this.getForeignRowConflictInfo(r, historyIndex).hasConflict;
+                return isInvalid || hasConflict;
+            });
+            if (nextIssue) {
+                await this.openForeignFixModal(nextIssue);
+                return;
+            }
+            Toast.show('All open BM deposit issues are cleared!', 'info');
+        }
+        document.getElementById('modal-foreign-fix')?.classList.add('hidden');
     }
 
     async detectForeignDuplicates() {

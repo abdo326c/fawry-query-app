@@ -23,6 +23,8 @@ import {
     ensureXlsx,
     renderIcons,
     formatMoney,
+    parseMultiSearchQuery,
+    attachMultiPasteHandler,
     readIndexedDbCache,
     writeIndexedDbCache,
     clearIndexedDbCache,
@@ -625,6 +627,11 @@ class StudentsUiMixin {
 
         let searchDebounce = null;
         if (searchInput) {
+            attachMultiPasteHandler(searchInput, () => {
+                clearTimeout(searchDebounce);
+                this.studentsCurrentPage = 1;
+                this.loadStudents();
+            });
             searchInput.addEventListener('input', () => {
                 clearTimeout(searchDebounce);
                 searchDebounce = setTimeout(() => {
@@ -1472,7 +1479,8 @@ class StudentsUiMixin {
             this.markTabLoaded('student-master');
 
             const termRaw = (document.getElementById('student-search-input')?.value || '').trim();
-            const term = termRaw.toLowerCase();
+            const parsedSearch = parseMultiSearchQuery(termRaw);
+            const term = parsedSearch.lower;
             const normTerm = termRaw ? this.normalizeStudentId(termRaw).toLowerCase() : '';
             const collegeFilter = document.getElementById('student-filter-college')?.value || '';
             const sourceFilter = document.getElementById('student-filter-source')?.value || '';
@@ -1493,7 +1501,16 @@ class StudentsUiMixin {
                 if (sourceFilterLower && !(s._sourceLower ?? String(s.source || '').toLowerCase()).includes(sourceFilterLower)) return false;
                 if (term) {
                     if (!s._searchHaystack) this.indexStudentRecord(s);
-                    const match = (normTerm && s._normSid === normTerm) || s._searchHaystack.includes(term);
+                    let match = false;
+                    if (parsedSearch.isMultiIdList) {
+                        const sidLower = String(s.student_id || '').trim().toLowerCase();
+                        const natLower = String(s.national_id || '').trim().toLowerCase();
+                        match = parsedSearch.tokenSet.has(s._normSid) || parsedSearch.tokenSet.has(sidLower) || (Boolean(natLower) && parsedSearch.tokenSet.has(natLower));
+                    } else if (parsedSearch.tokens.length >= 2) {
+                        match = parsedSearch.tokens.some(t => s._searchHaystack.includes(t));
+                    } else {
+                        match = (normTerm && s._normSid === normTerm) || s._searchHaystack.includes(term);
+                    }
                     if (!match) return false;
                 }
                 return true;

@@ -12,7 +12,16 @@ vi.mock('../app-utils.js', () => ({
   renderIcons: vi.fn(),
   inlineIcon: vi.fn(),
   formatIdStatusMeta: vi.fn(),
-  formatMoney: vi.fn(),
+  formatMoney: (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  buildFollowUpMessage: (tx, { type = 'fawry', conflictMessage = '' } = {}) =>
+    `Payment Follow-Up (${type === 'bm' ? 'Banque Misr' : 'Fawry'})\nRef #: ${tx.reference_number}\nIssue: ${conflictMessage || tx.id_status}`,
+  parseMultiSearchQuery: (raw) => {
+    const trimmed = String(raw || '').trim();
+    const tokens = trimmed ? trimmed.split(/[\r\n\t,;]+/).map(t => t.trim().toLowerCase()).filter(Boolean) : [];
+    return { raw: trimmed, lower: trimmed.toLowerCase(), tokens, isMultiIdList: tokens.length >= 2 && tokens.every(t => /^[a-z0-9_-]{3,40}$/.test(t)), tokenSet: new Set(tokens) };
+  },
+  setButtonProgress: vi.fn(),
+  clearButtonProgress: vi.fn(),
   Toast: { show: vi.fn() },
   withDropdownTaskProgress: vi.fn()
 }));
@@ -26,6 +35,7 @@ import {
   applyHistoryConsistencyGuard,
   buildHistoricalNameIndex,
   buildPastMatchIndex,
+  checkDepositDirectoryNameMatch,
   checkDepositHistoryConsistency,
   suggestFromPastMatches
 } from '../bm-suggestions.js';
@@ -122,7 +132,7 @@ describe('historical name/ID consistency check', () => {
     const history = [histDep('H1', 'لوجين طارق بركات', '241002692')];
     const incoming = [histDep('N1', 'فرح جاسم محمد المحمدي', '261002579')];
     const res = applyHistoryConsistencyGuard(incoming, history);
-    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 1, conflictCount: 0, heldBackCount: 0 });
+    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 1, conflictCount: 0, heldBackCount: 0, directoryMismatchCount: 0 });
     expect(res.warnings).toEqual([]);
     expect(res.byRef.get('N1').status).toBe('first_time');
     expect(res.rows[0].student_id).toBe('261002579');
@@ -135,7 +145,7 @@ describe('historical name/ID consistency check', () => {
       histDep('N2', 'عبد السلام عماد الزقزوق', '222000008')
     ];
     const res = applyHistoryConsistencyGuard(incoming, history);
-    expect(res.summary).toEqual({ consistentCount: 2, firstTimeCount: 0, conflictCount: 0, heldBackCount: 0 });
+    expect(res.summary).toEqual({ consistentCount: 2, firstTimeCount: 0, conflictCount: 0, heldBackCount: 0, directoryMismatchCount: 0 });
     expect(res.warnings).toEqual([]);
     expect(res.passed[0]).toMatch(/Historical name\/ID check passed: 2 matched prior BM deposit\(s\)/);
   });
@@ -160,7 +170,7 @@ describe('historical name/ID consistency check', () => {
     const history = [histDep('H1', 'رزينة خالد علي صالح', '231002395', { value_date: '2026-11-29' })];
     const incoming = [histDep('N1', 'رزينه خالد علي صالح', '261002871', { match_source: 'name_match' })];
     const res = applyHistoryConsistencyGuard(incoming, history);
-    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 0, conflictCount: 0, heldBackCount: 1 });
+    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 0, conflictCount: 0, heldBackCount: 1, directoryMismatchCount: 0 });
     expect(res.rows[0]).toMatchObject({
       student_id: '',
       student_level: null,
@@ -183,9 +193,30 @@ describe('historical name/ID consistency check', () => {
     ];
     const incoming = [histDep('N1', 'رزينة خالد علي صالح', '231002395', { match_source: 'statement_id' })];
     const res = applyHistoryConsistencyGuard(incoming, history);
-    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 0, conflictCount: 1, heldBackCount: 0 });
+    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 0, conflictCount: 1, heldBackCount: 0, directoryMismatchCount: 0 });
     expect(res.rows[0].student_id).toBe('231002395');
     expect(res.warnings[0]).toMatch(/History conflict.*231002395.*261002871 \(2×\).*H1, H2/);
+  });
+
+  test('teller typo check catches bank-slip ID belonging to a different student in the directory', () => {
+    const razina = { student_id: '231002395', full_name: 'Razina khaled ali', arabic_name: 'رزينة خالد علي صالح', guardian_name: 'khaled ali saleh' };
+    const other = { student_id: '261002871', full_name: 'AYA KHALED ALI', arabic_name: 'اية خالد علي السناني', guardian_name: 'HUDA SALEH' };
+
+    expect(checkDepositDirectoryNameMatch(histDep('T1', 'رزينه خالد علي صالح', '231002395'), razina).status).toBe('match');
+    expect(checkDepositDirectoryNameMatch(histDep('T2', 'ABEER MAZEN محمد ابوالعلا', '241002241'), { full_name: 'Abeer Mazen Aladimi', arabic_name: 'عبير مازن الاديمي' }).status).toBe('match');
+    expect(checkDepositDirectoryNameMatch(histDep('T3', 'ABDULSALAM EMAD', '222000008'), { full_name: 'ABDALSALAM E ALZAQZOUQ', arabic_name: '' }).status).toBe('match');
+    expect(checkDepositDirectoryNameMatch(histDep('T4', 'EF Language Learning Solutions AG', '222000008', { deposit_method: 'SWIFT Transfer' }), other).status).toBe('unchecked');
+    expect(checkDepositDirectoryNameMatch(histDep('T5', 'AELGAWADPLASTICS LTD', '231002099'), other).status).toBe('unchecked');
+
+    const mismatch = checkDepositDirectoryNameMatch(histDep('T6', 'لوجين طارق بركات', '261002871'), other);
+    expect(mismatch.status).toBe('mismatch');
+    expect(mismatch.message).toMatch(/Teller typo check: ID 261002871.*AYA KHALED ALI.*لوجين طارق بركات/);
+
+    const dirMap = new Map([['261002871', other]]);
+    const guarded = applyHistoryConsistencyGuard([histDep('T6', 'لوجين طارق بركات', '261002871')], [], dirMap);
+    expect(guarded.summary.directoryMismatchCount).toBe(1);
+    expect(guarded.byRef.get('T6').status).toBe('conflict');
+    expect(guarded.warnings[0]).toMatch(/Teller typo check/);
   });
 
   test('intra-statement conflict catches the same name appearing twice with different IDs in one batch', () => {
