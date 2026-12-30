@@ -1172,6 +1172,28 @@ h1, h2, h3, h4, .brand-name { font-family: var(--font-display); }
     border-radius: var(--radius-lg);
 }
 
+.categories-ribbon .badge,
+#dashboard-exec-insights .badge,
+#modal-tx-details .badge,
+#foreign-import-plan .badge,
+#foreign-import-preview-panel .badge {
+    max-width: none;
+    white-space: normal;
+    text-align: left;
+    justify-content: flex-start;
+    line-height: 1.35;
+}
+
+.categories-ribbon .btn {
+    height: auto;
+    min-height: 28px;
+}
+
+.segmented-tabs .nav-badge {
+    line-height: 1.2;
+    padding: 0.05rem 0.38rem;
+}
+
 .insights-title {
     color: var(--text-muted);
     font-weight: 700;
@@ -2226,16 +2248,20 @@ tr:hover .inline-copy-btn,
    ========================================================================== */
 .morning-checklist-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 0.6rem;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 0.65rem;
     margin-bottom: 1rem;
 }
 
 .checklist-pill {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
     align-items: center;
-    gap: 0.55rem;
-    padding: 0.58rem 0.85rem;
+    column-gap: 0.48rem;
+    row-gap: 0.28rem;
+    padding: 0.62rem 0.88rem;
+    min-width: 0;
     border-radius: var(--radius-md);
     background: var(--bg-card);
     border: 1px solid var(--border-color);
@@ -2253,6 +2279,8 @@ tr:hover .inline-copy-btn,
 }
 
 .checklist-pill .checklist-dot {
+    grid-column: 1;
+    grid-row: 1;
     width: 8px;
     height: 8px;
     border-radius: 50%;
@@ -2261,19 +2289,28 @@ tr:hover .inline-copy-btn,
 }
 
 .checklist-pill .checklist-label {
-    color: var(--text-secondary);
-    font-weight: 500;
-    flex: 1;
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .checklist-pill .checklist-value {
+    grid-column: 1 / -1;
+    grid-row: 2;
     font-family: var(--font-mono);
-    font-size: 0.79rem;
-    font-weight: 600;
-    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.3;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .checklist-pill.is-ok {
