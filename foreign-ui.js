@@ -54,6 +54,39 @@ export function isProtectedForeignRow(r, isDateClosed) {
     return Boolean(d && typeof isDateClosed === 'function' && isDateClosed(d));
 }
 
+/**
+ * Filters BM transactions by a single partial query or a pasted multi-value list
+ * (comma, semicolon, tab, or newline separated), matching Fawry Transactions search behavior.
+ */
+export function filterForeignRowsBySearch(rows, searchRaw) {
+    const trimmed = String(searchRaw || '').trim();
+    if (!trimmed || !Array.isArray(rows)) return rows || [];
+
+    const rawTokens = trimmed
+        .split(/[\r\n\t,;]+/)
+        .map(t => t.trim().toLowerCase())
+        .filter(Boolean);
+
+    if (rawTokens.length >= 2 && rawTokens.every(t => /^[a-z0-9_-]{3,40}$/.test(t))) {
+        const tokenSet = new Set(rawTokens);
+        return rows.filter(r => {
+            const ref = String(r?.reference_number || '').trim().toLowerCase();
+            const txRef = String(r?.transaction_ref || '').trim().toLowerCase();
+            const sid = String(r?.student_id || '').trim().toLowerCase();
+            return tokenSet.has(ref) || tokenSet.has(txRef) || tokenSet.has(sid);
+        });
+    }
+
+    const terms = (rawTokens.length >= 2 ? rawTokens : [trimmed.toLowerCase()])
+        .map(raw => ({ raw, norm: normalizePersonName(raw) }));
+
+    return rows.filter(r => {
+        const hayRaw = `${r.reference_number || ''} ${r.transaction_ref || ''} ${r.student_id || ''} ${r.extracted_name || ''} ${r.matched_student_name || ''} ${r.handler_name || ''} ${r.description || ''} ${r.mapping || ''} ${r.bank || ''}`.toLowerCase();
+        const hayNorm = normalizePersonName(`${r.extracted_name || ''} ${r.matched_student_name || ''} ${r.handler_name || ''} ${r.description || ''}`);
+        return terms.some(term => hayRaw.includes(term.raw) || (Boolean(term.norm) && hayNorm.includes(term.norm)));
+    });
+}
+
 class ForeignUiMixin {
     // =========================================================================
     // FOREIGN TRANSACTIONS (Smart Bank Statement Student Deposit Extractor)
@@ -402,7 +435,23 @@ class ForeignUiMixin {
             this.applyForeignFilters();
         });
         let foreignSearchTimer;
-        document.getElementById('foreign-search-input')?.addEventListener('input', () => {
+        const foreignSearchInput = document.getElementById('foreign-search-input');
+        foreignSearchInput?.addEventListener('paste', (e) => {
+            const pasted = e.clipboardData?.getData('text');
+            if (pasted && /[\r\n\t]/.test(pasted)) {
+                e.preventDefault();
+                const normalized = pasted
+                    .split(/[\r\n\t,;]+/)
+                    .map(s => s.trim())
+                    .filter(Boolean)
+                    .join(', ');
+                foreignSearchInput.value = normalized;
+                clearTimeout(foreignSearchTimer);
+                this.foreignPage = 1;
+                this.applyForeignFilters();
+            }
+        });
+        foreignSearchInput?.addEventListener('input', () => {
             clearTimeout(foreignSearchTimer);
             foreignSearchTimer = setTimeout(() => {
                 this.foreignPage = 1;
@@ -668,8 +717,7 @@ class ForeignUiMixin {
     applyForeignFilters() {
         const dateFrom = document.getElementById('foreign-date-from')?.value || '';
         const dateTo = document.getElementById('foreign-date-to')?.value || '';
-        const searchRaw = (document.getElementById('foreign-search-input')?.value || '').trim().toLowerCase();
-        const searchNorm = normalizePersonName(searchRaw);
+        const searchRaw = (document.getElementById('foreign-search-input')?.value || '').trim();
 
         const fixesLen = (this.allFixesData || []).length;
         const masterSize = this.studentMasterByIdMap?.size || 0;
@@ -705,15 +753,7 @@ class ForeignUiMixin {
         }
 
         if (searchRaw) {
-            rows = rows.filter(r => {
-                const hayRaw = `${r.reference_number || ''} ${r.transaction_ref || ''} ${r.student_id || ''} ${r.extracted_name || ''} ${r.matched_student_name || ''} ${r.handler_name || ''} ${r.description || ''} ${r.mapping || ''} ${r.bank || ''}`.toLowerCase();
-                if (hayRaw.includes(searchRaw)) return true;
-                if (searchNorm) {
-                    const hayNorm = normalizePersonName(`${r.extracted_name || ''} ${r.matched_student_name || ''} ${r.handler_name || ''} ${r.description || ''}`);
-                    return hayNorm.includes(searchNorm);
-                }
-                return false;
-            });
+            rows = filterForeignRowsBySearch(rows, searchRaw);
         }
 
         const col = this.foreignSortCol || 'value_date';

@@ -3,8 +3,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createClient } from '@libsql/client';
+
+vi.mock('../app-utils.js', () => ({
+  runConcurrent: vi.fn(),
+  ensureXlsx: vi.fn(),
+  renderIcons: vi.fn(),
+  inlineIcon: vi.fn(),
+  formatIdStatusMeta: vi.fn(),
+  formatMoney: vi.fn(),
+  Toast: { show: vi.fn() },
+  withDropdownTaskProgress: vi.fn()
+}));
 import { setDbClient } from '../api/_lib/db.js';
 import { hashPassword } from '../api/_lib/auth.js';
 import authHandler from '../api/auth.js';
@@ -19,6 +30,7 @@ import {
   suggestFromPastMatches
 } from '../bm-suggestions.js';
 import { processBankStatementRows } from '../foreign-transactions.js';
+import { filterForeignRowsBySearch } from '../foreign-ui.js';
 
 const schemaSql = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'turso', 'schema.sql'), 'utf8');
 
@@ -188,6 +200,82 @@ describe('historical name/ID consistency check', () => {
     expect(res.warnings[1]).toMatch(/B2:.*241002692.*B1/);
     const idx = buildHistoricalNameIndex([]);
     expect(checkDepositHistoryConsistency(batch[0], idx, batch).status).toBe('conflict');
+  });
+});
+
+describe('filterForeignRowsBySearch', () => {
+  const sampleRows = [
+    {
+      reference_number: 'FJB2626358954477',
+      transaction_ref: 'TXN1',
+      student_id: '261002871',
+      extracted_name: 'رزينه خالد علي صالح',
+      matched_student_name: 'Razina khaled ali',
+      description: 'Cash Deposit رزينه خالد علي صالح',
+      mapping: 'Tuition',
+      bank: 'NuMisrUsd5'
+    },
+    {
+      reference_number: 'FJB2626358958317',
+      transaction_ref: 'TXN2',
+      student_id: '261002871',
+      extracted_name: 'رزينه خالد علي صالح',
+      matched_student_name: 'Razina khaled ali',
+      description: 'Cash Deposit رزينه خالد علي صالح',
+      mapping: 'Tuition',
+      bank: 'NuMisrUsd5'
+    },
+    {
+      reference_number: 'FJB2633368060880',
+      transaction_ref: 'TXN3',
+      student_id: '231002395',
+      extracted_name: 'رزينة خالد علي صالح',
+      matched_student_name: 'Razina khaled ali',
+      description: 'Cash Deposit | رزينه خالد علي صالح - 231002395',
+      mapping: 'Tuition',
+      bank: 'NuMisrUsd5'
+    },
+    {
+      reference_number: 'FJB2636171446266',
+      transaction_ref: 'TXN4',
+      student_id: '241002692',
+      extracted_name: 'لوجين طارق بركات',
+      matched_student_name: 'Lujain Tarek Barakat',
+      description: 'Cash Deposit لوجين طارق بركات',
+      mapping: 'Other Fees',
+      bank: 'NuMisrUsd5'
+    }
+  ];
+
+  test('matches comma-separated reference numbers', () => {
+    const res = filterForeignRowsBySearch(sampleRows, 'FJB2626358954477,FJB2626358958317,FJB2633368060880');
+    expect(res.map(r => r.reference_number)).toEqual([
+      'FJB2626358954477',
+      'FJB2626358958317',
+      'FJB2633368060880'
+    ]);
+  });
+
+  test('matches newline/tab/semicolon-separated mix of student IDs and reference numbers', () => {
+    const res = filterForeignRowsBySearch(sampleRows, '231002395\nFJB2636171446266\t;TXN1');
+    expect(res.map(r => r.reference_number)).toEqual([
+      'FJB2626358954477',
+      'FJB2633368060880',
+      'FJB2636171446266'
+    ]);
+  });
+
+  test('matches comma-separated Arabic names with Arabic normalization', () => {
+    const res = filterForeignRowsBySearch(sampleRows, 'رزينة خالد, لوجين');
+    expect(res).toHaveLength(4);
+  });
+
+  test('single partial search still matches description, mapping, bank, name, ID, and ref', () => {
+    expect(filterForeignRowsBySearch(sampleRows, 'Other Fees').map(r => r.reference_number)).toEqual(['FJB2636171446266']);
+    expect(filterForeignRowsBySearch(sampleRows, 'numisrusd5')).toHaveLength(4);
+    expect(filterForeignRowsBySearch(sampleRows, 'لوجين').map(r => r.student_id)).toEqual(['241002692']);
+    expect(filterForeignRowsBySearch(sampleRows, '231002395').map(r => r.reference_number)).toEqual(['FJB2633368060880']);
+    expect(filterForeignRowsBySearch(sampleRows, 'FJB2633368').map(r => r.reference_number)).toEqual(['FJB2633368060880']);
   });
 });
 
