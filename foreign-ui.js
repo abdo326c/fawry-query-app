@@ -34,6 +34,8 @@ import {
     inlineIcon,
     formatIdStatusMeta,
     formatMoney,
+    setButtonProgress,
+    clearButtonProgress,
     Toast,
     withDropdownTaskProgress
 } from './app-utils.js';
@@ -1498,41 +1500,53 @@ class ForeignUiMixin {
                 'currency', 'description', 'mapping', 'second_mapping', 'bank', 'id_status'
             ]
         };
-        if (tpl.format !== 'csv' && typeof XLSX === 'undefined') {
-            try {
-                await ensureXlsx();
-            } catch (_err) {
-                Toast.show('Excel library failed to load.', 'error');
-                return;
+        const btn = document.getElementById('btn-foreign-export-excel');
+        let exportFailed = false;
+        setButtonProgress(btn, 0.35);
+        try {
+            if (tpl.format !== 'csv' && typeof XLSX === 'undefined') {
+                try {
+                    await ensureXlsx();
+                } catch (_err) {
+                    exportFailed = true;
+                    Toast.show('Excel library failed to load.', 'error');
+                    return;
+                }
             }
+            const rowRecords = rows.map(r => ({
+                reference_number: r.reference_number || '',
+                date: toDateOnly(r.value_date || r.payment_date || r.transaction_date),
+                student_id: r.student_id || '',
+                student_level: formatStudentLevelTag(this.getTransactionStudentLevel(r)),
+                amount: Number(r.amount ?? r.item_price) || 0,
+                currency: r.currency || 'USD',
+                description: r.description || '',
+                mapping: r.mapping || DEFAULT_FOREIGN_MAPPING,
+                second_mapping: r.second_mapping || '',
+                bank: r.bank || DEFAULT_FOREIGN_BANK,
+                id_status: r.id_status || 'Missing ID',
+                matched_student_name: r.matched_student_name || '',
+                extracted_name: r.extracted_name || '',
+                handler_name: r.handler_name || '',
+                deposit_method: r.deposit_method || '',
+                account_number: r.account_number || '',
+                erp_batch_number: r.erp_batch_number || '',
+                erp_voucher: r.erp_voucher || ''
+            }));
+            setButtonProgress(btn, 0.9);
+            const res = await downloadExportFile({
+                scope: 'foreign_transactions',
+                template: tpl,
+                rowRecords,
+                rawDateGetter: (i) => rows[i]?.value_date || rows[i]?.payment_date || rows[i]?.transaction_date
+            });
+            Toast.show(`Exported ${res.count} BM transactions (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
+        } catch (err) {
+            exportFailed = true;
+            Toast.show('Export failed: ' + err.message, 'error');
+        } finally {
+            clearButtonProgress(btn, { flash: !exportFailed });
         }
-        const rowRecords = rows.map(r => ({
-            reference_number: r.reference_number || '',
-            date: toDateOnly(r.value_date || r.payment_date || r.transaction_date),
-            student_id: r.student_id || '',
-            student_level: formatStudentLevelTag(this.getTransactionStudentLevel(r)),
-            amount: Number(r.amount ?? r.item_price) || 0,
-            currency: r.currency || 'USD',
-            description: r.description || '',
-            mapping: r.mapping || DEFAULT_FOREIGN_MAPPING,
-            second_mapping: r.second_mapping || '',
-            bank: r.bank || DEFAULT_FOREIGN_BANK,
-            id_status: r.id_status || 'Missing ID',
-            matched_student_name: r.matched_student_name || '',
-            extracted_name: r.extracted_name || '',
-            handler_name: r.handler_name || '',
-            deposit_method: r.deposit_method || '',
-            account_number: r.account_number || '',
-            erp_batch_number: r.erp_batch_number || '',
-            erp_voucher: r.erp_voucher || ''
-        }));
-        const res = await downloadExportFile({
-            scope: 'foreign_transactions',
-            template: tpl,
-            rowRecords,
-            rawDateGetter: (i) => rows[i]?.value_date || rows[i]?.payment_date || rows[i]?.transaction_date
-        });
-        Toast.show(`Exported ${res.count} BM transactions (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
     }
 
     async copyForeignTransactionsForEmail() {

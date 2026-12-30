@@ -96,11 +96,37 @@
             });
         });
 
+        initUiSwitches();
+        initSegmentedPillGlides();
+        initSkeletonHandoff();
+        initHoldToConfirm();
+        initNotifOriginAnchor();
+
         if (!globalListenersBound && !window.__spdbChromeListenersBound) {
             globalListenersBound = true;
             window.__spdbChromeListenersBound = true;
             bindModalManager();
+            window.addEventListener('resize', () => syncSegmentedPills());
+            document.addEventListener('change', (e) => {
+                const t = e.target;
+                if (t && t.classList && t.classList.contains('ui-switch')) {
+                    const cls = t.checked ? 'is-toggling-on' : 'is-toggling-off';
+                    t.classList.remove('is-toggling-on', 'is-toggling-off');
+                    void t.offsetWidth;
+                    t.classList.add(cls);
+                    setTimeout(() => t.classList.remove(cls), 280);
+                }
+            });
             document.addEventListener('click', (e) => {
+                if (e.target && e.target.closest && e.target.closest('#btn-theme-toggle')) {
+                    const themeBtn = document.getElementById('btn-theme-toggle');
+                    if (themeBtn) {
+                        themeBtn.classList.remove('is-spinning');
+                        void themeBtn.offsetWidth;
+                        themeBtn.classList.add('is-spinning');
+                        setTimeout(() => themeBtn.classList.remove('is-spinning'), 360);
+                    }
+                }
                 document.querySelectorAll('.action-dropdown-menu.open').forEach(m => m.classList.remove('open'));
                 const target = e.target;
                 if (!target || !target.closest) return;
@@ -350,11 +376,255 @@
         syncModalState();
     }
 
+    /* ------------------------------------------------------------------
+     * High-Craft UI Transitions (Pack 1 & Pack 2)
+     * ------------------------------------------------------------------ */
+    let skeletonObserver = null;
+    let viewClassObserver = null;
+    let notifPanelObserver = null;
+    const tbodiesWithSkeleton = new WeakSet();
+    const observedPillGroups = new WeakSet();
+    const lastHoldToastAt = new WeakMap();
+
+    function positionSegmentedPill(group) {
+        if (!group) return;
+        let pill = group.querySelector(':scope > .segmented-pill-indicator');
+        if (!pill) {
+            pill = document.createElement('span');
+            pill.className = 'segmented-pill-indicator';
+            pill.setAttribute('aria-hidden', 'true');
+            group.insertBefore(pill, group.firstChild);
+        }
+        const activeBtn = group.querySelector(':scope > .btn.active, :scope > .btn.btn-primary');
+        if (!activeBtn || group.clientWidth <= 0 || activeBtn.offsetWidth <= 0) {
+            if (pill.classList.contains('is-visible')) pill.classList.remove('is-visible');
+            if (group.classList.contains('has-pill-glide')) group.classList.remove('has-pill-glide');
+            return;
+        }
+        const left = activeBtn.offsetLeft;
+        const right = Math.max(0, group.clientWidth - (left + activeBtn.offsetWidth));
+        const top = activeBtn.offsetTop;
+        const height = activeBtn.offsetHeight;
+        const prevLeft = typeof group._pillPrevLeft === 'number' ? group._pillPrevLeft : null;
+
+        if (prevLeft === null) {
+            pill.classList.add('no-anim');
+            pill.style.left = `${left}px`;
+            pill.style.right = `${right}px`;
+            pill.style.top = `${top}px`;
+            pill.style.height = `${height}px`;
+            if (!pill.classList.contains('is-visible')) pill.classList.add('is-visible');
+            if (!group.classList.contains('has-pill-glide')) group.classList.add('has-pill-glide');
+            void pill.offsetWidth;
+            pill.classList.remove('no-anim');
+        } else {
+            const dir = left >= prevLeft ? 'dir-right' : 'dir-left';
+            const otherDir = dir === 'dir-right' ? 'dir-left' : 'dir-right';
+            if (pill.classList.contains(otherDir)) pill.classList.remove(otherDir);
+            if (!pill.classList.contains(dir)) pill.classList.add(dir);
+            pill.style.left = `${left}px`;
+            pill.style.right = `${right}px`;
+            pill.style.top = `${top}px`;
+            pill.style.height = `${height}px`;
+            if (!pill.classList.contains('is-visible')) pill.classList.add('is-visible');
+            if (!group.classList.contains('has-pill-glide')) group.classList.add('has-pill-glide');
+        }
+        group._pillPrevLeft = left;
+    }
+
+    function syncSegmentedPills(root = document) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('.segmented-tabs').forEach(group => {
+            if (!observedPillGroups.has(group)) {
+                observedPillGroups.add(group);
+                if (typeof MutationObserver !== 'undefined') {
+                    const mo = new MutationObserver((mutations) => {
+                        const btnChanged = mutations.some(m =>
+                            m.target &&
+                            m.target !== group &&
+                            m.target.classList &&
+                            m.target.classList.contains('btn') &&
+                            !m.target.classList.contains('segmented-pill-indicator')
+                        );
+                        if (btnChanged) positionSegmentedPill(group);
+                    });
+                    mo.observe(group, { attributes: true, attributeFilter: ['class'], subtree: true });
+                }
+                if (typeof ResizeObserver !== 'undefined') {
+                    const ro = new ResizeObserver(() => positionSegmentedPill(group));
+                    ro.observe(group);
+                }
+            }
+            positionSegmentedPill(group);
+        });
+    }
+
+    function initSegmentedPillGlides() {
+        syncSegmentedPills(document);
+        if (typeof MutationObserver !== 'undefined' && !viewClassObserver && document.body) {
+            viewClassObserver = new MutationObserver((mutations) => {
+                if (mutations.some(m => m.target && m.target.classList && m.target.classList.contains('view'))) {
+                    setTimeout(() => syncSegmentedPills(document), 20);
+                }
+            });
+            viewClassObserver.observe(document.body, { attributes: true, attributeFilter: ['class'], subtree: true });
+        }
+    }
+
+    function initNotifOriginAnchor() {
+        const panel = document.getElementById('notifications-panel');
+        const bell = document.getElementById('btn-notifications');
+        if (!panel || !bell) return;
+        const updateOrigin = () => {
+            if (panel.classList.contains('hidden')) return;
+            try {
+                const bellRect = bell.getBoundingClientRect();
+                const panelRect = panel.getBoundingClientRect();
+                if (bellRect.width > 0 && panelRect.width > 0) {
+                    const originX = Math.max(24, Math.min(panelRect.width - 24, (bellRect.left + bellRect.width / 2) - panelRect.left));
+                    panel.style.setProperty('--notif-origin-x', `${Math.round(originX)}px`);
+                }
+            } catch (_e) { /* ignore in non-layout environments */ }
+        };
+        if (!bell.dataset.originBound) {
+            bell.dataset.originBound = '1';
+            bell.addEventListener('click', () => setTimeout(updateOrigin, 0));
+        }
+        if (typeof MutationObserver !== 'undefined' && !notifPanelObserver) {
+            notifPanelObserver = new MutationObserver(updateOrigin);
+            notifPanelObserver.observe(panel, { attributes: true, attributeFilter: ['class'] });
+        }
+    }
+
+    function initSkeletonHandoff(root = document.body) {
+        if (!root || typeof MutationObserver === 'undefined' || skeletonObserver) return;
+        root.querySelectorAll('tbody').forEach(tb => {
+            if (tb.querySelector('.skeleton-row')) tbodiesWithSkeleton.add(tb);
+        });
+        skeletonObserver = new MutationObserver((mutations) => {
+            const seen = new Set();
+            for (const m of mutations) {
+                const tb = m.target && m.target.tagName === 'TBODY'
+                    ? m.target
+                    : (m.target && m.target.closest ? m.target.closest('tbody') : null);
+                if (!tb || seen.has(tb)) continue;
+                seen.add(tb);
+                const hasSkeleton = Boolean(tb.querySelector('.skeleton-row'));
+                if (hasSkeleton) {
+                    tbodiesWithSkeleton.add(tb);
+                } else if (tbodiesWithSkeleton.has(tb)) {
+                    tbodiesWithSkeleton.delete(tb);
+                    if (tb.children.length > 0) {
+                        tb.classList.remove('skeleton-handoff-rows');
+                        void tb.offsetWidth;
+                        tb.classList.add('skeleton-handoff-rows');
+                        setTimeout(() => tb.classList.remove('skeleton-handoff-rows'), 380);
+                    }
+                }
+            }
+        });
+        skeletonObserver.observe(root, { childList: true, subtree: true });
+    }
+
+    function initUiSwitches() {
+        ['automatch-toggle-unmatched', 'automatch-enable-name'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.classList.add('ui-switch');
+        });
+    }
+
+    function attachHoldToConfirm(btn, durationMs = 850) {
+        if (!btn || btn.dataset.holdBound === '1') return;
+        const holdMs = Number.isFinite(Number(durationMs)) && Number(durationMs) > 0 ? Number(durationMs) : 850;
+        btn.dataset.holdBound = '1';
+        btn.classList.add('btn-hold-confirm');
+        btn.style.setProperty('--hold-duration', `${holdMs}ms`);
+
+        let timer = null;
+        const cancelHold = () => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            btn.classList.remove('is-holding');
+        };
+        const completeHold = () => {
+            timer = null;
+            btn.classList.remove('is-holding');
+            btn.classList.add('is-hold-confirmed');
+            setTimeout(() => btn.classList.remove('is-hold-confirmed'), 320);
+            btn.dataset.holdConfirmed = '1';
+            btn.click();
+        };
+
+        btn.addEventListener('click', (e) => {
+            if (btn.dataset.holdConfirmed === '1') {
+                delete btn.dataset.holdConfirmed;
+                return;
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (btn.disabled) return;
+            btn.classList.remove('is-hold-shake');
+            void btn.offsetWidth;
+            btn.classList.add('is-hold-shake');
+            setTimeout(() => btn.classList.remove('is-hold-shake'), 320);
+            const now = Date.now();
+            const last = lastHoldToastAt.get(btn) || 0;
+            if (now - last > 3000) {
+                lastHoldToastAt.set(btn, now);
+                if (window.Toast && typeof window.Toast.show === 'function') {
+                    window.Toast.show('Press and hold to confirm', 'info');
+                }
+            }
+        }, true);
+
+        btn.addEventListener('pointerdown', (e) => {
+            if (btn.disabled || (typeof e.button === 'number' && e.button !== 0)) return;
+            cancelHold();
+            btn.classList.add('is-holding');
+            timer = setTimeout(completeHold, holdMs);
+        });
+        btn.addEventListener('pointerup', cancelHold);
+        btn.addEventListener('pointerleave', cancelHold);
+        btn.addEventListener('pointercancel', cancelHold);
+        btn.addEventListener('blur', cancelHold);
+
+        btn.addEventListener('keydown', (e) => {
+            if (btn.disabled || e.repeat) return;
+            if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                if (!timer) {
+                    btn.classList.add('is-holding');
+                    timer = setTimeout(completeHold, holdMs);
+                }
+            }
+        });
+        btn.addEventListener('keyup', (e) => {
+            if (e.key === ' ' || e.key === 'Enter') cancelHold();
+        });
+    }
+
+    function initHoldToConfirm(root = document) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('[data-hold-confirm]').forEach(btn => {
+            const ms = parseInt(btn.getAttribute('data-hold-confirm'), 10);
+            attachHoldToConfirm(btn, Number.isFinite(ms) ? ms : 850);
+        });
+        ['btn-delete-tx-preset', 'btn-delete-erp-preset', 'btn-cleanup-duplicates'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn) attachHoldToConfirm(btn, 850);
+        });
+    }
+
     if (typeof window !== 'undefined') {
         window.closeModal = closeModal;
         window.registerModalGuard = registerModalGuard;
         window.getTopModal = getTopModal;
         window.isElementShown = isElementShown;
+        window.syncSegmentedPills = syncSegmentedPills;
+        window.attachHoldToConfirm = attachHoldToConfirm;
+        window.initSkeletonHandoff = initSkeletonHandoff;
     }
 
     if (typeof window !== 'undefined') {

@@ -15,7 +15,7 @@ import {
     buildStudentLookupIndex,
     matchTransactionToStudent
 } from './rules.js';
-import { ensureXlsx, renderIcons, Toast } from './app-utils.js';
+import { ensureXlsx, renderIcons, setButtonProgress, clearButtonProgress, Toast } from './app-utils.js';
 
 class AutoMatcherMixin {
     async handleTargetedMatcherImport(file) {
@@ -109,8 +109,10 @@ class AutoMatcherMixin {
         const tbody = document.getElementById('automatcher-table-body');
         const btnApply = document.getElementById('btn-apply-automatch-fixes');
         
+        let matcherFailed = false;
         btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Matching...`;
         btn.disabled = true;
+        setButtonProgress(btn, 0.12);
         if (window.lucide) lucide.createIcons({ root: btn });
 
         try {
@@ -139,6 +141,7 @@ class AutoMatcherMixin {
                 this.ensureFullStudentMaster()
             ]);
             if (isStale()) return;
+            setButtonProgress(btn, 0.42);
             let invalidTx = rawInvalidTx;
             
             // If the targeted match list was very large and bypassed the .in(), filter locally
@@ -185,6 +188,7 @@ class AutoMatcherMixin {
                 400
             );
             if (isStale()) return;
+            setButtonProgress(btn, 0.55);
 
             const students = loadedStudents || [];
 
@@ -262,6 +266,7 @@ class AutoMatcherMixin {
                         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
                         if (now - lastYield > 50) {
                             btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Matching... ${loopCount}/${filteredTx.length}`;
+                            setButtonProgress(btn, 0.55 + 0.42 * (loopCount / Math.max(1, filteredTx.length)));
                             await new Promise(r => setTimeout(r, 0));
                             if (isStale()) return;
                             lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -339,10 +344,12 @@ class AutoMatcherMixin {
             if (selectAllMatcher) selectAllMatcher.checked = false;
 
         } catch (err) {
+            matcherFailed = true;
             if (!isStale()) Toast.show('Matcher Error: ' + err.message, 'error');
         } finally {
             // Only the current run owns the button state; a superseded run leaves it alone.
             if (!isStale()) {
+                clearButtonProgress(btn, { flash: !matcherFailed });
                 this._automatchRunInFlight = false;
                 btn.innerHTML = `<i data-lucide="zap"></i> Run Auto-Match`;
                 btn.disabled = false;

@@ -310,6 +310,37 @@ export class Toast {
     }
 }
 
+/**
+ * Shows an inline morphing progress bar inside a button (ratio in [0, 1], or null for indeterminate).
+ */
+export function setButtonProgress(btn, ratio = null) {
+    if (!btn || !btn.classList) return;
+    btn.classList.add('btn-progress-active');
+    if (ratio === null || ratio === undefined || !Number.isFinite(Number(ratio))) {
+        btn.classList.add('is-indeterminate');
+        btn.style.removeProperty('--btn-progress');
+    } else {
+        const clamped = Math.max(0.06, Math.min(1, Number(ratio)));
+        btn.classList.remove('is-indeterminate');
+        btn.style.setProperty('--btn-progress', String(clamped));
+    }
+}
+
+/**
+ * Clears the inline progress bar from a button and optionally flashes a completion glow ring.
+ */
+export function clearButtonProgress(btn, { flash = false } = {}) {
+    if (!btn || !btn.classList) return;
+    btn.classList.remove('btn-progress-active', 'is-indeterminate');
+    btn.style.removeProperty('--btn-progress');
+    if (flash) {
+        btn.classList.remove('btn-progress-flash');
+        void btn.offsetWidth;
+        btn.classList.add('btn-progress-flash');
+        setTimeout(() => btn.classList.remove('btn-progress-flash'), 480);
+    }
+}
+
 /** Runs an async dropdown action with a visible trigger-button spinner and persistent progress toast. */
 export async function withDropdownTaskProgress(btnOrId, busyLabel, initialToastMsg, asyncTask) {
     const btn = typeof btnOrId === 'string' ? document.getElementById(btnOrId) : btnOrId;
@@ -325,28 +356,36 @@ export async function withDropdownTaskProgress(btnOrId, busyLabel, initialToastM
     if (btn) {
         btn.innerHTML = busyMarkup;
         btn.disabled = true;
+        setButtonProgress(btn, null);
         if (window.lucide) lucide.createIcons({ root: btn });
     }
     if (triggerBtn) {
         triggerBtn.dataset.busy = '1';
         triggerBtn.innerHTML = busyMarkup;
         triggerBtn.disabled = true;
+        setButtonProgress(triggerBtn, null);
         if (window.lucide) lucide.createIcons({ root: triggerBtn });
     }
 
     const progressToast = Toast.showLoading(initialToastMsg);
     await new Promise(resolve => setTimeout(resolve, 0));
 
+    let failed = false;
     try {
         return await asyncTask(progressToast);
+    } catch (err) {
+        failed = true;
+        throw err;
     } finally {
         progressToast.dismiss();
         if (btn) {
+            clearButtonProgress(btn, { flash: !failed });
             btn.innerHTML = originalBtnHtml;
             btn.disabled = originalBtnDisabled;
             if (window.lucide) lucide.createIcons({ root: btn });
         }
         if (triggerBtn) {
+            clearButtonProgress(triggerBtn, { flash: !failed });
             delete triggerBtn.dataset.busy;
             triggerBtn.innerHTML = originalTriggerHtml;
             triggerBtn.disabled = originalTriggerDisabled;
@@ -505,3 +544,5 @@ export async function clearIndexedDbCache(key) {
 
 window.Toast = Toast;
 window.withDropdownTaskProgress = withDropdownTaskProgress;
+window.setButtonProgress = setButtonProgress;
+window.clearButtonProgress = clearButtonProgress;

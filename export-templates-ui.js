@@ -161,7 +161,7 @@ class ExportTemplatesUiMixin {
                             <button type="button" class="btn btn-outline" id="et-btn-set-default" title="Make this template your 1-click default">
                                 <i data-lucide="star"></i> Set Default
                             </button>
-                            <button type="button" class="btn btn-outline et-btn-danger" id="et-btn-delete" title="Delete selected template">
+                            <button type="button" class="btn btn-outline et-btn-danger" id="et-btn-delete" data-hold-confirm="850" title="Press and hold to delete selected template">
                                 <i data-lucide="trash-2"></i> Delete
                             </button>
                         </div>
@@ -206,8 +206,8 @@ class ExportTemplatesUiMixin {
                             </button>
                         </div>
                         <div class="et-save-options">
-                            ${isAdmin ? `<label class="checkbox-label et-inline-check"><input type="checkbox" id="et-share-check"> Share with all staff</label>` : ''}
-                            <label class="checkbox-label et-inline-check"><input type="checkbox" id="et-default-check" checked> Set as 1-click default</label>
+                            ${isAdmin ? `<label class="checkbox-label et-inline-check"><input type="checkbox" id="et-share-check" class="ui-switch"> Share with all staff</label>` : ''}
+                            <label class="checkbox-label et-inline-check"><input type="checkbox" id="et-default-check" class="ui-switch" checked> Set as 1-click default</label>
                         </div>
                     </div>
                 </div>
@@ -238,6 +238,8 @@ class ExportTemplatesUiMixin {
         const btnUpdate = overlay.querySelector('#et-btn-save-update');
         const btnSaveNew = overlay.querySelector('#et-btn-save-new');
         const btnExportNow = overlay.querySelector('#et-btn-export-now');
+        if (btnDelete) window.attachHoldToConfirm?.(btnDelete, 850);
+        window.syncSegmentedPills?.(overlay);
 
         const closeModal = () => {
             document.removeEventListener('keydown', onKeyDown);
@@ -316,6 +318,7 @@ class ExportTemplatesUiMixin {
             const exportLabel = draftFormat === 'csv' ? 'Export CSV Now' : 'Export Excel Now';
             btnExportNow.innerHTML = `<i data-lucide="download"></i> ${exportLabel}`;
             renderIcons(btnExportNow);
+            window.syncSegmentedPills?.(overlay);
             updateCountAndHint();
         };
 
@@ -433,6 +436,10 @@ class ExportTemplatesUiMixin {
                 this.exportTemplateDefaults[scope] = selectedTpl.id;
                 this.updateExportButtonHints();
                 renderSelect();
+                btnSetDefault.classList.remove('et-star-pop');
+                void btnSetDefault.offsetWidth;
+                btnSetDefault.classList.add('et-star-pop');
+                setTimeout(() => btnSetDefault.classList.remove('et-star-pop'), 420);
                 Toast.show(`"${selectedTpl.name}" is now your 1-click default.`, 'success');
             } catch (err) {
                 Toast.show('Could not set default template: ' + err.message, 'error');

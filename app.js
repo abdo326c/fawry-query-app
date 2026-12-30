@@ -40,6 +40,8 @@ import {
     deleteFilterPreset,
     formatDateTime,
     clearIndexedDbCache,
+    setButtonProgress,
+    clearButtonProgress,
     Toast
 } from './app-utils.js';
 import { applyDashboardMixin } from './dashboard.js';
@@ -2657,9 +2659,11 @@ class App {
     async exportTransactions(templateOverride = null) {
         const btn = document.getElementById('btn-export');
         const originalText = btn ? btn.innerHTML : '';
+        let exportFailed = false;
         if (btn) {
             btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Exporting...';
             btn.disabled = true;
+            setButtonProgress(btn, 0.08);
         }
 
         try {
@@ -2675,8 +2679,12 @@ class App {
                 q => this.applyTransactionFiltersToQuery(q),
                 'id',
                 {
-                    onProgress: (loaded) => {
-                        if (btn) btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Exporting (${loaded.toLocaleString()})...`;
+                    onProgress: (loaded, total) => {
+                        if (btn) {
+                            btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Exporting (${loaded.toLocaleString()})...`;
+                            const ratio = total > 0 ? 0.1 + 0.75 * (loaded / total) : 0.1 + 0.75 * (1 - Math.exp(-loaded / 2500));
+                            setButtonProgress(btn, Math.min(0.85, ratio));
+                        }
                     }
                 }
             );
@@ -2712,7 +2720,10 @@ class App {
                 }
             }
 
-            if (btn) btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Building ${isCsv ? 'CSV' : 'Excel'} (${allData.length.toLocaleString()})...`;
+            if (btn) {
+                btn.innerHTML = `<i data-lucide="loader" class="spin"></i> Building ${isCsv ? 'CSV' : 'Excel'} (${allData.length.toLocaleString()})...`;
+                setButtonProgress(btn, 0.93);
+            }
             await new Promise(r => setTimeout(r, 0));
 
             const len = allData.length;
@@ -2753,11 +2764,14 @@ class App {
                 rowRecords,
                 rawDateGetter: (i) => allData[i]?.payment_date
             });
+            setButtonProgress(btn, 1);
             Toast.show(`Exported ${res.count.toLocaleString()} transactions (${res.columnCount} cols · ${res.format.toUpperCase()})`, 'success');
         } catch (err) {
+            exportFailed = true;
             Toast.show('Export failed: ' + err.message, 'error');
         } finally {
             if (btn) {
+                clearButtonProgress(btn, { flash: !exportFailed });
                 btn.innerHTML = originalText;
                 btn.disabled = false;
                 if (window.lucide) lucide.createIcons({ root: btn });
