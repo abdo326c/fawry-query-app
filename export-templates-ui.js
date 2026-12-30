@@ -141,73 +141,85 @@ class ExportTemplatesUiMixin {
         overlay.innerHTML = `
             <div class="modal-content export-templates-content">
                 <div class="modal-header">
-                    <div>
-                        <h3 id="et-modal-title">Export Templates — ${escapeHTML(cfg.label)}</h3>
-                        <p class="et-subtitle">Choose only the columns and format you need. Your default runs on 1-click Export.</p>
+                    <div class="et-header-title">
+                        <div class="et-header-icon">
+                            <i data-lucide="sliders-horizontal"></i>
+                        </div>
+                        <div>
+                            <h2 id="et-modal-title">Export Templates — ${escapeHTML(cfg.label)}</h2>
+                            <p class="et-subtitle">Choose columns &amp; format. Your default runs on 1-click Export.</p>
+                        </div>
                     </div>
-                    <button type="button" class="btn-close" id="et-btn-close" aria-label="Close">&times;</button>
+                    <button type="button" class="btn-close" id="et-btn-close" aria-label="Close"><i data-lucide="x"></i></button>
                 </div>
 
-                <div class="et-body">
-                    <div class="et-toolbar">
-                        <div class="et-field" style="flex: 1; min-width: 220px;">
-                            <label for="et-template-select">Template</label>
-                            <select id="et-template-select" class="form-control"></select>
-                        </div>
-                        <div class="et-toolbar-actions">
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-set-default" title="Make this template your 1-click default">
+                <div class="modal-body et-body">
+                    <div class="et-section">
+                        <label class="et-section-label" for="et-template-select">Saved Template</label>
+                        <div class="et-toolbar-row">
+                            <select id="et-template-select" class="input-select"></select>
+                            <button type="button" class="btn btn-outline" id="et-btn-set-default" title="Make this template your 1-click default">
                                 <i data-lucide="star"></i> Set Default
                             </button>
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-delete" style="color: var(--danger);" title="Delete selected template">
+                            <button type="button" class="btn btn-outline et-btn-danger" id="et-btn-delete" title="Delete selected template">
                                 <i data-lucide="trash-2"></i> Delete
                             </button>
                         </div>
                     </div>
 
-                    <div class="et-format-row">
+                    <div class="et-section et-format-section">
                         <span class="et-section-label">File Format</span>
-                        <div class="et-format-pills">
-                            <button type="button" class="et-pill" data-et-format="xlsx">
+                        <div class="segmented-tabs et-format-tabs" role="radiogroup" aria-label="Export file format">
+                            <button type="button" class="btn" data-et-format="xlsx">
                                 <i data-lucide="file-spreadsheet"></i> Excel (.xlsx)
                             </button>
-                            <button type="button" class="et-pill" data-et-format="csv">
-                                <i data-lucide="file-text"></i> CSV (.csv — smaller &amp; faster)
+                            <button type="button" class="btn" data-et-format="csv">
+                                <i data-lucide="file-text"></i> CSV (.csv · lighter)
                             </button>
                         </div>
                     </div>
 
-                    <div class="et-columns-header">
-                        <span class="et-section-label">Columns &amp; Order <span id="et-col-count" class="et-col-count"></span></span>
-                        <div class="et-col-quick-btns">
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-all">Standard All</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-compact">Compact</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-none">Clear</button>
+                    <div class="et-section">
+                        <div class="et-columns-header">
+                            <div class="et-columns-title">
+                                <span class="et-section-label">Columns &amp; Order</span>
+                                <span id="et-col-count" class="et-col-count-pill"></span>
+                            </div>
+                            <div class="et-col-quick-btns">
+                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-all">Standard All</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-compact">Compact</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-none">Clear</button>
+                            </div>
                         </div>
+                        <div class="et-columns-list" id="et-columns-list"></div>
                     </div>
-                    <div class="et-columns-list" id="et-columns-list"></div>
 
                     <div class="et-save-box">
-                        <div class="et-save-row">
-                            <input type="text" id="et-name-input" class="form-control" maxlength="80" placeholder="Template name (e.g. My Daily Sheet)">
-                            ${isAdmin ? `<label class="et-inline-check"><input type="checkbox" id="et-share-check"> Share with all staff</label>` : ''}
-                            <label class="et-inline-check"><input type="checkbox" id="et-default-check" checked> Set as default</label>
+                        <span class="et-section-label">Save Template</span>
+                        <div class="et-save-input-row">
+                            <input type="text" id="et-name-input" class="input-text" maxlength="80" placeholder="Template name (e.g. My Daily Sheet)">
+                            <button type="button" class="btn btn-outline" id="et-btn-save-update">
+                                <i data-lucide="save"></i> Update
+                            </button>
+                            <button type="button" class="btn btn-secondary" id="et-btn-save-new">
+                                <i data-lucide="plus"></i> Save New
+                            </button>
                         </div>
-                        <div class="et-save-actions">
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-save-update">
-                                <i data-lucide="save"></i> Update Selected
-                            </button>
-                            <button type="button" class="btn btn-outline btn-sm" id="et-btn-save-new">
-                                <i data-lucide="plus"></i> Save as New
-                            </button>
+                        <div class="et-save-options">
+                            ${isAdmin ? `<label class="checkbox-label et-inline-check"><input type="checkbox" id="et-share-check"> Share with all staff</label>` : ''}
+                            <label class="checkbox-label et-inline-check"><input type="checkbox" id="et-default-check" checked> Set as 1-click default</label>
                         </div>
                     </div>
                 </div>
 
                 <div class="modal-footer et-footer">
-                    <button type="button" class="btn btn-outline" id="et-btn-cancel">Cancel</button>
-                    <button type="button" class="btn btn-primary" id="et-btn-export-now">
-                        <i data-lucide="download"></i> Export Now
-                    </button>
+                    <span class="et-footer-hint" id="et-footer-hint"></span>
+                    <div class="et-footer-actions">
+                        <button type="button" class="btn btn-outline" id="et-btn-cancel">Cancel</button>
+                        <button type="button" class="btn btn-primary" id="et-btn-export-now">
+                            <i data-lucide="download"></i> Export Excel Now
+                        </button>
+                    </div>
                 </div>
             </div>
         `;
@@ -217,6 +229,7 @@ class ExportTemplatesUiMixin {
         const selectEl = overlay.querySelector('#et-template-select');
         const colListEl = overlay.querySelector('#et-columns-list');
         const colCountEl = overlay.querySelector('#et-col-count');
+        const footerHintEl = overlay.querySelector('#et-footer-hint');
         const nameInput = overlay.querySelector('#et-name-input');
         const shareCheck = overlay.querySelector('#et-share-check');
         const defaultCheck = overlay.querySelector('#et-default-check');
@@ -267,43 +280,74 @@ class ExportTemplatesUiMixin {
             btnUpdate.style.display = canEdit ? '' : 'none';
             const isAlreadyDefault = selectedTpl && selectedTpl.id === activeDefaultId;
             btnSetDefault.disabled = isAlreadyDefault;
+            btnSetDefault.classList.toggle('et-is-default', Boolean(isAlreadyDefault));
             btnSetDefault.innerHTML = isAlreadyDefault
                 ? '<i data-lucide="star"></i> Default'
                 : '<i data-lucide="star"></i> Set Default';
             renderIcons(btnSetDefault);
         };
 
+        const updateCountAndHint = () => {
+            const count = draftSelected.size;
+            colCountEl.textContent = `${count} / ${cfg.columns.length}`;
+            const fmtText = draftFormat === 'csv' ? 'CSV (.csv)' : 'Excel (.xlsx)';
+            if (footerHintEl) {
+                footerHintEl.textContent = `${count} ${count === 1 ? 'column' : 'columns'} · ${fmtText}`;
+            }
+            let pos = 1;
+            colListEl.querySelectorAll('.et-col-row').forEach(row => {
+                const key = row.getAttribute('data-col-key');
+                const orderEl = row.querySelector('.et-col-order');
+                if (!orderEl) return;
+                if (draftSelected.has(key)) {
+                    orderEl.textContent = String(pos++);
+                } else {
+                    orderEl.textContent = '—';
+                }
+            });
+        };
+
         const renderFormatPills = () => {
             overlay.querySelectorAll('[data-et-format]').forEach(btn => {
-                btn.classList.toggle('is-active', btn.getAttribute('data-et-format') === draftFormat);
+                const active = btn.getAttribute('data-et-format') === draftFormat;
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             const exportLabel = draftFormat === 'csv' ? 'Export CSV Now' : 'Export Excel Now';
             btnExportNow.innerHTML = `<i data-lucide="download"></i> ${exportLabel}`;
             renderIcons(btnExportNow);
+            updateCountAndHint();
         };
 
+        const chevronUpSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>';
+        const chevronDownSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
         const renderColumns = () => {
-            const count = draftSelected.size;
-            colCountEl.textContent = `(${count} of ${cfg.columns.length} selected)`;
+            let pos = 1;
             colListEl.innerHTML = draftOrder.map((key, idx) => {
                 const def = colMap.get(key);
                 if (!def) return '';
-                const checked = draftSelected.has(key) ? 'checked' : '';
+                const isChecked = draftSelected.has(key);
+                const checked = isChecked ? 'checked' : '';
+                const orderLabel = isChecked ? String(pos++) : '—';
                 const extraTag = def.optional ? '<span class="et-extra-badge">Extra</span>' : '';
                 return `
-                    <div class="et-col-row ${checked ? 'is-checked' : ''}" data-col-key="${escapeHTML(key)}">
+                    <div class="et-col-row ${isChecked ? 'is-checked' : ''}" data-col-key="${escapeHTML(key)}">
                         <label class="et-col-label">
+                            <span class="et-col-order">${orderLabel}</span>
                             <input type="checkbox" class="et-col-check" value="${escapeHTML(key)}" ${checked}>
-                            <span>${escapeHTML(def.label)}</span>
+                            <span class="et-col-name">${escapeHTML(def.label)}</span>
                             ${extraTag}
                         </label>
                         <div class="et-col-move">
-                            <button type="button" class="btn-icon-mini" data-move="up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move up">↑</button>
-                            <button type="button" class="btn-icon-mini" data-move="down" data-idx="${idx}" ${idx === draftOrder.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
+                            <button type="button" class="et-move-btn" data-move="up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move up" aria-label="Move ${escapeHTML(def.label)} up">${chevronUpSvg}</button>
+                            <button type="button" class="et-move-btn" data-move="down" data-idx="${idx}" ${idx === draftOrder.length - 1 ? 'disabled' : ''} title="Move down" aria-label="Move ${escapeHTML(def.label)} down">${chevronDownSvg}</button>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            updateCountAndHint();
 
             colListEl.querySelectorAll('.et-col-check').forEach(cb => {
                 cb.addEventListener('change', (e) => {
@@ -311,7 +355,7 @@ class ExportTemplatesUiMixin {
                     if (e.target.checked) draftSelected.add(key);
                     else draftSelected.delete(key);
                     cb.closest('.et-col-row')?.classList.toggle('is-checked', e.target.checked);
-                    colCountEl.textContent = `(${draftSelected.size} of ${cfg.columns.length} selected)`;
+                    updateCountAndHint();
                 });
             });
 
