@@ -21,6 +21,12 @@ export interface BmPreviewRow {
   reason: string;
   changes: BmChange[];
   suggestion: string;
+  historyCheck?: {
+    status: 'consistent' | 'first_time' | 'conflict' | 'unchecked';
+    sameIdCount: number;
+    message: string;
+    heldBack?: boolean;
+  };
 }
 
 export interface BmExcludedRow {
@@ -104,7 +110,12 @@ const DepositsTable: React.FC<{ rows: BmPreviewRow[]; confirmed: Set<string>; to
         <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '1.5rem' }}>No student deposits found in this file.</td></tr>
       )}
       {rows.map(r => (
-        <tr key={r.reference_number} data-ref={r.reference_number} data-action={r.action}>
+        <tr
+          key={r.reference_number}
+          data-ref={r.reference_number}
+          data-action={r.action}
+          style={r.historyCheck?.status === 'conflict' ? { background: 'var(--warning-bg)', boxShadow: 'inset 3px 0 0 var(--warning, #f59e0b)' } : undefined}
+        >
           <td style={{ whiteSpace: 'nowrap' }}>
             <Pill {...STATUS[r.action]}>{STATUS[r.action].label}</Pill>
             {r.action === 'changed' && (
@@ -125,6 +136,16 @@ const DepositsTable: React.FC<{ rows: BmPreviewRow[]; confirmed: Set<string>; to
             <strong>{r.student_id}</strong>
             {r.student_id && r.student_level ? ` (${r.student_level})` : ''}
             {r.fill && r.action !== 'new' && <div style={{ fontSize: '0.74rem', color: 'var(--success)' }}>Student added</div>}
+            {r.historyCheck?.status === 'conflict' && (
+              <div style={{ fontSize: '0.73rem', color: 'var(--warning, #f59e0b)', fontWeight: 600, marginTop: '0.2rem', lineHeight: 1.35 }}>
+                ⚠ {r.historyCheck.message}
+              </div>
+            )}
+            {r.historyCheck?.status === 'consistent' && r.student_id && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--success)', marginTop: '0.15rem' }}>
+                ✓ Consistent with {r.historyCheck.sameIdCount} prior deposit{r.historyCheck.sameIdCount === 1 ? '' : 's'}
+              </div>
+            )}
             {r.suggestion && <div style={{ fontSize: '0.74rem', color: 'var(--primary)' }}>Suggested: {r.suggestion}</div>}
           </td>
           <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{r.currency} {money(r.amount)}</td>

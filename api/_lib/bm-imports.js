@@ -152,7 +152,13 @@ export async function getBmImportContext(db, { references, accounts }) {
   const statements = await selectIn(db, marks => `SELECT s.account_number, s.date_from, s.date_to, s.opening_balance, s.closing_balance
     FROM bm_import_statements s JOIN bm_imports i ON i.import_id = s.import_id
     WHERE i.status = 'active' AND s.account_number IN (${marks})`, uniqueText(accounts, 40).slice(0, 50));
-  return { existing, closed_months: [...months], statements };
+  const historyRes = await withDbRetry(() => db.execute(
+    `SELECT reference_number, value_date, student_id, extracted_name, handler_name, matched_student_name, id_status, match_source
+     FROM foreign_transactions
+     WHERE id_status = 'Valid' AND TRIM(COALESCE(student_id, '')) != ''`
+  ));
+  const history = historyRes.rows.map(r => ({ ...r }));
+  return { existing, closed_months: [...months], statements, history };
 }
 
 // NOT NULL columns double as assertions: when the stored row is no longer what was reviewed, the

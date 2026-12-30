@@ -11,7 +11,13 @@ import authHandler from '../api/auth.js';
 import importsHandler from '../api/bm-imports.js';
 import { BM_IMPORTS_SCHEMA_SQL } from '../api/_lib/bm-imports.js';
 import { bmReviewValues, checkStatementContinuity, planBmImport } from '../bm-import-plan.js';
-import { buildPastMatchIndex, suggestFromPastMatches } from '../bm-suggestions.js';
+import {
+  applyHistoryConsistencyGuard,
+  buildHistoricalNameIndex,
+  buildPastMatchIndex,
+  checkDepositHistoryConsistency,
+  suggestFromPastMatches
+} from '../bm-suggestions.js';
 import { processBankStatementRows } from '../foreign-transactions.js';
 
 const schemaSql = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'turso', 'schema.sql'), 'utf8');
@@ -85,6 +91,103 @@ describe('suggestions from past manual matches', () => {
     expect(ask({ extracted_name: 'Single' })).toEqual([]);
     expect(ask({ extracted_name: 'Test Student One', id_status: 'Valid' })).toEqual([]);
     expect(ask({ reference_number: 'A', extracted_name: 'Test Student One' })).toEqual([]);
+  });
+});
+
+describe('historical name/ID consistency check', () => {
+  const histDep = (ref, name, studentId, over = {}) => ({
+    reference_number: ref,
+    extracted_name: name,
+    student_id: studentId,
+    matched_student_name: over.matched_student_name || name,
+    value_date: over.value_date || '2026-10-01',
+    id_status: 'Valid',
+    match_source: over.match_source || 'statement_id',
+    ...over
+  });
+
+  test('first-time student name passes cleanly with no warning', () => {
+    const history = [histDep('H1', 'لوجين طارق بركات', '241002692')];
+    const incoming = [histDep('N1', 'فرح جاسم محمد المحمدي', '261002579')];
+    const res = applyHistoryConsistencyGuard(incoming, history);
+    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 1, conflictCount: 0, heldBackCount: 0 });
+    expect(res.warnings).toEqual([]);
+    expect(res.byRef.get('N1').status).toBe('first_time');
+    expect(res.rows[0].student_id).toBe('261002579');
+  });
+
+  test('repeat name with same ID (exact normalized Arabic and omitted middle name subset) is consistent', () => {
+    const history = [histDep('H1', 'عبدالسلام عماد عبدالسلام زقزوق', '222000008')];
+    const incoming = [
+      histDep('N1', 'عبد السلام عماد عبد السلام زقزوق', '222000008'),
+      histDep('N2', 'عبد السلام عماد الزقزوق', '222000008')
+    ];
+    const res = applyHistoryConsistencyGuard(incoming, history);
+    expect(res.summary).toEqual({ consistentCount: 2, firstTimeCount: 0, conflictCount: 0, heldBackCount: 0 });
+    expect(res.warnings).toEqual([]);
+    expect(res.passed[0]).toMatch(/Historical name\/ID check passed: 2 matched prior BM deposit\(s\)/);
+  });
+
+  test('siblings sharing first/father/family tokens are NOT falsely flagged as conflicts', () => {
+    const history = [
+      histDep('H1', 'حنين محمد جعفر وائل', '231000403'),
+      histDep('H2', 'ﻋﺎرف واﺋﻞ ﺣﻨﻴﻦ ﻣﺤﻤﺪ ﺟﻌﻔﺮ واﺋﻞ ﻣﻨﺎوﻟﺔ', '231000403')
+    ];
+    const incoming = [
+      histDep('N1', 'حمزة محمد جعفر وائل', '251002949'),
+      histDep('N2', 'ﻋﺎرف واﺋﻞ ﺣﻤﺰة ﻣﺤﻤﺪ ﺟﻌﻔﺮ واﺋﻞ ﻣﻨﺎوﻟﺔ', '251002949')
+    ];
+    const res = applyHistoryConsistencyGuard(incoming, history);
+    expect(res.summary.conflictCount).toBe(0);
+    expect(res.summary.heldBackCount).toBe(0);
+    expect(res.summary.firstTimeCount).toBe(2);
+    expect(res.warnings).toEqual([]);
+  });
+
+  test('conflicting automatic name_match is held back to Missing ID with warning', () => {
+    const history = [histDep('H1', 'رزينة خالد علي صالح', '231002395', { value_date: '2026-11-29' })];
+    const incoming = [histDep('N1', 'رزينه خالد علي صالح', '261002871', { match_source: 'name_match' })];
+    const res = applyHistoryConsistencyGuard(incoming, history);
+    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 0, conflictCount: 0, heldBackCount: 1 });
+    expect(res.rows[0]).toMatchObject({
+      student_id: '',
+      student_level: null,
+      matched_student_name: '',
+      id_status: 'Missing ID',
+      match_source: 'unmatched'
+    });
+    expect(res.byRef.get('N1')).toMatchObject({
+      status: 'conflict',
+      heldBack: true,
+      heldBackCandidateId: '261002871'
+    });
+    expect(res.warnings[0]).toMatch(/261002871.*231002395.*H1/);
+  });
+
+  test('conflicting statement_id keeps its ID and emits a prominent warning naming prior ref(s)', () => {
+    const history = [
+      histDep('H1', 'رزينه خالد علي صالح', '261002871', { match_source: 'manual' }),
+      histDep('H2', 'رزينه خالد علي صالح', '261002871', { match_source: 'manual' })
+    ];
+    const incoming = [histDep('N1', 'رزينة خالد علي صالح', '231002395', { match_source: 'statement_id' })];
+    const res = applyHistoryConsistencyGuard(incoming, history);
+    expect(res.summary).toEqual({ consistentCount: 0, firstTimeCount: 0, conflictCount: 1, heldBackCount: 0 });
+    expect(res.rows[0].student_id).toBe('231002395');
+    expect(res.warnings[0]).toMatch(/History conflict.*231002395.*261002871 \(2×\).*H1, H2/);
+  });
+
+  test('intra-statement conflict catches the same name appearing twice with different IDs in one batch', () => {
+    const batch = [
+      histDep('B1', 'لوجين طارق بركات', '241002692'),
+      histDep('B2', 'لوجين طارق بركات', '241002999')
+    ];
+    const res = applyHistoryConsistencyGuard(batch, []);
+    expect(res.summary.conflictCount).toBe(2);
+    expect(res.warnings).toHaveLength(2);
+    expect(res.warnings[0]).toMatch(/B1:.*241002999.*B2/);
+    expect(res.warnings[1]).toMatch(/B2:.*241002692.*B1/);
+    const idx = buildHistoricalNameIndex([]);
+    expect(checkDepositHistoryConsistency(batch[0], idx, batch).status).toBe('conflict');
   });
 });
 
@@ -178,14 +281,20 @@ describe('api/bm-imports', () => {
     expect((await save([])).status).toBe(200);
   });
 
-  test('context returns stored rows, closed months and the balances of active imports', async () => {
-    const { body } = await save([dep('R1')]);
+  test('context returns stored rows, closed months, balances of active imports, and valid history', async () => {
+    const { body } = await save([dep('R1', { ...matched, extracted_name: 'Test History Student' })]);
     await closeMonth('2026-08');
     const ctx = () => call(importsHandler, { action: 'context', references: ['R1', 'NOPE'], accounts: ['7700'] }, operator);
     const res = (await ctx()).body;
     expect(res.existing.map(r => r.reference_number)).toEqual(['R1']);
     expect(res.closed_months).toEqual(['2026-08']);
     expect(res.statements).toEqual([expect.objectContaining({ opening_balance: 10, closing_balance: 210 })]);
+    expect(res.history).toEqual([expect.objectContaining({
+      reference_number: 'R1',
+      student_id: '231000001',
+      extracted_name: 'Test History Student',
+      id_status: 'Valid'
+    })]);
     await undo(body.import_id);
     expect((await ctx()).body.statements).toEqual([]);
   });

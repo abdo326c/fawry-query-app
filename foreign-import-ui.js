@@ -12,7 +12,13 @@ import {
     DEFAULT_FOREIGN_BANK
 } from './foreign-transactions.js';
 import { bmReviewValues, checkStatementContinuity, mergeExistingForeignMatch, planBmImport } from './bm-import-plan.js';
-import { buildPastMatchIndex, suggestFromPastMatches } from './bm-suggestions.js';
+import {
+    applyHistoryConsistencyGuard,
+    buildHistoricalNameIndex,
+    buildPastMatchIndex,
+    checkDepositHistoryConsistency,
+    suggestFromPastMatches
+} from './bm-suggestions.js';
 import { ensureXlsx, ensureImportLibs, inlineIcon, Toast } from './app-utils.js';
 
 const ROW_ORDER = { changed: 0, kept: 1, closed: 2, new: 3, same: 4 };
@@ -164,23 +170,30 @@ class ForeignImportMixin {
                 closing_balance: m.closingBalance ?? null
             }));
 
-            // Student Directory name matching and Manual Fixes run before the comparison.
-            const incoming = matchForeignDepositsToStudents(all('deposits'), students).map(d => this.toForeignDbRow(d)).filter(Boolean);
+            // Student Directory name matching and Manual Fixes run first, then check against prior BM history.
+            const rawDeposits = all('deposits');
+            const matched = matchForeignDepositsToStudents(rawDeposits, students).map(d => this.toForeignDbRow(d)).filter(Boolean);
             const { data: context, error } = await supabase.bmImports.getContext({
-                references: incoming.map(r => r.reference_number),
+                references: matched.map(r => r.reference_number),
                 accounts: statements.map(s => s.account_number)
             });
             if (error) throw new Error(`The saved deposits could not be read to compare with this statement: ${error.message}`);
             const { renderBmImportPreview } = await loadBmReact();
             if (isStale()) return;
 
+            const historyRows = (Array.isArray(context.history) && context.history.length > 0)
+                ? context.history
+                : (this.foreignTransactions || []);
+            const historyGuard = applyHistoryConsistencyGuard(matched, historyRows);
+            const incoming = historyGuard.rows;
+
             const closedMonths = new Set(context.closed_months || []);
             const plan = planBmImport(incoming, context.existing || [], d => closedMonths.has(toPeriodMonth(d)));
             const continuity = checkStatementContinuity(statements, context.statements || []);
             const checks = {
                 errors: [...integrity.errors],
-                warnings: [...integrity.warnings, ...continuity.warnings],
-                passed: [...(integrity.passed || []), ...continuity.passed]
+                warnings: [...integrity.warnings, ...continuity.warnings, ...historyGuard.warnings],
+                passed: [...(integrity.passed || []), ...continuity.passed, ...historyGuard.passed]
             };
             const closedItems = plan.items.filter(i => i.action === 'closed');
             if (closedItems.length > 0) {
@@ -195,7 +208,11 @@ class ForeignImportMixin {
             const panel = byId('foreign-import-preview-panel');
             if (!panel) return;
             panel.classList.remove('hidden');
-            renderBmImportPreview(panel, String(requestId), this.buildBmPreviewProps(statements, plan, checks, [...all('excludedReversals'), ...all('excludedTreasury')]));
+            renderBmImportPreview(
+                panel,
+                String(requestId),
+                this.buildBmPreviewProps(statements, plan, checks, [...all('excludedReversals'), ...all('excludedTreasury')], historyGuard, historyRows)
+            );
             this.updateBmImportButton();
 
             const { counts } = plan;
@@ -212,8 +229,11 @@ class ForeignImportMixin {
         }
     }
 
-    buildBmPreviewProps(statements, plan, checks, excluded) {
-        const pastMatches = buildPastMatchIndex(this.foreignTransactions);
+    buildBmPreviewProps(statements, plan, checks, excluded, historyGuard = null, historyRows = null) {
+        const pastSource = (Array.isArray(historyRows) && historyRows.length > 0) ? historyRows : this.foreignTransactions;
+        const pastMatches = buildPastMatchIndex(pastSource);
+        const historyIndex = buildHistoricalNameIndex(pastSource);
+        const batchRows = plan.items.map(i => i.incoming);
         const matchCounts = { exact: 0, byName: 0, missing: 0 };
         const rows = plan.items.map(item => {
             // Show the student that will be stored: a protected match survives the import.
@@ -222,6 +242,15 @@ class ForeignImportMixin {
             else if (shown.id_status === 'Valid') matchCounts.exact++;
             else matchCounts.missing++;
             const [suggestion] = suggestFromPastMatches(shown, pastMatches);
+
+            let historyCheck = historyGuard?.byRef?.get(item.reference_number) || null;
+            if (String(shown.student_id || '') !== String(item.incoming.student_id || '')) {
+                const rechecked = checkDepositHistoryConsistency(shown, historyIndex, batchRows);
+                const message = rechecked.status === 'conflict'
+                    ? `History conflict: ID ${shown.student_id} here differs from prior BM deposit(s) using ${rechecked.conflicts.map(c => `${c.student_id} [ref: ${c.refs.slice(0, 3).join(', ')}]`).join('; ')}.`
+                    : '';
+                historyCheck = { ...rechecked, heldBack: false, message };
+            }
             return {
                 reference_number: item.reference_number,
                 action: item.action,
@@ -235,9 +264,19 @@ class ForeignImportMixin {
                 fill: item.fill,
                 reason: item.reason,
                 changes: item.changes,
-                suggestion: suggestion ? `${suggestion.student_id}${suggestion.name ? ` ${suggestion.name}` : ''}` : ''
+                suggestion: suggestion ? `${suggestion.student_id}${suggestion.name ? ` ${suggestion.name}` : ''}` : '',
+                historyCheck: historyCheck ? {
+                    status: historyCheck.status,
+                    sameIdCount: historyCheck.sameIdCount || 0,
+                    message: historyCheck.message || '',
+                    heldBack: Boolean(historyCheck.heldBack)
+                } : undefined
             };
-        }).sort((a, b) => ROW_ORDER[a.action] - ROW_ORDER[b.action]);
+        }).sort((a, b) => {
+            const ac = a.historyCheck?.status === 'conflict' ? 0 : 1;
+            const bc = b.historyCheck?.status === 'conflict' ? 0 : 1;
+            return ac - bc || ROW_ORDER[a.action] - ROW_ORDER[b.action];
+        });
 
         const unique = key => [...new Set(statements.map(s => s[key]).filter(Boolean))].join(', ');
         return {

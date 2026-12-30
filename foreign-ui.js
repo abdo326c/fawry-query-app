@@ -20,7 +20,13 @@ import {
     DEFAULT_FOREIGN_MAPPING
 } from './foreign-transactions.js';
 import { FOREIGN_STUDENT_MATCH_FIELDS, mergeExistingForeignMatch } from './bm-import-plan.js';
-import { buildPastMatchIndex, suggestFromPastMatches } from './bm-suggestions.js';
+import {
+    applyHistoryConsistencyGuard,
+    buildHistoricalNameIndex,
+    buildPastMatchIndex,
+    checkDepositHistoryConsistency,
+    suggestFromPastMatches
+} from './bm-suggestions.js';
 import {
     runConcurrent,
     ensureXlsx,
@@ -737,6 +743,16 @@ class ForeignUiMixin {
         return index;
     }
 
+    /** Historical valid name ↔ Student ID index, rebuilt only when the deposits change. */
+    getHistoryNameIndex() {
+        const cache = this._historyNameCache;
+        const version = this._foreignCacheVersion || 0;
+        if (cache && cache.source === this.foreignTransactions && cache.version === version) return cache.index;
+        const index = buildHistoricalNameIndex(this.foreignTransactions);
+        this._historyNameCache = { source: this.foreignTransactions, version, index };
+        return index;
+    }
+
     renderForeignFixSuggestions(row) {
         const box = document.getElementById('foreign-fix-suggestions');
         if (!box) return;
@@ -804,8 +820,17 @@ class ForeignUiMixin {
         if (fxJumpInput) fxJumpInput.max = String(totalPages);
 
         const pastMatches = this.getPastMatchIndex();
+        const historyIndex = this.getHistoryNameIndex();
         tbody.innerHTML = pageRows.map((t, idx) => {
             const [suggestion] = suggestFromPastMatches(t, pastMatches);
+            const hc = checkDepositHistoryConsistency(t, historyIndex);
+            const conflictHint = hc.status === 'conflict'
+                ? (() => {
+                    const otherIds = hc.conflicts.map(c => c.student_id).join(', ');
+                    const detail = hc.conflicts.map(c => `${c.student_id} (${c.refs.slice(0, 3).join(', ')})`).join('; ');
+                    return `<div class="foreign-history-conflict-hint" style="font-size: 0.72rem; color: var(--warning, #f59e0b); font-weight: 600; margin-top: 0.15rem;" title="Name matches prior deposit(s) with different ID: ${escapeHTML(detail)}">⚠ History conflict: ${escapeHTML(otherIds)}</div>`;
+                })()
+                : '';
             const { statusClass, shortStatus } = formatIdStatusMeta(t, { defaultStatus: 'Missing ID' });
 
             const rowCurrency = t.currency || currency;
@@ -817,7 +842,7 @@ class ForeignUiMixin {
                 <tr class="foreign-tx-row" data-idx="${idx}" style="cursor: pointer;" title="Click to inspect full transaction details">
                     <td style="white-space: nowrap;"><strong>${escapeHTML(t.reference_number)}</strong>${refVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(refVal)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(toDateOnly(t.value_date || t.payment_date || t.transaction_date))}</td>
-                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id || '')}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}${suggestion ? `<div class="foreign-suggestion-hint" style="font-size: 0.74rem; color: var(--primary);" title="Matched by hand before (${escapeHTML(suggestion.reason)}). Open Fix to use it.">Suggested: ${escapeHTML(suggestion.student_id)}</div>` : ''}</td>
+                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id || '')}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}${conflictHint}${suggestion ? `<div class="foreign-suggestion-hint" style="font-size: 0.74rem; color: var(--primary);" title="Matched by hand before (${escapeHTML(suggestion.reason)}). Open Fix to use it.">Suggested: ${escapeHTML(suggestion.student_id)}</div>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(rowCurrency)} ${formatMoney(t.amount ?? t.item_price)}</td>
                     <td style="white-space: normal; word-wrap: break-word; max-width: 260px; font-size: 0.8rem; line-height: 1.3;">${escapeHTML(t.description || t.item_name || '')}</td>
                     <td style="white-space: nowrap;">${escapeHTML(t.mapping || DEFAULT_FOREIGN_MAPPING)}</td>
@@ -879,7 +904,15 @@ class ForeignUiMixin {
                     ? 'Manual Fix'
                     : 'Unmatched';
 
+        const hc = checkDepositHistoryConsistency(row, this.getHistoryNameIndex());
+        const historyBanner = hc.status === 'conflict'
+            ? `<div style="padding: 0.65rem 0.9rem; border-radius: 8px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning, #f59e0b); font-size: 0.82rem; line-height: 1.45;">
+                <strong>⚠ Historical Name / ID Conflict:</strong> Earlier deposit(s) with this student name used a different Student ID: ${hc.conflicts.map(c => `<strong>${escapeHTML(c.student_id)}</strong>${c.name ? ` (${escapeHTML(c.name)})` : ''} [ref: ${escapeHTML(c.refs.slice(0, 3).join(', '))}]`).join('; ')}. Please verify which Student ID is correct.
+               </div>`
+            : '';
+
         body.innerHTML = `
+            ${historyBanner}
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 1rem; border-radius: 8px; background: var(--bg-subtle); border: 1px solid var(--border-color);">
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
                     <span style="color: var(--text-muted); font-size: 0.82rem;">Reference:</span>
@@ -1012,10 +1045,17 @@ class ForeignUiMixin {
 
         const box = document.getElementById('foreign-fix-narrative-box');
         if (box) {
+            const hc = checkDepositHistoryConsistency(row, this.getHistoryNameIndex());
+            const conflictAlert = hc.status === 'conflict'
+                ? `<div style="margin-top: 0.5rem; padding: 0.45rem 0.65rem; border-radius: 6px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning, #f59e0b); font-size: 0.78rem; line-height: 1.4;">
+                    <strong>⚠ History conflict:</strong> Earlier deposit(s) with this name used ${hc.conflicts.map(c => `<strong>${escapeHTML(c.student_id)}</strong> [ref: ${escapeHTML(c.refs.slice(0, 3).join(', '))}]`).join('; ')}. Confirm the right ID before saving.
+                   </div>`
+                : '';
             box.innerHTML = `
                 <div><strong>Ref:</strong> <code>${escapeHTML(row.reference_number)}</code> &nbsp;|&nbsp; <strong>Date:</strong> ${escapeHTML(toDateOnly(row.value_date || row.payment_date || '-'))} &nbsp;|&nbsp; <strong>Amount:</strong> <span style="color: #38bdf8; font-weight: 700;">${escapeHTML(row.currency || 'USD')} ${escapeHTML(formatMoney(row.amount))}</span></div>
                 <div style="margin-top: 0.35rem;"><strong>Extracted Student:</strong> ${escapeHTML(row.extracted_name || '-')} &nbsp;|&nbsp; <strong>Depositor (بمناولة):</strong> ${escapeHTML(row.handler_name || '-')}</div>
                 <div style="margin-top: 0.35rem; color: var(--text-muted);"><strong>Description:</strong> ${escapeHTML(row.description || '')}</div>
+                ${conflictAlert}
             `;
         }
 
@@ -1375,7 +1415,9 @@ class ForeignUiMixin {
                         await new Promise(resolve => setTimeout(resolve, 0));
 
                         const beforeValid = this.foreignTransactions.filter(r => r.id_status === 'Valid').length;
-                        this.foreignTransactions = matchForeignDepositsToStudents(this.foreignTransactions, students || [], this.allFixesData || [])
+                        const matchedRows = matchForeignDepositsToStudents(this.foreignTransactions, students || [], this.allFixesData || []);
+                        const historyGuard = applyHistoryConsistencyGuard(matchedRows, this.foreignTransactions);
+                        this.foreignTransactions = historyGuard.rows
                             .map((r, i) => this.normalizeForeignTransactionRow(r, i));
                         const afterValid = this.foreignTransactions.filter(r => r.id_status === 'Valid').length;
                         this.persistForeignTransactionsLocal();
@@ -1385,9 +1427,12 @@ class ForeignUiMixin {
                         this.applyForeignFilters();
 
                         progressToast.dismiss();
+                        const heldNote = historyGuard.summary.heldBackCount > 0
+                            ? ` (${historyGuard.summary.heldBackCount} auto-match(es) held back due to history conflict)`
+                            : '';
                         Toast.show(
-                            `Auto-Match complete: ${afterValid - beforeValid} additional deposit(s) matched (${afterValid}/${this.foreignTransactions.length} Valid)`,
-                            'success'
+                            `Auto-Match complete: ${afterValid - beforeValid} additional deposit(s) matched (${afterValid}/${this.foreignTransactions.length} Valid)${heldNote}`,
+                            historyGuard.summary.heldBackCount > 0 ? 'warning' : 'success'
                         );
                     } catch (err) {
                         progressToast.dismiss();
