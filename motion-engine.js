@@ -34,7 +34,9 @@ export const SPRING_PRESETS = Object.freeze({
     toast: { type: 'spring', visualDuration: 0.3, bounce: 0.12 }
 });
 
-const SPOTLIGHT_SELECTOR = '.hero-treasury-card, .stat-card, .auth-shell, .search-box, .notif-panel';
+const SPOTLIGHT_SELECTOR = '.hero-treasury-card, .stat-card, .checklist-pill, .ledger-telemetry-strip, .auth-shell, .search-box, .notif-panel, .admin-kpi-card';
+const RING_RADIUS = 14;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const CHECK_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check copy-morph-check" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
 const barRafMap = new WeakMap();
@@ -70,6 +72,8 @@ export function canUseNumberFlow() {
  * Updates a numeric KPI element with a smooth NumberFlow odometer roll when supported.
  * Always keeps el.textContent synchronously equal to `formattedText` (via slotless Shadow DOM
  * light-DOM text when NumberFlow is mounted, or direct textContent otherwise).
+ * On first mount for non-zero numbers, initializes Shadow DOM at 0 then rolls to the target
+ * value on the next animation frame so users visibly see the counter roll up.
  */
 export function setAnimatedNumber(elOrId, formattedText, config = null) {
     if (typeof document === 'undefined') return;
@@ -89,14 +93,15 @@ export function setAnimatedNumber(elOrId, formattedText, config = null) {
 
     try {
         let nf = el.querySelector(':scope > number-flow.spdb-number-flow');
-        if (!nf) {
+        const isNew = !nf;
+        if (isNew) {
             el.textContent = '';
             nf = document.createElement('number-flow');
             nf.className = 'spdb-number-flow';
             nf.locales = config.locales || 'en-US';
             nf.respectMotionPreference = true;
             nf.transformTiming = {
-                duration: 520,
+                duration: 620,
                 easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
             };
             nf.opacityTiming = {
@@ -108,11 +113,93 @@ export function setAnimatedNumber(elOrId, formattedText, config = null) {
         nf.format = config.format || { maximumFractionDigits: 2 };
         nf.numberPrefix = config.prefix ?? '';
         nf.numberSuffix = config.suffix ?? '';
-        nf.update(numericVal);
-        // Slotless Shadow DOM renders visually while light-DOM keeps exact synchronous textContent
-        nf.textContent = text;
+        nf.dataset.targetVal = String(numericVal);
+
+        if (isNew && numericVal !== 0 && typeof requestAnimationFrame === 'function') {
+            nf.update(0);
+            // Slotless Shadow DOM renders visually while light-DOM keeps exact synchronous textContent
+            nf.textContent = text;
+            const targetVal = numericVal;
+            const targetText = text;
+            requestAnimationFrame(() => {
+                if (nf.isConnected && nf.dataset.targetVal === String(targetVal)) {
+                    nf.update(targetVal);
+                    nf.textContent = targetText;
+                }
+            });
+        } else {
+            nf.update(numericVal);
+            nf.textContent = text;
+        }
     } catch (_e) {
         el.textContent = text;
+    }
+}
+
+/**
+ * Renders or updates an animated circular progress ring inside a .stat-card header
+ * (leaving the existing .stat-icon node in the DOM hidden via CSS for full compatibility).
+ */
+export function setStatProgressRing(statValueElOrId, pct, tone = 'primary') {
+    if (typeof document === 'undefined') return;
+    const valEl = typeof statValueElOrId === 'string' ? document.getElementById(statValueElOrId) : statValueElOrId;
+    if (!valEl || typeof valEl.closest !== 'function') return;
+    const card = valEl.closest('.stat-card');
+    const header = card?.querySelector('.stat-card-header');
+    if (!card || !header) return;
+
+    const raw = Number(pct);
+    const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0;
+    const targetOffset = RING_CIRCUMFERENCE * (1 - clamped / 100);
+    const safeTone = ['success', 'info', 'primary', 'warning', 'danger'].includes(tone) ? tone : 'primary';
+
+    card.classList.add('has-progress-ring');
+
+    let svg = header.querySelector(':scope > .stat-progress-ring');
+    const isNew = !svg;
+    if (isNew) {
+        const ns = 'http://www.w3.org/2000/svg';
+        svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 36 36');
+        svg.setAttribute('class', `stat-progress-ring is-${safeTone}`);
+        svg.setAttribute('aria-hidden', 'true');
+
+        const track = document.createElementNS(ns, 'circle');
+        track.setAttribute('class', 'ring-track');
+        track.setAttribute('cx', '18');
+        track.setAttribute('cy', '18');
+        track.setAttribute('r', String(RING_RADIUS));
+
+        const fill = document.createElementNS(ns, 'circle');
+        fill.setAttribute('class', 'ring-fill');
+        fill.setAttribute('cx', '18');
+        fill.setAttribute('cy', '18');
+        fill.setAttribute('r', String(RING_RADIUS));
+        fill.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(4));
+        fill.setAttribute('stroke-dashoffset', RING_CIRCUMFERENCE.toFixed(4));
+        fill.setAttribute('transform', 'rotate(-90 18 18)');
+
+        svg.appendChild(track);
+        svg.appendChild(fill);
+        header.appendChild(svg);
+    } else {
+        svg.setAttribute('class', `stat-progress-ring is-${safeTone}`);
+    }
+
+    const fillCircle = svg.querySelector('.ring-fill');
+    if (!fillCircle) return;
+    fillCircle.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(4));
+    fillCircle.dataset.targetOffset = targetOffset.toFixed(4);
+    fillCircle.dataset.pct = String(clamped);
+
+    if (isNew && !prefersReducedMotion() && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+            if (fillCircle.isConnected && fillCircle.dataset.targetOffset !== undefined) {
+                fillCircle.setAttribute('stroke-dashoffset', fillCircle.dataset.targetOffset);
+            }
+        });
+    } else {
+        fillCircle.setAttribute('stroke-dashoffset', targetOffset.toFixed(4));
     }
 }
 
@@ -383,9 +470,33 @@ export function initSidebarNavGlide() {
         navMenu.insertBefore(pill, navMenu.firstChild);
     }
 
+    let hoverPill = navMenu.querySelector(':scope > .nav-hover-pill');
+    if (!hoverPill) {
+        hoverPill = document.createElement('span');
+        hoverPill.className = 'nav-hover-pill';
+        hoverPill.setAttribute('aria-hidden', 'true');
+        navMenu.insertBefore(hoverPill, navMenu.firstChild);
+    }
+
     let initialized = false;
+    let hoverInitialized = false;
     let activeAnim = null;
+    let hoverAnim = null;
+    let lastPos = null;
     let collapseTimer = null;
+
+    const measureLink = (linkEl) => {
+        const menuRect = navMenu.getBoundingClientRect();
+        const linkRect = linkEl.getBoundingClientRect();
+        const useOffsets = menuRect.width <= 0 || linkRect.width <= 0;
+        return {
+            useOffsets,
+            x: useOffsets ? linkEl.offsetLeft : (linkRect.left - menuRect.left + navMenu.scrollLeft),
+            y: useOffsets ? linkEl.offsetTop : (linkRect.top - menuRect.top + navMenu.scrollTop),
+            width: useOffsets ? linkEl.offsetWidth : linkRect.width,
+            height: useOffsets ? linkEl.offsetHeight : linkRect.height
+        };
+    };
 
     const syncNavPill = (immediate = false) => {
         const activeLink = navMenu.querySelector('.nav-link.active');
@@ -404,13 +515,7 @@ export function initSidebarNavGlide() {
             return;
         }
 
-        const menuRect = navMenu.getBoundingClientRect();
-        const linkRect = activeLink.getBoundingClientRect();
-        const useOffsets = menuRect.width <= 0 || linkRect.width <= 0;
-        const x = useOffsets ? activeLink.offsetLeft : (linkRect.left - menuRect.left + navMenu.scrollLeft);
-        const y = useOffsets ? activeLink.offsetTop : (linkRect.top - menuRect.top + navMenu.scrollTop);
-        const width = useOffsets ? activeLink.offsetWidth : linkRect.width;
-        const height = useOffsets ? activeLink.offsetHeight : linkRect.height;
+        const { useOffsets, x, y, width, height } = measureLink(activeLink);
 
         if (!navMenu.classList.contains('has-nav-glide')) {
             navMenu.classList.add('has-nav-glide');
@@ -427,14 +532,22 @@ export function initSidebarNavGlide() {
             pill.style.width = `${width}px`;
             pill.style.height = `${height}px`;
             pill.style.opacity = '1';
+            lastPos = { x, y, width, height };
             initialized = true;
             return;
         }
 
         try {
+            const targetFrom = lastPos || { x, y, width, height };
             activeAnim = animate(
                 pill,
-                { x, y, width, height, opacity: 1 },
+                {
+                    x: [targetFrom.x, x],
+                    y: [targetFrom.y, y],
+                    width: [targetFrom.width, width],
+                    height: [targetFrom.height, height],
+                    opacity: 1
+                },
                 SPRING_PRESETS.snappy
             );
         } catch (_e) {
@@ -443,10 +556,61 @@ export function initSidebarNavGlide() {
             pill.style.height = `${height}px`;
             pill.style.opacity = '1';
         }
+        lastPos = { x, y, width, height };
         initialized = true;
     };
 
+    const moveHoverPill = (linkEl) => {
+        if (!linkEl || linkEl.style.display === 'none' || linkEl.offsetHeight <= 0) return;
+        const { useOffsets, x, y, width, height } = measureLink(linkEl);
+        if (hoverAnim && typeof hoverAnim.stop === 'function') {
+            try { hoverAnim.stop(); } catch (_e) { /* ignore */ }
+            hoverAnim = null;
+        }
+        if (!hoverInitialized || prefersReducedMotion() || useOffsets) {
+            hoverPill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+            hoverPill.style.width = `${width}px`;
+            hoverPill.style.height = `${height}px`;
+            hoverPill.style.opacity = '1';
+            hoverInitialized = true;
+            return;
+        }
+        try {
+            hoverAnim = animate(
+                hoverPill,
+                { x, y, width, height, opacity: 1 },
+                SPRING_PRESETS.snappy
+            );
+        } catch (_e) {
+            hoverPill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+            hoverPill.style.width = `${width}px`;
+            hoverPill.style.height = `${height}px`;
+            hoverPill.style.opacity = '1';
+        }
+    };
+
+    const hideHoverPill = () => {
+        if (hoverAnim && typeof hoverAnim.stop === 'function') {
+            try { hoverAnim.stop(); } catch (_e) { /* ignore */ }
+            hoverAnim = null;
+        }
+        hoverPill.style.opacity = '0';
+        hoverInitialized = false;
+    };
+
     syncNavPill(true);
+
+    let lastHoveredLink = null;
+    navMenu.addEventListener('pointermove', (e) => {
+        const link = e.target && typeof e.target.closest === 'function' ? e.target.closest('.nav-link') : null;
+        if (!link || link === lastHoveredLink) return;
+        lastHoveredLink = link;
+        moveHoverPill(link);
+    }, { passive: true });
+    navMenu.addEventListener('pointerleave', () => {
+        lastHoveredLink = null;
+        hideHoverPill();
+    });
 
     if (typeof MutationObserver !== 'undefined') {
         const mo = new MutationObserver((mutations) => {
@@ -454,6 +618,7 @@ export function initSidebarNavGlide() {
                 m.target &&
                 m.target !== navMenu &&
                 m.target !== pill &&
+                m.target !== hoverPill &&
                 m.target.classList &&
                 m.target.classList.contains('nav-link')
             );
@@ -663,6 +828,7 @@ export function initMotionEngine() {
             EASE_FN,
             SPRING_PRESETS,
             setAnimatedNumber,
+            setStatProgressRing,
             animateViewEntrance,
             animateStaggerList,
             runThemeViewTransition,

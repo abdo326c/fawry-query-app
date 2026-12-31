@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fawry-app-cache-v79';
+const CACHE_NAME = 'fawry-app-cache-v80';
 const urlsToCache = [
   './',
   './index.html',

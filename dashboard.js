@@ -21,7 +21,7 @@ import {
     isRateStaleForEgyptNoon
 } from './fx-rates.js';
 import { renderIcons, ensureXlsx, formatMoney, SUPABASE_EXEMPT_OR_FILTER, Toast } from './app-utils.js';
-import { setAnimatedNumber, animateBankSplitWidths } from './motion-engine.js';
+import { setAnimatedNumber, animateBankSplitWidths, setStatProgressRing } from './motion-engine.js';
 
 class DashboardMixin {
     initDashboard() {
@@ -795,6 +795,7 @@ class DashboardMixin {
             setAnimatedNumber('stat-total-collections', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
             setAnimatedNumber('stat-total-transactions', '0', { value: 0, format: { maximumFractionDigits: 0 } });
             setAnimatedNumber('stat-valid-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
+            setStatProgressRing('stat-valid-pct', 0, 'success');
             setAnimatedNumber('stat-errors', '0', { value: 0, format: { maximumFractionDigits: 0 } });
             const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
             setTxt('stat-avg-tx', 'Avg: EGP 0.00 / tx');
@@ -802,8 +803,10 @@ class DashboardMixin {
             setTxt('stat-valid-count', '0 valid tx');
             setTxt('stat-unmapped-count', '0 unmapped item(s)');
             setAnimatedNumber('stat-settled-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
+            setStatProgressRing('stat-settled-pct', 0, 'info');
             setTxt('stat-settled-sub', '0 settled • 0 unsettled');
             setAnimatedNumber('stat-erp-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
+            setStatProgressRing('stat-erp-pct', 0, 'primary');
             setTxt('stat-erp-sub', '0 posted • 0 unposted');
             setTxt('dash-bank-badge-NUADCB136', '0.00');
             setTxt('dash-bank-badge-NUADIB64', '0.00');
@@ -1530,6 +1533,7 @@ class DashboardMixin {
                 suffix: '%',
                 format: { minimumFractionDigits: validPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
             });
+            setStatProgressRing('stat-valid-pct', Number(validPct), 'success');
             setAnimatedNumber('stat-errors', errorCount.toLocaleString(), {
                 value: errorCount,
                 format: { maximumFractionDigits: 0 }
@@ -1555,6 +1559,7 @@ class DashboardMixin {
                     suffix: '%',
                     format: { minimumFractionDigits: settledPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
                 });
+                setStatProgressRing(settledPctEl, Number(settledPct), 'info');
             }
             if (settledSubEl) settledSubEl.textContent = `${settledCount.toLocaleString()} settled • ${unsettledCount.toLocaleString()} unsettled`;
 
@@ -1568,6 +1573,7 @@ class DashboardMixin {
                     suffix: '%',
                     format: { minimumFractionDigits: erpPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
                 });
+                setStatProgressRing(erpPctEl, Number(erpPct), 'primary');
             }
             if (erpSubEl) erpSubEl.textContent = `${erpRecordedCount.toLocaleString()} posted • ${erpUnpostedCount.toLocaleString()} unposted`;
 

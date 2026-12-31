@@ -11,6 +11,7 @@ vi.mock('../supabase.js', () => ({
 import {
   EASE_FN,
   setAnimatedNumber,
+  setStatProgressRing,
   runThemeViewTransition,
   animateCopyMorph,
   initSidebarNavGlide
@@ -196,7 +197,9 @@ describe('Pack 3 Motion Engine & Tactile UI Integrations', () => {
     initSidebarNavGlide();
     const navMenu = document.querySelector('.sidebar .nav-menu');
     const pill = navMenu.querySelector(':scope > .nav-active-pill');
+    const hoverPill = navMenu.querySelector(':scope > .nav-hover-pill');
     expect(pill).not.toBeNull();
+    expect(hoverPill).not.toBeNull();
     expect(navMenu.classList.contains('has-nav-glide')).toBe(true);
 
     // Switch active link and flush microtask observers
@@ -204,5 +207,38 @@ describe('Pack 3 Motion Engine & Tactile UI Integrations', () => {
     links[0].classList.add('active');
     await Promise.resolve();
     expect(pill.style.opacity).toBe('1');
+  });
+
+  test('setStatProgressRing creates SVG ring, preserves .stat-icon, and clamps 0/50/100%', () => {
+    document.body.innerHTML = `
+      <div class="stat-card">
+        <div class="stat-card-header">
+          <span class="stat-label">Valid IDs</span>
+          <i class="stat-icon"></i>
+        </div>
+        <div class="stat-value" id="stat-ring-test">0%</div>
+      </div>
+    `;
+    const c = 2 * Math.PI * 14;
+
+    setStatProgressRing('stat-ring-test', 0, 'success');
+    const card = document.querySelector('.stat-card');
+    expect(card.classList.contains('has-progress-ring')).toBe(true);
+    expect(card.querySelector('.stat-icon')).not.toBeNull();
+    const fill = card.querySelector('.stat-progress-ring.is-success .ring-fill');
+    expect(fill).not.toBeNull();
+    expect(Number(fill.dataset.targetOffset)).toBeCloseTo(c, 2);
+
+    setStatProgressRing('stat-ring-test', 50, 'info');
+    expect(card.querySelector('.stat-progress-ring.is-info')).not.toBeNull();
+    expect(Number(fill.getAttribute('stroke-dashoffset'))).toBeCloseTo(c * 0.5, 2);
+
+    setStatProgressRing('stat-ring-test', 140, 'primary');
+    expect(fill.dataset.pct).toBe('100');
+    expect(Number(fill.getAttribute('stroke-dashoffset'))).toBeCloseTo(0, 2);
+
+    setStatProgressRing('stat-ring-test', -25, 'primary');
+    expect(fill.dataset.pct).toBe('0');
+    expect(Number(fill.getAttribute('stroke-dashoffset'))).toBeCloseTo(c, 2);
   });
 });

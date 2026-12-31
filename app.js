@@ -48,7 +48,8 @@ import {
     runThemeViewTransition,
     animateViewEntrance,
     animateStaggerList,
-    animateCopyMorph
+    animateCopyMorph,
+    setAnimatedNumber
 } from './motion-engine.js';
 import { applyDashboardMixin } from './dashboard.js';
 import { applyNotificationsMixin } from './notifications-ui.js';
@@ -2801,10 +2802,23 @@ class App {
         const elPageAmt = document.getElementById('tx-stat-page-amount');
         const elHealth = document.getElementById('tx-stat-page-health');
         const elFilterAmt = document.getElementById('tx-stat-filter-amount');
-        if (elCount) elCount.textContent = (totalCount || 0).toLocaleString();
+        if (elCount) {
+            setAnimatedNumber(elCount, (totalCount || 0).toLocaleString(), {
+                value: totalCount || 0,
+                format: { maximumFractionDigits: 0 }
+            });
+        }
         if (elFilterAmt) {
             const filterTotal = Number(filterSums?.item_price);
-            elFilterAmt.textContent = Number.isFinite(filterTotal) && filterSums ? `EGP ${formatMoney(filterTotal)}` : '—';
+            if (Number.isFinite(filterTotal) && filterSums) {
+                setAnimatedNumber(elFilterAmt, `EGP ${formatMoney(filterTotal)}`, {
+                    value: filterTotal,
+                    prefix: 'EGP ',
+                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                });
+            } else {
+                setAnimatedNumber(elFilterAmt, '—', null);
+            }
         }
 
         if (error) {
@@ -2813,7 +2827,13 @@ class App {
         }
 
         if (!data || data.length === 0) {
-            if (elPageAmt) elPageAmt.textContent = 'EGP 0.00';
+            if (elPageAmt) {
+                setAnimatedNumber(elPageAmt, 'EGP 0.00', {
+                    value: 0,
+                    prefix: 'EGP ',
+                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                });
+            }
             if (elHealth) elHealth.textContent = '0 Valid';
             this.currentPageTransactions = [];
             tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><i data-lucide="inbox" style="width:48px;height:48px;opacity:0.5;"></i><h3>No transactions found</h3><p>Try adjusting your filters or go to Import CSV to add data.</p></div></td></tr>';
@@ -2826,7 +2846,13 @@ class App {
         const pageValidCount = data.filter(r => getEffectiveIdStatus(r) === 'Valid').length;
         const pageExemptCount = data.filter(r => getEffectiveIdStatus(r) === 'Exempt').length;
         const pageIssueCount = data.filter(r => !isNonInvalidTransaction(r)).length;
-        if (elPageAmt) elPageAmt.textContent = `EGP ${formatMoney(pageAmount)}`;
+        if (elPageAmt) {
+            setAnimatedNumber(elPageAmt, `EGP ${formatMoney(pageAmount)}`, {
+                value: pageAmount,
+                prefix: 'EGP ',
+                format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+            });
+        }
         if (elHealth) {
             const parts = [`<span style="color: var(--success);">${pageValidCount} Valid</span>`];
             if (pageExemptCount > 0) {
