@@ -254,25 +254,50 @@ export class Toast {
         if (type === 'error') iconName = 'alert-circle';
         if (type === 'warning') iconName = 'alert-triangle';
 
+        const duration = TOAST_DURATIONS[type] || TOAST_DURATIONS.info;
         toast.innerHTML = `
             <i data-lucide="${iconName}" class="toast-icon"></i>
             <div class="toast-content">${escapeHTML(msg)}</div>
-            <button type="button" class="toast-close" aria-label="Dismiss notification">&times;</button>
+            <button type="button" class="toast-close" aria-label="Dismiss notification"><i data-lucide="x" style="width:14px;height:14px;"></i></button>
+            <div class="toast-progress" aria-hidden="true"><div class="toast-progress-bar" style="animation-duration:${duration}ms"></div></div>
         `;
 
         let hideTimer = null;
+        let remainingMs = duration;
+        let startedAt = Date.now();
+        let paused = false;
+
         const dismiss = () => {
             if (toast.classList.contains('toast-hiding')) return;
             clearTimeout(hideTimer);
+            hideTimer = null;
             toast.classList.add('toast-hiding');
             setTimeout(() => toast.remove(), 300);
         };
+        const scheduleDismiss = (ms) => {
+            clearTimeout(hideTimer);
+            startedAt = Date.now();
+            hideTimer = setTimeout(dismiss, ms);
+        };
+
+        toast.addEventListener('mouseenter', () => {
+            if (paused || toast.classList.contains('toast-hiding')) return;
+            paused = true;
+            clearTimeout(hideTimer);
+            hideTimer = null;
+            remainingMs = Math.max(0, remainingMs - (Date.now() - startedAt));
+        });
+        toast.addEventListener('mouseleave', () => {
+            if (!paused || toast.classList.contains('toast-hiding')) return;
+            paused = false;
+            scheduleDismiss(Math.max(400, remainingMs));
+        });
         toast.querySelector('.toast-close')?.addEventListener('click', dismiss);
 
         container.appendChild(toast);
         if (window.lucide) lucide.createIcons({ root: toast });
 
-        hideTimer = setTimeout(dismiss, TOAST_DURATIONS[type] || TOAST_DURATIONS.info);
+        scheduleDismiss(duration);
     }
 
     static showLoading(msg) {

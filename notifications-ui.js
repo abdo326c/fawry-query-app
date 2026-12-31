@@ -3,6 +3,7 @@
 import { supabase } from './supabase.js';
 import { renderIcons } from './app-utils.js';
 import { escapeHTML } from './rules.js';
+import { animateStaggerList } from './motion-engine.js';
 
 const POLL_MS = 300000;
 const SEVERITY_ICON = { error: 'alert-octagon', warning: 'alert-triangle', success: 'check-circle', info: 'info' };
@@ -79,9 +80,16 @@ class NotificationsMixin {
     setNotificationBadge(n) {
         const badge = document.getElementById('notif-badge');
         const bell = document.getElementById('btn-notifications');
+        const prev = Number(this._lastNotifUnreadCount || 0);
+        this._lastNotifUnreadCount = n;
         if (badge) {
             badge.textContent = n > 99 ? '99+' : String(n);
             badge.classList.toggle('hidden', !n);
+            if (n > prev && n > 0) {
+                badge.classList.remove('is-badge-pop');
+                void badge.offsetWidth;
+                badge.classList.add('is-badge-pop');
+            }
         }
         if (bell) {
             bell.title = n ? `Notifications (${n} new)` : 'Notifications';
@@ -132,6 +140,7 @@ class NotificationsMixin {
                 </${clickable ? 'button' : 'div'}>`;
         }).join('');
         renderIcons(list);
+        animateStaggerList(list, '.notif-item', { maxItems: 10, staggerSec: 0.02 });
     }
 
     async openNotificationsPanel() {

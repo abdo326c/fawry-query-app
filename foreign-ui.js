@@ -41,6 +41,7 @@ import {
     Toast,
     withDropdownTaskProgress
 } from './app-utils.js';
+import { setAnimatedNumber } from './motion-engine.js';
 
 /** Keep-copy score for BM duplicate groups: ERP-posted > Valid ID > manual match > external ref. */
 export function scoreForeignDuplicateKeepCopy(r) {
@@ -870,11 +871,24 @@ class ForeignUiMixin {
             const el = document.getElementById(id);
             if (el) el.textContent = text;
         };
-        setEl('foreign-stat-count', rows.length.toLocaleString());
-        setEl('foreign-stat-amount', `${currency} ${formatMoney(totalAmt)}`);
-        setEl('foreign-stat-valid', validCount.toLocaleString());
+        setAnimatedNumber('foreign-stat-count', rows.length.toLocaleString(), {
+            value: rows.length,
+            format: { maximumFractionDigits: 0 }
+        });
+        setAnimatedNumber('foreign-stat-amount', `${currency} ${formatMoney(totalAmt)}`, {
+            value: totalAmt,
+            prefix: `${currency} `,
+            format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        });
+        setAnimatedNumber('foreign-stat-valid', validCount.toLocaleString(), {
+            value: validCount,
+            format: { maximumFractionDigits: 0 }
+        });
         setEl('foreign-stat-name-matched', nameMatchedCount.toLocaleString());
-        setEl('foreign-stat-invalid', invalidCount.toLocaleString());
+        setAnimatedNumber('foreign-stat-invalid', invalidCount.toLocaleString(), {
+            value: invalidCount,
+            format: { maximumFractionDigits: 0 }
+        });
 
         const tbody = document.getElementById('foreign-transactions-body');
         if (!tbody) return;

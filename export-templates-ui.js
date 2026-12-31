@@ -11,6 +11,7 @@ import {
     getExportScopeConfig,
     sanitizeTemplateColumns
 } from './export-templates.js';
+import { createSortableColumnList } from './motion-engine.js';
 
 class ExportTemplatesUiMixin {
     async loadExportTemplates() {
@@ -147,7 +148,7 @@ class ExportTemplatesUiMixin {
                         </div>
                         <div>
                             <h2 id="et-modal-title">Export Templates — ${escapeHTML(cfg.label)}</h2>
-                            <p class="et-subtitle">Choose columns &amp; format. Your default runs on 1-click Export.</p>
+                            <p class="et-subtitle">Drag handles or use arrows to order columns. Your default runs on 1-click Export.</p>
                         </div>
                     </div>
                     <button type="button" class="btn-close" id="et-btn-close" aria-label="Close"><i data-lucide="x"></i></button>
@@ -241,8 +242,11 @@ class ExportTemplatesUiMixin {
         if (btnDelete) window.attachHoldToConfirm?.(btnDelete, 850);
         window.syncSegmentedPills?.(overlay);
 
+        let sortableCtrl = null;
         const closeModal = () => {
             document.removeEventListener('keydown', onKeyDown);
+            sortableCtrl?.destroy?.();
+            sortableCtrl = null;
             overlay.remove();
         };
         const onKeyDown = (e) => {
@@ -322,8 +326,20 @@ class ExportTemplatesUiMixin {
             updateCountAndHint();
         };
 
+        const gripSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg>';
         const chevronUpSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>';
         const chevronDownSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+        sortableCtrl = createSortableColumnList(colListEl, {
+            itemSelector: '.et-col-row',
+            handleSelector: '.et-drag-handle',
+            onReorder: (fromIdx, toIdx) => {
+                if (fromIdx < 0 || toIdx < 0 || fromIdx >= draftOrder.length || toIdx >= draftOrder.length || fromIdx === toIdx) return;
+                const [moved] = draftOrder.splice(fromIdx, 1);
+                draftOrder.splice(toIdx, 0, moved);
+                renderColumns();
+            }
+        });
 
         const renderColumns = () => {
             let pos = 1;
@@ -336,6 +352,7 @@ class ExportTemplatesUiMixin {
                 const extraTag = def.optional ? '<span class="et-extra-badge">Extra</span>' : '';
                 return `
                     <div class="et-col-row ${isChecked ? 'is-checked' : ''}" data-col-key="${escapeHTML(key)}">
+                        <button type="button" class="et-drag-handle" aria-label="Drag to reorder ${escapeHTML(def.label)}" title="Drag to reorder">${gripSvg}</button>
                         <label class="et-col-label">
                             <span class="et-col-order">${orderLabel}</span>
                             <input type="checkbox" class="et-col-check" value="${escapeHTML(key)}" ${checked}>
@@ -374,6 +391,8 @@ class ExportTemplatesUiMixin {
                     renderColumns();
                 });
             });
+
+            sortableCtrl?.sync?.();
         };
 
         const loadTemplateIntoDraft = (tpl) => {

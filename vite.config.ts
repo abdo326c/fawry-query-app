@@ -62,6 +62,15 @@ export default defineConfig({
           if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) {
             return 'vendor-react';
           }
+          if (
+            id.includes('node_modules/motion') ||
+            id.includes('node_modules/framer-motion') ||
+            id.includes('node_modules/number-flow') ||
+            id.includes('node_modules/bezier-easing') ||
+            id.includes('node_modules/@dnd-kit')
+          ) {
+            return 'vendor-motion';
+          }
           if (/src[\\/]components[\\/]bm[\\/]/.test(id)) {
             return 'react-bm';
           }

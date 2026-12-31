@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fawry-app-cache-v78';
+const CACHE_NAME = 'fawry-app-cache-v79';
 const urlsToCache = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const urlsToCache = [
   './vendor/flatpickr-light.css',
   './app.js?v=2.7.6',
   './app-utils.js',
+  './motion-engine.js',
   './dashboard.js',
   './notifications-ui.js',
   './auto-matcher.js',

@@ -119,8 +119,9 @@
             });
             document.addEventListener('click', (e) => {
                 if (e.target && e.target.closest && e.target.closest('#btn-theme-toggle')) {
+                    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                     const themeBtn = document.getElementById('btn-theme-toggle');
-                    if (themeBtn) {
+                    if (themeBtn && !reduceMotion && typeof document.startViewTransition !== 'function') {
                         themeBtn.classList.remove('is-spinning');
                         void themeBtn.offsetWidth;
                         themeBtn.classList.add('is-spinning');

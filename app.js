@@ -43,6 +43,13 @@ import {
     clearButtonProgress,
     Toast
 } from './app-utils.js';
+import {
+    initMotionEngine,
+    runThemeViewTransition,
+    animateViewEntrance,
+    animateStaggerList,
+    animateCopyMorph
+} from './motion-engine.js';
 import { applyDashboardMixin } from './dashboard.js';
 import { applyNotificationsMixin } from './notifications-ui.js';
 import { applyAutoMatcherMixin } from './auto-matcher.js';
@@ -149,6 +156,7 @@ class App {
         this._ar360Cache = new Map();
         this.initForeignTransactions();
         this.initExportTemplateGears();
+        initMotionEngine();
         renderIcons();
         this.initAuth();
     }
@@ -1026,23 +1034,26 @@ class App {
         }
 
         btnToggle.addEventListener('click', () => {
-            const isLight = htmlEl.classList.contains('light');
-            if (isLight) {
-                htmlEl.classList.remove('light');
-                htmlEl.classList.add('dark');
-                saveTheme('dark');
-                if(iconEl) iconEl.setAttribute('data-lucide', 'sun');
-                if(textEl) textEl.innerText = 'Light Mode';
-                if (fpThemeEl) fpThemeEl.href = "vendor/flatpickr-dark.css";
-            } else {
-                htmlEl.classList.remove('dark');
-                htmlEl.classList.add('light');
-                saveTheme('light');
-                if(iconEl) iconEl.setAttribute('data-lucide', 'moon');
-                if(textEl) textEl.innerText = 'Dark Mode';
-                if (fpThemeEl) fpThemeEl.href = "vendor/flatpickr-light.css";
-            }
-            renderIcons(document.getElementById('theme-toggle') || undefined);
+            const applyTheme = () => {
+                const isLight = htmlEl.classList.contains('light');
+                if (isLight) {
+                    htmlEl.classList.remove('light');
+                    htmlEl.classList.add('dark');
+                    saveTheme('dark');
+                    if (iconEl) iconEl.setAttribute('data-lucide', 'sun');
+                    if (textEl) textEl.innerText = 'Light Mode';
+                    if (fpThemeEl) fpThemeEl.href = "vendor/flatpickr-dark.css";
+                } else {
+                    htmlEl.classList.remove('dark');
+                    htmlEl.classList.add('light');
+                    saveTheme('light');
+                    if (iconEl) iconEl.setAttribute('data-lucide', 'moon');
+                    if (textEl) textEl.innerText = 'Dark Mode';
+                    if (fpThemeEl) fpThemeEl.href = "vendor/flatpickr-light.css";
+                }
+                renderIcons(document.getElementById('theme-toggle') || undefined);
+            };
+            runThemeViewTransition(applyTheme, btnToggle);
         });
     }
 
@@ -1210,7 +1221,11 @@ class App {
                 
                 // Show view
                 document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-                document.getElementById(`view-${tabId}`).classList.add('active');
+                const nextView = document.getElementById(`view-${tabId}`);
+                if (nextView) {
+                    nextView.classList.add('active');
+                    animateViewEntrance(nextView);
+                }
 
                 // Persist active tab & shareable filters in URL hash & sessionStorage
                 try {
@@ -1465,8 +1480,7 @@ class App {
                 ta.remove();
             }
             if (triggerEl && triggerEl.classList) {
-                triggerEl.classList.add('is-copied');
-                setTimeout(() => triggerEl.classList.remove('is-copied'), 1200);
+                animateCopyMorph(triggerEl, 1400);
             }
             Toast.show(`Copied ${label}: ${val}`, 'success');
         } catch (_e) {
@@ -3644,6 +3658,7 @@ class App {
                     }
 
                     resultsContainer.innerHTML = html;
+                    animateStaggerList(resultsContainer, '.search-result-item');
 
                     resultsContainer.querySelectorAll('.search-result-item').forEach(item => {
                         item.addEventListener('click', () => {

@@ -21,6 +21,7 @@ import {
     isRateStaleForEgyptNoon
 } from './fx-rates.js';
 import { renderIcons, ensureXlsx, formatMoney, SUPABASE_EXEMPT_OR_FILTER, Toast } from './app-utils.js';
+import { setAnimatedNumber, animateBankSplitWidths } from './motion-engine.js';
 
 class DashboardMixin {
     initDashboard() {
@@ -179,7 +180,15 @@ class DashboardMixin {
 
             const anyCollapsed = toggles.some(t => !t.classList.contains('expanded'));
             toggles.forEach(t => t.classList.toggle('expanded', anyCollapsed));
-            dayRows.forEach(r => { r.style.display = anyCollapsed ? 'table-row' : 'none'; });
+            dayRows.forEach((r, idx) => {
+                r.style.display = anyCollapsed ? 'table-row' : 'none';
+                if (anyCollapsed && idx < 24) {
+                    r.classList.remove('is-expanding');
+                    void r.offsetWidth;
+                    r.classList.add('is-expanding');
+                    setTimeout(() => r.classList.remove('is-expanding'), 220);
+                }
+            });
 
             const labelEl = document.getElementById('dashboard-toggle-months-label');
             if (labelEl) {
@@ -232,7 +241,15 @@ class DashboardMixin {
                         dayRows.forEach(r => r.style.display = 'none');
                     } else {
                         toggleContainer.classList.add('expanded');
-                        dayRows.forEach(r => r.style.display = 'table-row');
+                        dayRows.forEach((r, idx) => {
+                            r.style.display = 'table-row';
+                            if (idx < 31) {
+                                r.classList.remove('is-expanding');
+                                void r.offsetWidth;
+                                r.classList.add('is-expanding');
+                                setTimeout(() => r.classList.remove('is-expanding'), 220);
+                            }
+                        });
                     }
                     const allToggles = Array.from(pivotBody.querySelectorAll('.month-toggle'));
                     const anyCollapsed = allToggles.some(t => !t.classList.contains('expanded'));
@@ -320,12 +337,14 @@ class DashboardMixin {
 
                 navigator.clipboard.write(data).then(() => {
                     const orig = btnCopy.innerHTML;
-                    btnCopy.innerHTML = '<i data-lucide="check"></i> Copied!';
+                    btnCopy.classList.add('is-copied');
+                    btnCopy.innerHTML = '<i data-lucide="check" class="copy-morph-check"></i> Copied!';
                     renderIcons(btnCopy);
                     setTimeout(() => {
+                        btnCopy.classList.remove('is-copied');
                         btnCopy.innerHTML = orig;
                         renderIcons(btnCopy);
-                    }, 2000);
+                    }, 1800);
                 }).catch(err => {
                     Toast.show('Failed to copy: ' + err.message, 'error');
                 });
@@ -773,25 +792,25 @@ class DashboardMixin {
             this.lastDashboardReport = null;
             tbody.innerHTML = '<tr><td colspan="2" style="text-align: center;">No bank selected</td></tr>';
             tfoot.innerHTML = '<tr><td>Grand Total</td><td>0.00</td></tr>';
-            document.getElementById('stat-total-collections').textContent = 'EGP 0.00';
-            document.getElementById('stat-total-transactions').textContent = '0';
-            document.getElementById('stat-valid-pct').textContent = '0%';
-            document.getElementById('stat-errors').textContent = '0';
+            setAnimatedNumber('stat-total-collections', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
+            setAnimatedNumber('stat-total-transactions', '0', { value: 0, format: { maximumFractionDigits: 0 } });
+            setAnimatedNumber('stat-valid-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
+            setAnimatedNumber('stat-errors', '0', { value: 0, format: { maximumFractionDigits: 0 } });
             const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
             setTxt('stat-avg-tx', 'Avg: EGP 0.00 / tx');
             setTxt('stat-active-days', '0 active days');
             setTxt('stat-valid-count', '0 valid tx');
             setTxt('stat-unmapped-count', '0 unmapped item(s)');
-            setTxt('stat-settled-pct', '0%');
+            setAnimatedNumber('stat-settled-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
             setTxt('stat-settled-sub', '0 settled • 0 unsettled');
-            setTxt('stat-erp-pct', '0%');
+            setAnimatedNumber('stat-erp-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
             setTxt('stat-erp-sub', '0 posted • 0 unposted');
             setTxt('dash-bank-badge-NUADCB136', '0.00');
             setTxt('dash-bank-badge-NUADIB64', '0.00');
             setTxt('dash-bank-badge-NuMisrUsd5', '0.00');
-            setTxt('dashboard-split-cb136-val', 'EGP 0.00');
-            setTxt('dashboard-split-ib64-val', 'EGP 0.00');
-            setTxt('dashboard-split-misrusd5-val', 'USD 0.00');
+            setAnimatedNumber('dashboard-split-cb136-val', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
+            setAnimatedNumber('dashboard-split-ib64-val', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
+            setAnimatedNumber('dashboard-split-misrusd5-val', 'USD 0.00', { value: 0, prefix: 'USD ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
             setTxt('dashboard-split-misrusd5-egp', '(≈ EGP 0.00)');
             setTxt('dashboard-bank-split-label', 'NUADCB136: 0% • NUADIB64: 0% • NuMisrUsd5: 0%');
             const topCat = document.getElementById('dashboard-top-categories');
@@ -1016,17 +1035,37 @@ class DashboardMixin {
             const bar64 = document.getElementById('dashboard-bar-ib64');
             const barMisr = document.getElementById('dashboard-bar-misrusd5');
             if (bar136 && bar64) {
-                bar136.style.width = `${combinedBankTotal > 0 ? cb136Pct : 34}%`;
-                bar64.style.width = `${combinedBankTotal > 0 ? ib64Pct : 33}%`;
-                if (barMisr) barMisr.style.width = `${combinedBankTotal > 0 ? misrUsd5Pct : 33}%`;
+                animateBankSplitWidths([
+                    { el: bar136, pct: combinedBankTotal > 0 ? cb136Pct : 34 },
+                    { el: bar64, pct: combinedBankTotal > 0 ? ib64Pct : 33 },
+                    ...(barMisr ? [{ el: barMisr, pct: combinedBankTotal > 0 ? misrUsd5Pct : 33 }] : [])
+                ]);
             }
             const split136El = document.getElementById('dashboard-split-cb136-val');
             const split64El = document.getElementById('dashboard-split-ib64-val');
             const splitMisrEl = document.getElementById('dashboard-split-misrusd5-val');
             const splitMisrEgpEl = document.getElementById('dashboard-split-misrusd5-egp');
-            if (split136El) split136El.textContent = `EGP ${formatMoney(cb136Val)}`;
-            if (split64El) split64El.textContent = `EGP ${formatMoney(ib64Val)}`;
-            if (splitMisrEl) splitMisrEl.textContent = `USD ${formatMoney(misrUsd5UsdTotal)}`;
+            if (split136El) {
+                setAnimatedNumber(split136El, `EGP ${formatMoney(cb136Val)}`, {
+                    value: cb136Val,
+                    prefix: 'EGP ',
+                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                });
+            }
+            if (split64El) {
+                setAnimatedNumber(split64El, `EGP ${formatMoney(ib64Val)}`, {
+                    value: ib64Val,
+                    prefix: 'EGP ',
+                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                });
+            }
+            if (splitMisrEl) {
+                setAnimatedNumber(splitMisrEl, `USD ${formatMoney(misrUsd5UsdTotal)}`, {
+                    value: misrUsd5UsdTotal,
+                    prefix: 'USD ',
+                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                });
+            }
             if (splitMisrEgpEl) {
                 const resolvedFx = resolveUsdToEgpRate(dateTo, this.fxStore);
                 if (!(resolvedFx.rate > 0)) {
@@ -1337,7 +1376,11 @@ class DashboardMixin {
 
             // Update Stat Cards & Top Categories
             const totalCollections = bankTotals.Total || 0;
-            document.getElementById('stat-total-collections').textContent = `EGP ${formatMoney(totalCollections)}`;
+            setAnimatedNumber('stat-total-collections', `EGP ${formatMoney(totalCollections)}`, {
+                value: totalCollections,
+                prefix: 'EGP ',
+                format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+            });
             
             let validCount = 0;
             let exemptCount = 0;
@@ -1462,7 +1505,10 @@ class DashboardMixin {
                 });
             }
             
-            document.getElementById('stat-total-transactions').textContent = (totalCountAll || 0).toLocaleString();
+            setAnimatedNumber('stat-total-transactions', (totalCountAll || 0).toLocaleString(), {
+                value: totalCountAll || 0,
+                format: { maximumFractionDigits: 0 }
+            });
             
             const avgTx = totalCountAll > 0 ? (totalCollections / totalCountAll) : 0;
             const avgEl = document.getElementById('stat-avg-tx');
@@ -1479,8 +1525,15 @@ class DashboardMixin {
             const validPct = checkableTotal > 0 ? ((validCount / checkableTotal) * 100).toFixed(1) : (totalCountAll > 0 ? '100.0' : 0);
             const errorCount = Math.max(0, (totalCountAll || 0) - (validCount || 0) - (exemptCount || 0));
             
-            document.getElementById('stat-valid-pct').textContent = `${validPct}%`;
-            document.getElementById('stat-errors').textContent = errorCount.toLocaleString();
+            setAnimatedNumber('stat-valid-pct', `${validPct}%`, {
+                value: Number(validPct),
+                suffix: '%',
+                format: { minimumFractionDigits: validPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
+            });
+            setAnimatedNumber('stat-errors', errorCount.toLocaleString(), {
+                value: errorCount,
+                format: { maximumFractionDigits: 0 }
+            });
 
             const validCountEl = document.getElementById('stat-valid-count');
             if (validCountEl) {
@@ -1496,14 +1549,26 @@ class DashboardMixin {
             const unsettledCount = Math.max(0, totalCountAll - settledCount);
             const settledPctEl = document.getElementById('stat-settled-pct');
             const settledSubEl = document.getElementById('stat-settled-sub');
-            if (settledPctEl) settledPctEl.textContent = `${settledPct}%`;
+            if (settledPctEl) {
+                setAnimatedNumber(settledPctEl, `${settledPct}%`, {
+                    value: Number(settledPct),
+                    suffix: '%',
+                    format: { minimumFractionDigits: settledPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
+                });
+            }
             if (settledSubEl) settledSubEl.textContent = `${settledCount.toLocaleString()} settled • ${unsettledCount.toLocaleString()} unsettled`;
 
             const erpPct = totalCountAll > 0 ? ((erpRecordedCount / totalCountAll) * 100).toFixed(1) : 0;
             const erpUnpostedCount = Math.max(0, totalCountAll - erpRecordedCount);
             const erpPctEl = document.getElementById('stat-erp-pct');
             const erpSubEl = document.getElementById('stat-erp-sub');
-            if (erpPctEl) erpPctEl.textContent = `${erpPct}%`;
+            if (erpPctEl) {
+                setAnimatedNumber(erpPctEl, `${erpPct}%`, {
+                    value: Number(erpPct),
+                    suffix: '%',
+                    format: { minimumFractionDigits: erpPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
+                });
+            }
             if (erpSubEl) erpSubEl.textContent = `${erpRecordedCount.toLocaleString()} posted • ${erpUnpostedCount.toLocaleString()} unposted`;
 
             const fxRefInfo = resolveUsdToEgpRate(dateTo, this.fxStore);

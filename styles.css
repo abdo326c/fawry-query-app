@@ -73,6 +73,23 @@
     --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    /* Pack 3: Shared Motion Curves & Durations */
+    --ease-expo-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-quint-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-smooth: cubic-bezier(0.65, 0, 0.35, 1);
+    --dur-micro: 140ms;
+    --dur-fast: 200ms;
+    --dur-base: 280ms;
+    --dur-slow: 420ms;
+
+    /* Pack 3: Liquid Glass Chrome & Spotlight Tokens (Dark) */
+    --glass-bg: rgba(20, 24, 33, 0.84);
+    --glass-border: rgba(255, 255, 255, 0.13);
+    --glass-highlight: rgba(255, 255, 255, 0.09);
+    --glass-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.72), 0 4px 14px -4px rgba(0, 0, 0, 0.38);
+    --spotlight-color: rgba(20, 184, 166, 0.11);
 }
 
 /* Light Theme — Warm Paper & Soft Stone (Eye-Comfort, Zero Pure White Glare) */
@@ -122,6 +139,13 @@
 
     --shadow-card: 0 1px 2px rgba(40, 36, 28, 0.05), 0 4px 16px -8px rgba(40, 36, 28, 0.08);
     --shadow-modal: 0 24px 48px -12px rgba(35, 34, 31, 0.22);
+
+    /* Pack 3: Liquid Glass Chrome & Spotlight Tokens (Light) */
+    --glass-bg: rgba(247, 244, 238, 0.88);
+    --glass-border: rgba(65, 58, 45, 0.16);
+    --glass-highlight: rgba(255, 255, 255, 0.65);
+    --glass-shadow: 0 18px 40px -16px rgba(40, 36, 28, 0.22), 0 4px 12px -4px rgba(40, 36, 28, 0.1);
+    --spotlight-color: rgba(15, 118, 110, 0.08);
 }
 
 /* Reset */
@@ -3384,3 +3408,503 @@ button.notif-item:hover, button.notif-item:focus-visible { background: var(--bg-
         transition-delay: 0ms !important;
     }
 }
+
+/* ==========================================================================
+   Pack 3: Cohesive Motion, Liquid Glass Chrome, Spotlight & Precision UI
+   Integrates: bezier-easing • motion • number-flow • @dnd-kit/dom
+   Adapted patterns: Magic UI • Liquid Glass • React Bits • Animate UI • Affect UI
+   ========================================================================== */
+
+/* 1. Magic UI Circular View Transition Theme Ripple */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+    z-index: 1;
+}
+::view-transition-new(root) {
+    z-index: 9999;
+}
+
+/* 2. Refined Liquid Glass strictly on floating chrome & overlays (never tables/inputs) */
+.workspace-topbar,
+.search-box,
+.notif-panel,
+.action-dropdown-menu,
+.header-filter-popover,
+.toast {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    border-color: var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+}
+.workspace-topbar {
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    box-shadow: inset 0 -1px 0 var(--border-color);
+}
+
+/* 3. MagicCard / SpotlightCard cursor-tracking jade-teal radial sheen */
+.hero-treasury-card,
+.stat-card,
+.auth-shell,
+.search-box {
+    position: relative;
+    overflow: hidden;
+}
+.notif-panel {
+    overflow: hidden;
+}
+.hero-treasury-card > *,
+.stat-card > *,
+.auth-shell > *,
+.search-box > *,
+.notif-panel > * {
+    position: relative;
+    z-index: 1;
+}
+.hero-treasury-card::after,
+.stat-card::after,
+.auth-shell::after,
+.search-box::after,
+.notif-panel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background: radial-gradient(
+        280px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+        var(--spotlight-color),
+        transparent 70%
+    );
+    opacity: var(--spot-opacity, 0);
+    transition: opacity 220ms var(--ease-expo-out);
+}
+/* Ensure decorative glow stays behind content */
+.hero-treasury-card::before {
+    z-index: 0;
+}
+
+/* 4. Animate UI Sidebar Spring-Gliding Active Nav Pill */
+.nav-menu {
+    position: relative;
+}
+.nav-active-pill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    border-radius: 8px;
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-border);
+    box-shadow: inset 2.5px 0 0 var(--primary);
+    opacity: 0;
+    z-index: 0;
+    will-change: transform, width, height;
+}
+.nav-menu.has-nav-glide .nav-link {
+    position: relative;
+    z-index: 1;
+}
+.nav-menu.has-nav-glide .nav-link.active {
+    background: transparent;
+    border-color: transparent;
+}
+
+/* 5. Auth Overlay Blur-Fade Entrance */
+@keyframes authShellEnter {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.985);
+        filter: blur(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        filter: blur(0);
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .auth-overlay:not(.hidden) .auth-shell {
+        animation: authShellEnter 360ms var(--ease-expo-out) both;
+    }
+}
+
+/* 6. @starting-style Modals, Drawers & Global Search (synchronous .hidden preserved) */
+.modal {
+    opacity: 1;
+    transition: opacity var(--dur-fast) var(--ease-expo-out);
+}
+.modal .modal-content {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition: opacity var(--dur-fast) var(--ease-expo-out), transform var(--dur-base) var(--ease-expo-out);
+}
+@keyframes drawerSlideIn {
+    from {
+        opacity: 0;
+        transform: translateX(28px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+.modal.modal-drawer .modal-content {
+    transform: translateX(0);
+    transition: opacity var(--dur-fast) var(--ease-expo-out), transform var(--dur-base) var(--ease-sheet);
+}
+.modal.modal-drawer:not(.hidden) .modal-content {
+    animation: drawerSlideIn var(--dur-base) var(--ease-sheet) both;
+}
+@starting-style {
+    .modal:not(.hidden) {
+        opacity: 0;
+    }
+    .modal:not(.hidden) .modal-content {
+        opacity: 0;
+        transform: translateY(10px) scale(0.982);
+    }
+    .modal.modal-drawer:not(.hidden) .modal-content {
+        opacity: 0;
+        transform: translateX(28px);
+    }
+}
+
+.search-overlay {
+    transition: opacity var(--dur-micro) var(--ease-expo-out), visibility 0s linear var(--dur-micro);
+}
+.search-overlay.active {
+    transition: opacity var(--dur-fast) var(--ease-expo-out), visibility 0s linear 0s;
+}
+.search-overlay .search-box {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+    transition: opacity var(--dur-micro) var(--ease-expo-out), transform var(--dur-fast) var(--ease-expo-out);
+}
+.search-overlay.active .search-box {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+.search-shortcut {
+    box-shadow: inset 0 -1px 0 var(--border-strong), 0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+/* 7. Affect UI Toast Notification Stack & Auto-Dismiss Progress Hairline */
+@keyframes toastSpringIn {
+    from {
+        opacity: 0;
+        transform: translateX(16px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0) scale(1);
+    }
+}
+@keyframes toastProgressDrain {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+}
+.toast {
+    position: relative;
+    overflow: hidden;
+    animation: toastSpringIn var(--dur-base) var(--ease-expo-out) both;
+}
+.toast.toast-hiding {
+    opacity: 0;
+    transform: translateX(18px) scale(0.97);
+    transition: opacity 180ms ease, transform 200ms var(--ease-quint-out);
+}
+.toast-close {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: color var(--dur-micro) ease, background-color var(--dur-micro) ease;
+}
+.toast-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2.5px;
+    background: var(--border-color);
+    pointer-events: none;
+}
+.toast-progress-bar {
+    width: 100%;
+    height: 100%;
+    transform-origin: left center;
+    background: var(--primary);
+    animation: toastProgressDrain linear forwards;
+}
+.toast-success .toast-progress-bar { background: var(--success); }
+.toast-error .toast-progress-bar { background: var(--danger); }
+.toast-warning .toast-progress-bar { background: var(--warning); }
+.toast-info .toast-progress-bar { background: var(--primary); }
+.toast:hover .toast-progress-bar {
+    animation-play-state: paused;
+}
+
+/* 8. Animate UI Micro-Physics, Copy Morph & Focus-Visible Rings */
+.btn,
+.checklist-pill,
+.stat-card,
+.action-icon-btn {
+    transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+    transition-duration: var(--dur-micro);
+    transition-timing-function: ease-out;
+    transition-timing-function: linear(0, 0.48 16%, 1.06 42%, 0.98 68%, 1);
+}
+.btn:active:not(:disabled),
+.checklist-pill:active,
+.stat-card:active,
+.action-icon-btn:active {
+    scale: 0.975;
+}
+
+:where(
+    .btn,
+    .action-icon-btn,
+    .nav-link,
+    .checklist-pill,
+    .stat-card,
+    .et-drag-handle,
+    .et-move-btn,
+    .sidebar-collapse-btn,
+    .topbar-search-trigger,
+    .suite-switch-btn
+):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+@keyframes copyMorphPop {
+    0% { transform: scale(0.55) rotate(-12deg); opacity: 0.4; }
+    55% { transform: scale(1.14) rotate(2deg); opacity: 1; }
+    100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.copy-morph-check {
+    color: var(--success);
+    animation: copyMorphPop 260ms var(--ease-expo-out) both;
+}
+
+@keyframes notifBadgePop {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.28); }
+    100% { transform: scale(1); }
+}
+.notif-badge.is-badge-pop {
+    animation: notifBadgePop 280ms var(--ease-expo-out);
+}
+
+/* 9. @dnd-kit/dom Sortable Column Handles in Export Templates Modal */
+.et-drag-handle {
+    width: 22px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    flex-shrink: 0;
+    touch-action: none;
+    transition: color var(--dur-micro) ease, background-color var(--dur-micro) ease;
+}
+.et-drag-handle:hover {
+    color: var(--text-main);
+    background: var(--bg-subtle);
+}
+.et-drag-handle:active {
+    cursor: grabbing;
+}
+.et-drag-handle svg {
+    width: 14px;
+    height: 14px;
+}
+.et-columns-list.is-sorting .et-col-row:not(.is-dragging) {
+    transition: transform 180ms var(--ease-quint-out);
+}
+.et-col-row.is-dragging {
+    opacity: 0.94;
+    background: var(--bg-elevated);
+    border-color: var(--primary-border);
+    box-shadow: var(--shadow-modal);
+    z-index: 20;
+}
+.et-col-row.is-drop-target {
+    border-color: var(--primary);
+    box-shadow: inset 0 2px 0 var(--primary);
+}
+
+/* 10. Import Stepper, Pivot Month Disclosure & NumberFlow */
+.import-step {
+    transition: color var(--dur-fast) var(--ease-expo-out), opacity var(--dur-fast) var(--ease-expo-out);
+}
+.import-step-divider {
+    position: relative;
+    overflow: hidden;
+    background: var(--border-color);
+}
+.import-step.done + .import-step-divider {
+    background: var(--success-border);
+}
+
+@keyframes dayRowReveal {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+.day-row.is-expanding {
+    animation: dayRowReveal 180ms var(--ease-expo-out) both;
+}
+
+.spdb-number-flow {
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: baseline;
+    vertical-align: baseline;
+}
+
+/* 11. Banque Misr React Island Animated Tab Switcher & Change Summary Pills */
+.bm-preview-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.22rem;
+    border-radius: 9px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    flex-wrap: wrap;
+}
+.bm-preview-tab-btn {
+    position: relative;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.36rem 0.72rem;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color var(--dur-micro) ease;
+}
+.bm-preview-tab-btn:hover {
+    color: var(--text-main);
+}
+.bm-preview-tab-btn.is-active {
+    color: var(--primary-ink);
+}
+.bm-preview-tab-pill {
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: var(--primary);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    z-index: -1;
+}
+.bm-change-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-top: 0.22rem;
+}
+.bm-change-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.08rem 0.4rem;
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.72rem;
+    line-height: 1.35;
+}
+.bm-change-pill.is-before {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border: 1px solid var(--danger-border);
+    text-decoration: line-through;
+}
+.bm-change-pill.is-after {
+    background: var(--success-bg);
+    color: var(--success);
+    border: 1px solid var(--success-border);
+    font-weight: 600;
+}
+.bm-change-arrow {
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+}
+.bm-change-label {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+}
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* 12. Pack 3 Reduced Motion Safety (keeps color transitions intact, never hides elements) */
+@media (prefers-reduced-motion: reduce) {
+    .auth-overlay:not(.hidden) .auth-shell,
+    .modal.modal-drawer:not(.hidden) .modal-content,
+    .toast,
+    .toast-progress-bar,
+    .copy-morph-check,
+    .notif-badge.is-badge-pop,
+    .day-row.is-expanding {
+        animation: none;
+    }
+    .hero-treasury-card::after,
+    .stat-card::after,
+    .auth-shell::after,
+    .search-box::after,
+    .notif-panel::after {
+        opacity: 0;
+    }
+    .modal,
+    .modal .modal-content,
+    .modal.modal-drawer .modal-content,
+    .search-overlay,
+    .search-overlay .search-box,
+    .et-columns-list.is-sorting .et-col-row:not(.is-dragging) {
+        transition-property: opacity;
+        transition-duration: 120ms;
+        transform: none;
+    }
+    .btn:active:not(:disabled),
+    .checklist-pill:active,
+    .stat-card:active,
+    .action-icon-btn:active {
+        scale: none;
+    }
+}
+

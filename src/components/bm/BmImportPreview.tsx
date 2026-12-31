@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 
 export interface BmChange {
   field: string;
@@ -58,11 +59,11 @@ export interface BmImportPreviewProps {
 const money = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const STATUS: Record<BmPreviewRow['action'], { label: string; color: string; bg: string }> = {
-  new: { label: 'New', color: 'var(--success)', bg: 'rgba(16,185,129,0.14)' },
-  same: { label: 'Already there', color: 'var(--text-muted)', bg: 'rgba(148,163,184,0.16)' },
-  changed: { label: 'Changed', color: 'var(--warning, #f59e0b)', bg: 'rgba(245,158,11,0.16)' },
-  kept: { label: 'Locked', color: 'var(--text-muted)', bg: 'rgba(148,163,184,0.16)' },
-  closed: { label: 'Closed month', color: 'var(--danger)', bg: 'rgba(239,68,68,0.14)' }
+  new: { label: 'New', color: 'var(--success)', bg: 'var(--success-bg)' },
+  same: { label: 'Already there', color: 'var(--text-muted)', bg: 'var(--bg-subtle)' },
+  changed: { label: 'Changed', color: 'var(--warning)', bg: 'var(--warning-bg)' },
+  kept: { label: 'Locked', color: 'var(--text-muted)', bg: 'var(--bg-subtle)' },
+  closed: { label: 'Closed month', color: 'var(--danger)', bg: 'var(--danger-bg)' }
 };
 
 const Pill: React.FC<{ color: string; bg: string; children: React.ReactNode }> = ({ color, bg, children }) => (
@@ -78,17 +79,31 @@ const Notice: React.FC<{ color: string; bg: string; title: string; items: string
   </div>
 );
 
+const ArrowRightIcon: React.FC = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
+  </svg>
+);
+
 const changeText = (v: string | number, field: string) => (field === 'amount' ? money(Number(v)) : String(v || '(empty)'));
 
 const Changes: React.FC<{ row: BmPreviewRow }> = ({ row }) => (
-  <div style={{ marginTop: '0.3rem', fontSize: '0.76rem', lineHeight: 1.5, whiteSpace: 'normal' }}>
+  <div style={{ marginTop: '0.35rem', fontSize: '0.76rem', lineHeight: 1.5, whiteSpace: 'normal' }}>
     {row.changes.map(c => (
-      <div key={c.field}>
-        <strong>{c.label}:</strong> saved <span style={{ textDecoration: 'line-through' }}>{changeText(c.before, c.field)}</span>
-        {' → '}statement <strong>{changeText(c.after, c.field)}</strong>
+      <div key={c.field} className="bm-change-row">
+        <strong>{c.label}:</strong>{' '}
+        <span className="bm-change-label">saved </span>
+        <span className="bm-change-pill is-before" title="Saved value">{changeText(c.before, c.field)}</span>
+        <span className="bm-change-arrow" aria-hidden="true">
+          <span className="sr-only"> → </span>
+          <ArrowRightIcon />
+        </span>
+        <span className="bm-change-label">statement </span>
+        <span className="bm-change-pill is-after" title="Statement value">{changeText(c.after, c.field)}</span>
       </div>
     ))}
-    {row.action === 'kept' && <div style={{ color: 'var(--text-muted)' }}>Saved values stay: this deposit is {row.reason}.</div>}
+    {row.action === 'kept' && <div style={{ color: 'var(--text-muted)', marginTop: '0.2rem' }}>Saved values stay: this deposit is {row.reason}.</div>}
   </div>
 );
 
@@ -114,7 +129,7 @@ const DepositsTable: React.FC<{ rows: BmPreviewRow[]; confirmed: Set<string>; to
           key={r.reference_number}
           data-ref={r.reference_number}
           data-action={r.action}
-          style={r.historyCheck?.status === 'conflict' ? { background: 'var(--warning-bg)', boxShadow: 'inset 3px 0 0 var(--warning, #f59e0b)' } : undefined}
+          style={r.historyCheck?.status === 'conflict' ? { background: 'var(--warning-bg)', boxShadow: 'inset 3px 0 0 var(--warning)' } : undefined}
         >
           <td style={{ whiteSpace: 'nowrap' }}>
             <Pill {...STATUS[r.action]}>{STATUS[r.action].label}</Pill>
@@ -137,13 +152,13 @@ const DepositsTable: React.FC<{ rows: BmPreviewRow[]; confirmed: Set<string>; to
             {r.student_id && r.student_level ? ` (${r.student_level})` : ''}
             {r.fill && r.action !== 'new' && <div style={{ fontSize: '0.74rem', color: 'var(--success)' }}>Student added</div>}
             {r.historyCheck?.status === 'conflict' && (
-              <div style={{ fontSize: '0.73rem', color: 'var(--warning, #f59e0b)', fontWeight: 600, marginTop: '0.2rem', lineHeight: 1.35 }}>
-                ⚠ {r.historyCheck.message}
+              <div style={{ fontSize: '0.73rem', color: 'var(--warning)', fontWeight: 600, marginTop: '0.2rem', lineHeight: 1.35 }}>
+                {r.historyCheck.message}
               </div>
             )}
             {r.historyCheck?.status === 'consistent' && r.student_id && (
               <div style={{ fontSize: '0.72rem', color: 'var(--success)', marginTop: '0.15rem' }}>
-                ✓ Consistent with {r.historyCheck.sameIdCount} prior deposit{r.historyCheck.sameIdCount === 1 ? '' : 's'}
+                Consistent with {r.historyCheck.sameIdCount} prior deposit{r.historyCheck.sameIdCount === 1 ? '' : 's'}
               </div>
             )}
             {r.suggestion && <div style={{ fontSize: '0.74rem', color: 'var(--primary)' }}>Suggested: {r.suggestion}</div>}
@@ -185,7 +200,7 @@ const ExcludedTable: React.FC<{ rows: BmExcludedRow[] }> = ({ rows }) => (
           <td style={{ textAlign: 'right' }}>{r.credit > 0 ? money(r.credit) : '-'}</td>
           <td style={{ textAlign: 'right', color: 'var(--danger)' }}>{r.debit > 0 ? money(r.debit) : '-'}</td>
           <td style={{ fontSize: '0.78rem', maxWidth: 280 }}>{r.description}</td>
-          <td><Pill color="var(--warning, #f59e0b)" bg="rgba(245,158,11,0.14)">{r.exclude_reason || 'Excluded'}</Pill></td>
+          <td><Pill color="var(--warning)" bg="var(--warning-bg)">{r.exclude_reason || 'Excluded'}</Pill></td>
         </tr>
       ))}
     </tbody>
@@ -198,6 +213,7 @@ export const BmImportPreview: React.FC<BmImportPreviewProps> = (p) => {
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const { errors, warnings, passed } = p.integrity;
   const changedRefs = p.rows.filter(r => r.action === 'changed').map(r => r.reference_number);
+  const confirmedChangedCount = changedRefs.filter(ref => confirmed.has(ref)).length;
   const total = p.rows.reduce((sum, r) => sum + r.amount, 0);
 
   const toggle = (refs: string[], on: boolean) => {
@@ -206,62 +222,120 @@ export const BmImportPreview: React.FC<BmImportPreviewProps> = (p) => {
     setConfirmed(next);
     p.onConfirmedChange([...next]);
   };
-  const tabClass = (name: typeof tab) => `btn btn-sm ${tab === name ? 'btn-primary' : 'btn-outline'}`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-      <div id="foreign-import-meta-banner" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', padding: '0.75rem 1rem', background: 'var(--primary-soft)', border: '1px solid var(--primary-border)', borderRadius: 8, fontSize: '0.82rem' }}>
-        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-          <span><strong>Account:</strong> {p.account || 'Banque Misr'}</span>
-          <span><strong>Currency:</strong> {p.currency}</span>
-          <span><strong>Bank:</strong> {p.bank}</span>
-          {p.period && <span><strong>Period:</strong> {p.period}</span>}
+    <MotionConfig reducedMotion="user">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <div id="foreign-import-meta-banner" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', padding: '0.75rem 1rem', background: 'var(--primary-soft)', border: '1px solid var(--primary-border)', borderRadius: 8, fontSize: '0.82rem' }}>
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+            <span><strong>Account:</strong> {p.account || 'Banque Misr'}</span>
+            <span><strong>Currency:</strong> {p.currency}</span>
+            <span><strong>Bank:</strong> {p.bank}</span>
+            {p.period && <span><strong>Period:</strong> {p.period}</span>}
+          </div>
+          <div style={{ display: 'flex', gap: '0.85rem', flexWrap: 'wrap' }}>
+            <span>Exact ID: <strong>{p.matchCounts.exact}</strong></span>
+            <span>Name Matched: <strong>{p.matchCounts.byName}</strong></span>
+            <span>Missing ID: <strong>{p.matchCounts.missing}</strong></span>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '0.85rem', flexWrap: 'wrap' }}>
-          <span>Exact ID: <strong>{p.matchCounts.exact}</strong></span>
-          <span>Name Matched: <strong>{p.matchCounts.byName}</strong></span>
-          <span>Missing ID: <strong>{p.matchCounts.missing}</strong></span>
+
+        <div id="foreign-import-integrity" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {errors.length > 0 && <Notice color="var(--danger)" bg="var(--danger-bg)" title={`Import blocked: ${errors.length} problem(s)`} items={errors} />}
+          {warnings.length > 0 && <Notice color="var(--warning)" bg="var(--warning-bg)" title={`Check before importing: ${warnings.length} warning(s)`} items={warnings} />}
+          {errors.length === 0 && passed.length > 0 && <Notice color="var(--success)" bg="var(--success-bg)" title="Statement checks passed" items={passed} />}
+        </div>
+
+        <div id="foreign-import-plan" style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.84rem' }}>
+          <Pill {...STATUS.new}>{p.counts.new} new</Pill>
+          <Pill {...STATUS.same}>{p.counts.same} already there</Pill>
+          {p.counts.fill > 0 && <Pill {...STATUS.new}>{p.counts.fill} get their missing student</Pill>}
+          {p.counts.changed > 0 && <Pill {...STATUS.changed}>{p.counts.changed} changed</Pill>}
+          {p.counts.kept > 0 && <Pill {...STATUS.kept}>{p.counts.kept} differ but are locked</Pill>}
+          {changedRefs.length > 0 && (
+            <>
+              <motion.span
+                key={confirmedChangedCount}
+                className="badge"
+                initial={{ scale: 0.92, opacity: 0.7 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                style={{
+                  color: confirmedChangedCount > 0 ? 'var(--primary)' : 'var(--text-muted)',
+                  background: confirmedChangedCount > 0 ? 'var(--primary-soft)' : 'var(--bg-subtle)',
+                  border: `1px solid ${confirmedChangedCount > 0 ? 'var(--primary-border)' : 'var(--border-color)'}`,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {confirmedChangedCount} of {changedRefs.length} approved
+              </motion.span>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  id="bm-import-confirm-all"
+                  checked={changedRefs.every(ref => confirmed.has(ref))}
+                  onChange={e => toggle(changedRefs, e.target.checked)}
+                />
+                Update all changed deposits. Unticked ones keep their saved values.
+              </label>
+            </>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div className="bm-preview-tabs" role="tablist" aria-label="Import preview tables">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'deposits'}
+              className={`bm-preview-tab-btn${tab === 'deposits' ? ' is-active' : ''}`}
+              onClick={() => setTab('deposits')}
+            >
+              {tab === 'deposits' && (
+                <motion.span
+                  layoutId="bm-preview-tab-pill"
+                  className="bm-preview-tab-pill"
+                  transition={{ type: 'spring', visualDuration: 0.25, bounce: 0.14 }}
+                />
+              )}
+              Student Deposits ({p.rows.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'excluded'}
+              className={`bm-preview-tab-btn${tab === 'excluded' ? ' is-active' : ''}`}
+              onClick={() => setTab('excluded')}
+            >
+              {tab === 'excluded' && (
+                <motion.span
+                  layoutId="bm-preview-tab-pill"
+                  className="bm-preview-tab-pill"
+                  transition={{ type: 'spring', visualDuration: 0.25, bounce: 0.14 }}
+                />
+              )}
+              Excluded Reversals &amp; Bank Ops ({p.excluded.length})
+            </button>
+          </div>
+          <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--primary)' }}>Total Student Deposits: {p.currency} {money(total)}</span>
+        </div>
+
+        <div className="table-container" style={{ maxHeight: 340, overflowY: 'auto', margin: 0 }}>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {tab === 'deposits'
+                ? <DepositsTable rows={p.rows} confirmed={confirmed} toggle={toggle} />
+                : <ExcludedTable rows={p.excluded} />}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
-
-      <div id="foreign-import-integrity" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {errors.length > 0 && <Notice color="var(--danger)" bg="rgba(239,68,68,0.10)" title={`Import blocked: ${errors.length} problem(s)`} items={errors} />}
-        {warnings.length > 0 && <Notice color="var(--warning, #f59e0b)" bg="rgba(245,158,11,0.10)" title={`Check before importing: ${warnings.length} warning(s)`} items={warnings} />}
-        {errors.length === 0 && passed.length > 0 && <Notice color="var(--success)" bg="rgba(16,185,129,0.10)" title="Statement checks passed" items={passed} />}
-      </div>
-
-      <div id="foreign-import-plan" style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.84rem' }}>
-        <Pill {...STATUS.new}>{p.counts.new} new</Pill>
-        <Pill {...STATUS.same}>{p.counts.same} already there</Pill>
-        {p.counts.fill > 0 && <Pill {...STATUS.new}>{p.counts.fill} get their missing student</Pill>}
-        {p.counts.changed > 0 && <Pill {...STATUS.changed}>{p.counts.changed} changed</Pill>}
-        {p.counts.kept > 0 && <Pill {...STATUS.kept}>{p.counts.kept} differ but are locked</Pill>}
-        {changedRefs.length > 0 && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              id="bm-import-confirm-all"
-              checked={changedRefs.every(ref => confirmed.has(ref))}
-              onChange={e => toggle(changedRefs, e.target.checked)}
-            />
-            Update all changed deposits. Unticked ones keep their saved values.
-          </label>
-        )}
-      </div>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-          <button type="button" className={tabClass('deposits')} onClick={() => setTab('deposits')}>Student Deposits ({p.rows.length})</button>
-          <button type="button" className={tabClass('excluded')} onClick={() => setTab('excluded')}>Excluded Reversals &amp; Bank Ops ({p.excluded.length})</button>
-        </div>
-        <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--primary)' }}>Total Student Deposits: {p.currency} {money(total)}</span>
-      </div>
-
-      <div className="table-container" style={{ maxHeight: 340, overflowY: 'auto', margin: 0 }}>
-        {tab === 'deposits'
-          ? <DepositsTable rows={p.rows} confirmed={confirmed} toggle={toggle} />
-          : <ExcludedTable rows={p.excluded} />}
-      </div>
-    </div>
+    </MotionConfig>
   );
 };
