@@ -298,8 +298,8 @@ const txBulkHistoryUiMethods = {
             }
 
             if (Array.isArray(this.allFixesData)) {
-                const updatedSet = new Set(uniqueRefs.map(r => r.toLowerCase()));
-                this.allFixesData = this.allFixesData.filter(f => !updatedSet.has(String(f.reference_number || '').trim().toLowerCase()));
+                const updatedSet = new Set(uniqueRefs);
+                this.allFixesData = this.allFixesData.filter(f => !updatedSet.has(f.reference_number));
                 this.allFixesData.push(...fixesToUpsert);
                 this.allFixesData.sort((a, b) => String(a.reference_number || '').localeCompare(String(b.reference_number || '')));
                 this.updateFixesStatsAndDropdowns?.(this.allFixesData);

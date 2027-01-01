@@ -353,6 +353,9 @@ class MappingsFixesUiMixin {
         if (!normRef) return null;
         const normExclude = excludeRef ? String(excludeRef).trim().toLowerCase() : null;
         const list = this.allFixesData || [];
+        const exactRef = String(refInput).trim();
+        const exact = list.find(f => f?.reference_number === exactRef);
+        if (exact && normRef !== normExclude) return exact;
         for (const f of list) {
             if (!f || !f.reference_number) continue;
             const key = String(f.reference_number).trim().toLowerCase();
@@ -747,15 +750,15 @@ class MappingsFixesUiMixin {
     }
 
     async finishManualFixSave({ openNext, findNextUnresolvedRef, ref, isEditMode, oldEditingRef, isRenamingRef, existing, mergedFix }) {
-        const prevFix = isRenamingRef
+        const prevFix = isEditMode && oldEditingRef
             ? ((this.allFixesData || []).find(f => f.reference_number === oldEditingRef) || existing)
             : existing;
 
         // Update in-memory allFixesData immediately so recompute & table render need 0 extra table downloads
         if (Array.isArray(this.allFixesData)) {
-            const dropKeys = new Set([ref.toLowerCase()]);
-            if (isRenamingRef && oldEditingRef) dropKeys.add(String(oldEditingRef).trim().toLowerCase());
-            this.allFixesData = this.allFixesData.filter(f => !dropKeys.has(String(f.reference_number || '').trim().toLowerCase()));
+            // Exact references only: a similar one (other spacing or letter case) is still saved
+            const dropKeys = new Set([ref, ...(isRenamingRef ? [oldEditingRef] : [])]);
+            this.allFixesData = this.allFixesData.filter(f => !dropKeys.has(f.reference_number));
             this.allFixesData.push(mergedFix);
             this.allFixesData.sort((a, b) => String(a.reference_number || '').localeCompare(String(b.reference_number || '')));
         }
@@ -1372,9 +1375,9 @@ class MappingsFixesUiMixin {
     cacheUploadedFixes(fixesToProcess) {
         // Update in-memory allFixesData if cached
         if (Array.isArray(this.allFixesData)) {
-            const byKey = new Map(this.allFixesData.map(f => [String(f.reference_number || '').trim().toLowerCase(), f]));
+            const byKey = new Map(this.allFixesData.map(f => [f.reference_number, f]));
             for (const f of fixesToProcess) {
-                byKey.set(String(f.reference_number || '').trim().toLowerCase(), f);
+                byKey.set(f.reference_number, f);
             }
             this.allFixesData = Array.from(byKey.values()).sort((a, b) =>
                 String(a.reference_number || '').localeCompare(String(b.reference_number || ''))
@@ -1966,6 +1969,10 @@ class MappingsFixesUiMixin {
         renderIcons(document.getElementById('view-mappings'));
     }
 
+    /**
+     * Merges fixes whose references differ only by spaces or letter case, and tidies the values.
+     * Fixes that disagree (different ID, item or category) are never merged: a person decides.
+     */
     async deduplicateManualFixes({ silent = true, prefetchedRows = null } = {}) {
         try {
             this._fixesDedupedOnce = true;
@@ -1998,12 +2005,17 @@ class MappingsFixesUiMixin {
                 if (!byNormRef.has(normKey)) {
                     byNormRef.set(normKey, {
                         canonical: normalizedRow,
+                        rows: [row],
+                        conflict: false,
                         rawKeys: [rawRef],
                         needsSave: rawRef !== cleanRef
                     });
                 } else {
                     const group = byNormRef.get(normKey);
+                    group.rows.push(row);
                     group.rawKeys.push(rawRef);
+                    group.conflict ||= ['correct_id', 'item_name', 'mapping', 'second_mapping'].some(field =>
+                        group.canonical[field] && normalizedRow[field] && group.canonical[field] !== normalizedRow[field]);
                     group.canonical = {
                         reference_number: group.canonical.reference_number,
                         correct_id: group.canonical.correct_id || normalizedRow.correct_id || null,
@@ -2016,9 +2028,18 @@ class MappingsFixesUiMixin {
             }
 
             const cleanRows = [];
+            const conflicts = [];
+            const previousRows = []; // the changed rows as they were, for Undo
             for (const group of byNormRef.values()) {
+                if (group.conflict) {
+                    conflicts.push(group.canonical.reference_number);
+                    cleanRows.push(...group.rows);
+                    continue;
+                }
                 cleanRows.push(group.canonical);
                 if (group.rawKeys.length > 1 || group.needsSave) {
+                    previousRows.push(...group.rows.map(({ reference_number, correct_id, item_name, mapping, second_mapping }) =>
+                        ({ reference_number, correct_id, item_name, mapping, second_mapping })));
                     rowsToUpsert.push(group.canonical);
                     for (const k of group.rawKeys) {
                         if (k !== group.canonical.reference_number) {
@@ -2029,8 +2050,13 @@ class MappingsFixesUiMixin {
             }
             cleanRows.sort((a, b) => String(a.reference_number || '').localeCompare(String(b.reference_number || '')));
 
+            if (conflicts.length > 0) {
+                const sample = conflicts.slice(0, 3).map(r => `"${r}"`).join(', ');
+                Toast.show(`${conflicts.length} reference number(s) have manual fixes that disagree. They were left unchanged. Please review: ${sample}${conflicts.length > 3 ? ', …' : ''}`, 'warning');
+            }
+
             if (keysToDelete.length === 0 && rowsToUpsert.length === 0) {
-                if (!silent) Toast.show('All manual fixes are clean — no duplicate Reference Numbers found!', 'success');
+                if (!silent && conflicts.length === 0) Toast.show('All manual fixes are clean — no duplicate Reference Numbers found!', 'success');
                 return { mergedCount: 0, deletedCount: 0, cleanRows };
             }
 
@@ -2053,7 +2079,14 @@ class MappingsFixesUiMixin {
 
             await this.logAudit('Manual Fixes Deduplicated', `${rowsToUpsert.length} merged, ${keysToDelete.length} removed`, {
                 merged: rowsToUpsert.length,
-                deleted_keys: keysToDelete
+                deleted_keys: keysToDelete,
+                revert_data: {
+                    table_name: 'manual_fixes',
+                    operation: 'update',
+                    previous_rows: previousRows,
+                    inserted_keys: rowsToUpsert.map(r => r.reference_number)
+                        .filter(ref => !previousRows.some(r => r.reference_number === ref))
+                }
             });
 
             if (!silent) {
@@ -2388,8 +2421,8 @@ class MappingsFixesUiMixin {
                     if (error) throw error;
 
                     if (Array.isArray(this.allFixesData)) {
-                        const cleanKey = String(ref || '').trim().toLowerCase();
-                        this.allFixesData = this.allFixesData.filter(f => String(f.reference_number || '').trim().toLowerCase() !== cleanKey);
+                        // Exact reference only: a similar one (other spacing or letter case) is still saved
+                        this.allFixesData = this.allFixesData.filter(f => f.reference_number !== ref);
                     }
 
                     const fixRuleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
@@ -2398,7 +2431,7 @@ class MappingsFixesUiMixin {
                             reference_number: ref,
                             revert_data: prevFix ? undoData('manual_fixes', 'reference_number', [prevFix]) : undefined
                         }),
-                        fetchAll('transactions', fixRuleCols, q => q.eq('reference_number', ref), 'id')
+                        fetchByIn('transactions', fixRuleCols, 'reference_number', [...new Set([ref, ref.trim()])])
                     ]);
 
                     const result = await this.reapplyRulesTo(rows, {

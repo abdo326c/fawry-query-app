@@ -26,6 +26,7 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 ### Undo, mapping rules and figures
 - **Undo works for single manual fixes and mapping rules**, including entries saved before this release, and their payments follow the restored rule. An entry that cannot be undone now says so.
 - **The automatic mapping clean-up no longer changes categories.** Rules that disagree are left alone and named in a message. A clean-up can now be undone.
+- **The automatic manual-fix clean-up no longer drops a student ID.** Fixes for the same reference that disagree are left alone and named in a message; the one written exactly like the payment's reference applies.
 - **Renames and clean-ups save the new row before deleting the old one**, so a lost connection cannot lose a rule or fix.
 - **A bulk update the server refuses is reported**, not retried in pieces.
 - **Back, and links pasted into an open tab, reload the figures** for the dates they show.

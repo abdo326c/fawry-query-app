@@ -9,7 +9,8 @@ import {
     toPeriodMonth,
     findClosedPeriodsInRows,
     getStudentProgramLevel,
-    formatStudentLevelTag
+    formatStudentLevelTag,
+    indexFixesByRef
 } from './rules.js';
 import { downloadExportFile } from './export-templates.js';
 import {
@@ -103,11 +104,7 @@ class ForeignUiMixin {
         if (this._fixesByRefCache && this._fixesByRefCacheSource === fixes && this._fixesByRefCacheLen === fixes.length) {
             return this._fixesByRefCache;
         }
-        const map = new Map();
-        for (const f of fixes) {
-            const k = String(f?.reference_number || '').trim().toLowerCase();
-            if (k && !map.has(k)) map.set(k, f);
-        }
+        const map = indexFixesByRef(fixes);
         this._fixesByRefCache = map;
         this._fixesByRefCacheSource = fixes;
         this._fixesByRefCacheLen = fixes.length;
@@ -133,9 +130,7 @@ class ForeignUiMixin {
         // Check Manual Fixes table (this.allFixesData) in O(1) via cached Map
         const fixesMap = this.getFixesByRefMap();
         if (fixesMap) {
-            const refLower = String(ref || '').trim().toLowerCase();
-            const txRefLower = String(r.transaction_ref || '').trim().toLowerCase();
-            const fix = (refLower ? fixesMap.get(refLower) : null) || (txRefLower ? fixesMap.get(txRefLower) : null);
+            const fix = fixesMap.get(ref) || fixesMap.get(r.transaction_ref);
             if (fix) {
                 if (fix.correct_id && String(fix.correct_id).trim()) {
                     const nextId = String(fix.correct_id).trim();
@@ -328,11 +323,7 @@ class ForeignUiMixin {
         if (!fixes.length || !Array.isArray(this.foreignTransactions) || this.foreignTransactions.length === 0) {
             return 0;
         }
-        const fixByRef = new Map();
-        for (const f of fixes) {
-            const k = String(f.reference_number || '').trim().toLowerCase();
-            if (k) fixByRef.set(k, f);
-        }
+        const fixByRef = indexFixesByRef(fixes);
 
         let updatedCount = 0;
         const updatedRowsForDb = [];
@@ -340,9 +331,7 @@ class ForeignUiMixin {
             if (this.isDateInClosedPeriod(row.value_date || row.transaction_date)) {
                 return row;
             }
-            const refKey = String(row.reference_number || '').trim().toLowerCase();
-            const txRefKey = String(row.transaction_ref || '').trim().toLowerCase();
-            const fix = fixByRef.get(refKey) || (txRefKey ? fixByRef.get(txRefKey) : null);
+            const fix = fixByRef.get(row.reference_number) || fixByRef.get(row.transaction_ref);
             if (!fix) return row;
 
             const next = { ...row };
@@ -1276,8 +1265,7 @@ class ForeignUiMixin {
         });
 
         if (fixRecord && Array.isArray(this.allFixesData)) {
-            const key = String(ref).trim().toLowerCase();
-            this.allFixesData = this.allFixesData.filter(f => String(f.reference_number || '').trim().toLowerCase() !== key);
+            this.allFixesData = this.allFixesData.filter(f => f.reference_number !== ref);
             this.allFixesData.push(fixRecord);
             this.allFixesData.sort((a, b) => String(a.reference_number || '').localeCompare(String(b.reference_number || '')));
             this.updateFixesStatsAndDropdowns(this.allFixesData);

@@ -569,6 +569,28 @@ export function isLockedTransaction(tx) {
 }
 
 /**
+ * Fixes by reference for lookups that ignore letter case. Look up the exact reference first, then
+ * its lower-case form: where two similar references are saved, the exact one applies.
+ */
+export function indexFixesByRef(fixes) {
+    const exact = new Map();
+    const lower = new Map();
+    for (const f of fixes || []) {
+        const raw = String(f?.reference_number || '');
+        const ref = raw.trim();
+        if (!ref) continue;
+        if (!exact.has(ref) || raw === ref) exact.set(ref, f);
+        if (!lower.has(ref.toLowerCase())) lower.set(ref.toLowerCase(), f);
+    }
+    return {
+        get(reference) {
+            const ref = String(reference || '').trim();
+            return ref ? (exact.get(ref) || lower.get(ref.toLowerCase())) : undefined;
+        }
+    };
+}
+
+/**
  * Re-computes student ID / item name / mappings / ID status for existing transaction rows
  * using the current links, manual fixes and item mappings in the database.
  * Returns one entry per changed row: { id, fields, tx, diff }.
@@ -595,11 +617,10 @@ export async function recomputeTransactions(txs, { mappings, fixes, links, inclu
 
     const fixesMap = fetchedFixes instanceof Map
         ? fetchedFixes
-        : new Map(fetchedFixes.flatMap(f => {
-            const raw = String(f.reference_number ?? '');
-            const trimmed = raw.trim();
-            return trimmed && trimmed !== raw ? [[raw, f], [trimmed, f]] : [[trimmed || raw, f]];
-        }));
+        : new Map([ // later entries win, so a fix with exactly this reference beats one with stray spaces
+            ...fetchedFixes.map(f => [String(f.reference_number ?? '').trim(), f]),
+            ...fetchedFixes.map(f => [String(f.reference_number ?? ''), f])
+        ]);
     const linksMap = fetchedLinks instanceof Map
         ? fetchedLinks
         : new Map(fetchedLinks.flatMap(l => {

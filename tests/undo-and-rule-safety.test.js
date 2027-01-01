@@ -129,6 +129,73 @@ test('a failed save in a clean-up deletes nothing', async () => {
     expect(opsOn('manual_fixes')).toEqual(['upsert']);
 });
 
+// ---- The manual-fix clean-up
+
+const fix = (reference_number, correct_id, mapping = null) => ({ reference_number, correct_id, item_name: null, mapping, second_mapping: null });
+
+test.each([[true], [false]])('the fix clean-up leaves fixes that disagree alone and names them (silent: %s)', async (silent) => {
+    const app = await startApp();
+    const rows = [fix('R1', '231000111'), fix(' r1', '231000222'), fix('R2', null, 'Bus'), fix('R2 ', null, 'Labs')];
+    h.tables.manual_fixes = rows;
+    const res = await app.deduplicateManualFixes({ silent });
+    expect(h.writes).toEqual([]);
+    expect(res.cleanRows).toHaveLength(4);
+    expect(res.cleanRows).toEqual(expect.arrayContaining(rows));
+    expect(document.body.textContent).toContain('2 reference number(s) have manual fixes that disagree');
+    expect(document.body.textContent).not.toContain('All manual fixes are clean');
+});
+
+test('the fix clean-up still merges fixes that agree, next to ones that do not, and can be undone', async () => {
+    const app = await startApp();
+    const agree = [fix('R1', '231000111'), fix('r1 ', null, 'Bus')];
+    const untidy = fix(' R3', '231000333');
+    const disagree = [fix('R2', '231000111'), fix('r2', '231000222')];
+    h.tables.manual_fixes = [...agree, untidy, ...disagree];
+    const res = await app.deduplicateManualFixes({ silent: true });
+    const [saved, deleted] = h.writes.filter(w => w.table === 'manual_fixes');
+    expect(saved).toMatchObject({ op: 'upsert', values: [fix('R1', '231000111', 'Bus'), fix('R3', '231000333')] });
+    expect(deleted).toMatchObject({ op: 'delete', in: ['reference_number', ['r1 ', ' R3']] });
+    expect(res.cleanRows).toHaveLength(4);
+    expect(auditOf('Manual Fixes Deduplicated').revert_data).toEqual({
+        table_name: 'manual_fixes', operation: 'update', previous_rows: [...agree, untidy], inserted_keys: ['R3']
+    });
+});
+
+test('deleting or editing one of two similar fixes leaves the other, and Undo data holds the right one', async () => {
+    const app = await startApp();
+    const [upper, lower] = [fix('R1', '231000111'), fix('r1', '231000222')];
+    app.allFixesData = [lower, upper];
+    app.openFixModalForEdit(upper);
+    fillFix('R1', '231000123');
+    el('btn-save-fix').click();
+    await tick(80);
+    expect(auditOf('Manual Fix Updated').revert_data).toMatchObject({ previous_rows: [upper], inserted_keys: [] });
+    expect(app.allFixesData).toContainEqual(lower);
+
+    app.allFixesData = [lower, upper];
+    app.renderFixesPage();
+    document.querySelector('[data-delete-fix="R1"]').click();
+    await tick(80);
+    expect(app.allFixesData).toEqual([lower]);
+});
+
+test('the fix written exactly like the payment reference applies, in any order', async () => {
+    const app = await startApp();
+    const exact = fix('R1', '231000111');
+    const similar = [fix('R1 ', '231000222'), fix(' R1', '231000333')];
+    const tx = { id: 1, reference_number: 'R1', student_id: '231000999', original_student_id: '231000999', item_name: 'Fees' };
+    for (const fixes of [[exact, ...similar], [...similar, exact]]) {
+        const [change] = await rules.recomputeTransactions([tx], { fixes, links: [], mappings: [] });
+        expect(change.fields.student_id).toBe('231000111');
+        const index = rules.indexFixesByRef([fix('r1', '231000444'), ...fixes]);
+        expect(index.get('R1')).toBe(exact);
+        expect(index.get('r1').correct_id).toBe('231000444');
+        expect(index.get('')).toBeUndefined();
+        app.allFixesData = fixes;
+        expect(app.normalizeForeignTransactionRow({ reference_number: 'R1', amount: 1 }).student_id).toBe('231000111');
+    }
+});
+
 // ---- Undo data and order of single saves
 
 const fillFix = (ref, id) => { el('fix-ref').value = ref; el('fix-id').value = id; };
