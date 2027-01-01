@@ -40,7 +40,8 @@ import {
     setButtonProgress,
     clearButtonProgress,
     Toast,
-    withDropdownTaskProgress
+    withDropdownTaskProgress,
+    showSortState
 } from './app-utils.js';
 import { setAnimatedNumber } from './motion-engine.js';
 
@@ -478,9 +479,9 @@ class ForeignUiMixin {
                     <div class="foreign-student-pick-item" data-idx="${idx}" style="padding: 0.55rem 0.8rem; border-bottom: 1px solid rgba(148,163,184,0.12); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
                         <div>
                             <div style="font-weight: 600; font-size: 0.84rem; color: var(--text-main);">${escapeHTML(s.full_name || s.arabic_name || '')}</div>
-                            ${s.arabic_name ? `<div style="font-size: 0.78rem; color: #38bdf8;">${escapeHTML(s.arabic_name)}</div>` : ''}
+                            ${s.arabic_name ? `<div style="font-size: 0.79rem; color: var(--info);">${escapeHTML(s.arabic_name)}</div>` : ''}
                         </div>
-                        <span class="badge" style="font-family: monospace; font-weight: 700; background: rgba(16,185,129,0.15); color: #10b981;">${escapeHTML(s.student_id)}</span>
+                        <span class="badge" style="font-family: monospace; font-weight: 700; background: rgba(16,185,129,0.15); color: var(--success);">${escapeHTML(s.student_id)}</span>
                     </div>
                 `).join('');
 
@@ -615,9 +616,7 @@ class ForeignUiMixin {
                     this.foreignSortCol = col;
                     this.foreignSortAsc = col === 'student_id' || col === 'extracted_name';
                 }
-                document.querySelectorAll('.foreign-sort-trigger .sort-indicator').forEach(ind => { ind.textContent = ''; });
-                const ind = trigger.querySelector('.sort-indicator');
-                if (ind) ind.textContent = this.foreignSortAsc ? '▲' : '▼';
+                showSortState('.foreign-sort-trigger', this.foreignSortCol, this.foreignSortAsc);
                 this.applyForeignFilters();
             });
         });
@@ -917,7 +916,7 @@ class ForeignUiMixin {
             const [suggestion] = suggestFromPastMatches(t, pastMatches);
             const ci = this.getForeignRowConflictInfo(t, historyIndex);
             const conflictHint = ci.hasConflict
-                ? `<div class="foreign-history-conflict-hint" style="font-size: 0.72rem; color: var(--warning, #f59e0b); font-weight: 600; margin-top: 0.15rem;" title="${escapeHTML(ci.message)}">⚠ ${escapeHTML(ci.shortLabel)}</div>`
+                ? `<div class="foreign-history-conflict-hint" style="font-size: 0.79rem; color: var(--warning); font-weight: 600; margin-top: 0.15rem;" title="${escapeHTML(ci.message)}">⚠ ${escapeHTML(ci.shortLabel)}</div>`
                 : '';
             const { statusClass, shortStatus } = formatIdStatusMeta(t, { defaultStatus: 'Missing ID' });
 
@@ -928,9 +927,9 @@ class ForeignUiMixin {
 
             return `
                 <tr class="foreign-tx-row" data-idx="${idx}" style="cursor: pointer;" title="Click to inspect full transaction details">
-                    <td style="white-space: nowrap;"><strong>${escapeHTML(t.reference_number)}</strong>${refVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(refVal)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}</td>
+                    <td style="white-space: nowrap;"><strong role="button" tabindex="0" data-key-click>${escapeHTML(t.reference_number)}</strong>${refVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(refVal)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(toDateOnly(t.value_date || t.payment_date || t.transaction_date))}</td>
-                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id || '')}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}${conflictHint}${suggestion ? `<div class="foreign-suggestion-hint" style="font-size: 0.74rem; color: var(--primary);" title="Matched by hand before (${escapeHTML(suggestion.reason)}). Open Fix to use it.">Suggested: ${escapeHTML(suggestion.student_id)}</div>` : ''}</td>
+                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><span class="nowrap"><strong>${escapeHTML(t.student_id || '')}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}</span>${conflictHint}${suggestion ? `<div class="foreign-suggestion-hint" style="font-size: 0.79rem; color: var(--primary);" title="Matched by hand before (${escapeHTML(suggestion.reason)}). Open Fix to use it.">Suggested: ${escapeHTML(suggestion.student_id)}</div>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(rowCurrency)} ${formatMoney(t.amount ?? t.item_price)}</td>
                     <td style="white-space: normal; word-wrap: break-word; max-width: 260px; font-size: 0.8rem; line-height: 1.3;">${escapeHTML(t.description || t.item_name || '')}</td>
                     <td style="white-space: nowrap;">${escapeHTML(t.mapping || DEFAULT_FOREIGN_MAPPING)}</td>
@@ -994,7 +993,7 @@ class ForeignUiMixin {
 
         const ci = this.getForeignRowConflictInfo(row);
         const historyBanner = ci.hasConflict
-            ? `<div style="padding: 0.65rem 0.9rem; border-radius: 8px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning, #f59e0b); font-size: 0.82rem; line-height: 1.45;">
+            ? `<div style="padding: 0.65rem 0.9rem; border-radius: 8px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning); font-size: 0.82rem; line-height: 1.45;">
                 <strong>⚠ Verification Alert:</strong> ${escapeHTML(ci.message)}
                </div>`
             : '';
@@ -1005,13 +1004,13 @@ class ForeignUiMixin {
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
                     <span style="color: var(--text-muted); font-size: 0.82rem;">Reference:</span>
                     <strong style="font-size: 1.05rem;">${escapeHTML(row.reference_number || '-')}</strong>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-tx-detail-copy-ref" style="padding: 0.12rem 0.45rem; font-size: 0.72rem;">Copy</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-tx-detail-copy-ref" style="padding: 0.12rem 0.45rem; font-size: 0.79rem;">Copy</button>
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                     <span class="badge ${statusClass}">${escapeHTML(statusText)}</span>
-                    <span class="badge" style="background: rgba(56, 189, 248, 0.14); color: #38bdf8;">${escapeHTML(matchLabel)}</span>
+                    <span class="badge" style="background: rgba(56, 189, 248, 0.14); color: var(--info);">${escapeHTML(matchLabel)}</span>
                     ${row.erp_batch_number
-                        ? `<span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b;">ERP: ${escapeHTML(row.erp_batch_number)}</span>`
+                        ? `<span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning);">ERP: ${escapeHTML(row.erp_batch_number)}</span>`
                         : `<span class="badge" style="background: rgba(148, 163, 184, 0.18); color: var(--text-muted);">Same-Day Settlement</span>`}
                 </div>
             </div>
@@ -1054,7 +1053,7 @@ class ForeignUiMixin {
 
             <div style="display: flex; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap;">
                 <button type="button" class="btn btn-outline" id="btn-foreign-detail-copy-followup">
-                    <i data-lucide="message-square-text" style="width: 14px; height: 14px;"></i> Copy Follow-up
+                    <i data-lucide="message-square" style="width: 14px; height: 14px;"></i> Copy Follow-up
                 </button>
                 ${this.hasRole('accountant') ? `
                 <button type="button" class="btn btn-primary" id="btn-foreign-detail-fix">
@@ -1116,7 +1115,7 @@ class ForeignUiMixin {
                             const lvlBadge = this.renderStudentLevelBadge(getStudentProgramLevel(st));
                             lookupEl.innerHTML = `<span style="color: var(--success);">Student: <strong dir="auto">${escapeHTML(displayName)}</strong>${lvlBadge}${colProg ? ` (${escapeHTML(colProg)})` : ''}</span>`;
                         } else {
-                            lookupEl.innerHTML = `<span style="color: var(--warning, #f59e0b);">${row.matched_student_name ? `Matched: ${escapeHTML(row.matched_student_name)}` : 'Not found in Student Master'}</span>`;
+                            lookupEl.innerHTML = `<span style="color: var(--warning);">${row.matched_student_name ? `Matched: ${escapeHTML(row.matched_student_name)}` : 'Not found in Student Master'}</span>`;
                         }
                     } catch (_e) {
                         lookupEl.textContent = row.matched_student_name ? `Matched: ${row.matched_student_name}` : 'Lookup unavailable offline';
@@ -1144,14 +1143,14 @@ class ForeignUiMixin {
         if (box) {
             const ci = this.getForeignRowConflictInfo(row);
             const conflictAlert = ci.hasConflict
-                ? `<div style="margin-top: 0.5rem; padding: 0.45rem 0.65rem; border-radius: 6px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning, #f59e0b); font-size: 0.78rem; line-height: 1.4;">
+                ? `<div style="margin-top: 0.5rem; padding: 0.45rem 0.65rem; border-radius: 6px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning); font-size: 0.79rem; line-height: 1.4;">
                     <strong>⚠ Verification alert:</strong> ${escapeHTML(ci.message)} Confirm the right ID before saving.
                    </div>`
                 : '';
             box.innerHTML = `
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; flex-wrap: wrap;">
-                    <div><strong>Ref:</strong> <code>${escapeHTML(row.reference_number)}</code> &nbsp;|&nbsp; <strong>Date:</strong> ${escapeHTML(toDateOnly(row.value_date || row.payment_date || '-'))} &nbsp;|&nbsp; <strong>Amount:</strong> <span style="color: #38bdf8; font-weight: 700;">${escapeHTML(row.currency || 'USD')} ${escapeHTML(formatMoney(row.amount))}</span></div>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-foreign-fix-copy-followup" title="Copy formatted follow-up summary for Email or WhatsApp"><i data-lucide="message-square-text"></i> Copy Follow-up</button>
+                    <div><strong>Ref:</strong> <code>${escapeHTML(row.reference_number)}</code> &nbsp;|&nbsp; <strong>Date:</strong> ${escapeHTML(toDateOnly(row.value_date || row.payment_date || '-'))} &nbsp;|&nbsp; <strong>Amount:</strong> <span style="color: var(--info); font-weight: 700;">${escapeHTML(row.currency || 'USD')} ${escapeHTML(formatMoney(row.amount))}</span></div>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-foreign-fix-copy-followup" title="Copy formatted follow-up summary for Email or WhatsApp"><i data-lucide="message-square"></i> Copy Follow-up</button>
                 </div>
                 <div style="margin-top: 0.35rem;"><strong>Extracted Student:</strong> ${escapeHTML(row.extracted_name || '-')} &nbsp;|&nbsp; <strong>Depositor (بمناولة):</strong> ${escapeHTML(row.handler_name || '-')}</div>
                 <div style="margin-top: 0.35rem; color: var(--text-muted);"><strong>Description:</strong> ${escapeHTML(row.description || '')}</div>

@@ -35,6 +35,33 @@
         return false;
     }
 
+    /** Enter or Space works like a click on controls marked data-key-click that are not real buttons. */
+    function handleKeyClick(e) {
+        if (e.defaultPrevented || e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+        if (!e.target?.matches?.('[data-key-click]')) return;
+        e.preventDefault();
+        e.target.click();
+    }
+
+    /** Fades the right edge of a table while it has more columns to scroll to. */
+    function updateScrollHint(box) {
+        box.classList.toggle('has-more-right', box.scrollWidth - box.clientWidth - box.scrollLeft > 2);
+    }
+
+    function initScrollHints() {
+        if (typeof ResizeObserver !== 'function') return;
+        const observer = new ResizeObserver(entries => entries.forEach(({ target }) => {
+            const box = target.closest('.table-container, .pivot-card');
+            if (box) updateScrollHint(box);
+        }));
+        document.querySelectorAll('.table-container, .pivot-card').forEach(box => {
+            observer.observe(box);
+            const table = box.querySelector('table');
+            if (table) observer.observe(table);
+            box.addEventListener('scroll', () => updateScrollHint(box), { passive: true });
+        });
+    }
+
     function initUiChrome() {
         if (!ensureLucideIcons() && !lucideRetryTimer && typeof window !== 'undefined') {
             let attempts = 0;
@@ -122,6 +149,8 @@
                 setTimeout(() => t.classList.remove(cls), 280);
             }
         });
+        document.addEventListener('keydown', handleKeyClick);
+        initScrollHints();
         document.addEventListener('click', (e) => {
             if (e.target && e.target.closest && e.target.closest('#btn-theme-toggle')) {
                 const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

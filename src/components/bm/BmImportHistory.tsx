@@ -58,11 +58,11 @@ export const BmImportHistory: React.FC<BmImportHistoryProps> = ({ imports, error
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.22, delay: Math.min(idx * 0.02, 0.24), ease: [0.16, 1, 0.3, 1] }}
               >
-                <td>{when(i.created_at)}<div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{i.user_email}</div></td>
+                <td>{when(i.created_at)}<div style={{ fontSize: '0.79rem', color: 'var(--text-muted)' }}>{i.user_email}</div></td>
                 <td style={{ whiteSpace: 'normal' }}>
                   <strong>{i.file_names}</strong>
                   {i.statements.map(s => (
-                    <div key={s.id} style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                    <div key={s.id} style={{ fontSize: '0.79rem', color: 'var(--text-muted)' }}>
                       …{String(s.account_number || '').slice(-4)} · {s.date_from || '?'} → {s.date_to || '?'} · opening {money(s.opening_balance)} · closing {money(s.closing_balance)}
                     </div>
                   ))}

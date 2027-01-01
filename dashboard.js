@@ -113,6 +113,8 @@ class DashboardMixin {
                     titleTh.setAttribute('colspan', String(headerThCount));
                 }
 
+                clone.querySelectorAll('[data-key-click]').forEach(el => ['role', 'tabindex', 'data-key-click', 'aria-expanded'].forEach(a => el.removeAttribute(a)));
+
                 const cells = clone.querySelectorAll('th, td');
                 cells.forEach(c => {
                     c.style.border = '1px solid black';
@@ -201,6 +203,7 @@ class DashboardMixin {
                             }
                         });
                     }
+                    toggleContainer.setAttribute('aria-expanded', String(toggleContainer.classList.contains('expanded')));
                     const allToggles = Array.from(pivotBody.querySelectorAll('.month-toggle'));
                     const anyCollapsed = allToggles.some(t => !t.classList.contains('expanded'));
                     const labelEl = document.getElementById('dashboard-toggle-months-label');
@@ -230,7 +233,10 @@ class DashboardMixin {
             if (toggles.length === 0) return;
 
             const anyCollapsed = toggles.some(t => !t.classList.contains('expanded'));
-            toggles.forEach(t => t.classList.toggle('expanded', anyCollapsed));
+            toggles.forEach(t => {
+                t.classList.toggle('expanded', anyCollapsed);
+                t.setAttribute('aria-expanded', String(anyCollapsed));
+            });
             dayRows.forEach((r, idx) => {
                 r.style.display = anyCollapsed ? 'table-row' : 'none';
                 if (anyCollapsed && idx < 24) {
@@ -682,7 +688,7 @@ class DashboardMixin {
             badgeEl.textContent = resolved.rate > 0
                 ? `1 USD = ${resolved.rate.toFixed(4)} EGP`
                 : 'Not synced';
-            badgeEl.style.color = resolved.rate > 0 ? '#10b981' : 'var(--text-muted)';
+            badgeEl.style.color = resolved.rate > 0 ? 'var(--success)' : 'var(--text-muted)';
         }
 
         if (inputEl && document.activeElement !== inputEl) {
@@ -1228,10 +1234,10 @@ class DashboardMixin {
         }
         container.innerHTML = categories.slice(0, 4).map(([cat, amt]) => {
             const pct = totalCollections > 0 ? ((amt / totalCollections) * 100).toFixed(1) : '0.0';
-            return `<button type="button" class="btn btn-outline btn-sm" data-dash-category="${escapeHTML(cat)}" style="padding: 0.2rem 0.6rem; font-size: 0.74rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.35rem;" title="Click to view ${escapeHTML(cat)} transactions">
+            return `<button type="button" class="btn btn-outline btn-sm" data-dash-category="${escapeHTML(cat)}" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.35rem;" title="Click to view ${escapeHTML(cat)} transactions">
                             <strong style="color: var(--text-main);">${escapeHTML(cat)}</strong>
                             <span style="color: var(--primary);">EGP ${formatAmount(amt)}</span>
-                            <span style="color: var(--text-muted); font-size: 0.7rem;">(${pct}%)</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">(${pct}%)</span>
                         </button>`;
         }).join('');
     }
@@ -1241,7 +1247,7 @@ class DashboardMixin {
         const container = document.getElementById('dashboard-exec-insights');
         if (!container) return;
         const pill = (bg, color, border, title, text) =>
-            `<span class="badge" style="background: var(${bg}); color: var(${color}); border: 1px solid var(${border}); padding: 0.22rem 0.6rem; font-size: 0.72rem; font-family: var(--font-mono);" title="${title}">${text}</span>`;
+            `<span class="badge" style="background: var(${bg}); color: var(${color}); border: 1px solid var(${border}); padding: 0.22rem 0.6rem; font-size: 0.79rem; font-family: var(--font-mono);" title="${title}">${text}</span>`;
         const pills = [];
         if (levels) {
             pills.push(pill('--primary-soft', '--text-main', '--primary-border',

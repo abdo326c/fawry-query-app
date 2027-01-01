@@ -355,7 +355,7 @@ class ErpExportMixin {
             pillsEl.innerHTML = presets.slice(0, 4).map(p => {
                 const isActive = p.id === this.activeErpPresetId;
                 const star = p.id === pinnedId ? '★ ' : '';
-                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-erp-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">${star}${escapeHTML(p.name)}</button>`;
+                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-erp-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.79rem;">${star}${escapeHTML(p.name)}</button>`;
             }).join('');
         }
     }
@@ -879,11 +879,11 @@ class ErpExportMixin {
             const accountCellHtml = isValid
                 ? `<div>
                         <span style="font-family: monospace; font-weight: 600;">${escapeHTML(paddedAccount || '-')}</span>${paddedAccount ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(paddedAccount)}" data-copy-label="Account" title="Copy Account">${inlineIcon('copy', 12)}</button>` : ''}
-                        ${isExempt ? `<div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Exempt (Dip &amp; Workshop)</div>` : ''}
+                        ${isExempt ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 2px;">Exempt (Dip &amp; Workshop)</div>` : ''}
                    </div>`
                 : `<div>
                         <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-family: monospace; font-weight: 700;">${escapeHTML(paddedAccount || 'Missing ID')}</span>
-                        <div style="font-size: 0.72rem; color: var(--danger); margin-top: 2px;">${escapeHTML(row.id_status)}</div>
+                        <div style="font-size: 0.79rem; color: var(--danger); margin-top: 2px;">${escapeHTML(row.id_status)}</div>
                    </div>`;
 
             let erpStatusHtml = '';
@@ -895,22 +895,22 @@ class ErpExportMixin {
             if (row.erp_batch_number) {
                 erpStatusHtml = `
                     <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
-                        <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; font-size: 0.72rem;" title="${row.erp_voucher ? 'Voucher: ' + escapeHTML(row.erp_voucher) : 'Posted to ERP'}">
+                        <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning); font-size: 0.79rem;" title="${row.erp_voucher ? 'Voucher: ' + escapeHTML(row.erp_voucher) : 'Posted to ERP'}">
                             Batch: ${escapeHTML(row.erp_batch_number)}${row.erp_voucher ? ` (${escapeHTML(row.erp_voucher)})` : ''}
                         </span>
                         ${canManageErp ? (isPeriodClosed
-                            ? `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: var(--danger); font-size: 0.7rem;" title="Accounting period ${escapeHTML(periodMonth)} is closed. Ask an Admin to unlock it before unlinking."><i data-lucide="lock" style="width: 11px; height: 11px; vertical-align: -1px;"></i> Closed</span>`
+                            ? `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: var(--danger); font-size: 0.79rem;" title="Accounting period ${escapeHTML(periodMonth)} is closed. Ask an Admin to unlock it before unlinking."><i data-lucide="lock" style="width: 11px; height: 11px; vertical-align: -1px;"></i> Closed</span>`
                             : `<button type="button" class="btn-icon erp-unlink-batch-btn" data-id="${escapeHTML(row.id ?? '')}" data-ref="${escapeHTML(row.reference_number || '')}" data-source="${isForeignRow ? 'foreign' : 'fawry'}" data-batch="${escapeHTML(row.erp_batch_number)}" data-date="${escapeHTML(payDate)}" title="Clear ERP Batch Reference" style="width: 22px; height: 22px; padding: 0; color: var(--text-muted);">
                             <i data-lucide="x" style="width: 13px; height: 13px;"></i>
                         </button>`) : ''}
                     </div>`;
             } else if (!isValid) {
                 erpStatusHtml = canManageErp ? `
-                    <button type="button" class="btn btn-outline btn-sm erp-fix-row-btn" data-idx="${index}" style="padding: 0.2rem 0.55rem; font-size: 0.74rem; height: 26px; color: var(--warning, #f59e0b); border-color: rgba(245, 158, 11, 0.4);">
+                    <button type="button" class="btn btn-outline btn-sm erp-fix-row-btn" data-idx="${index}" style="padding: 0.2rem 0.55rem; font-size: 0.79rem; height: 26px; color: var(--warning); border-color: rgba(245, 158, 11, 0.4);">
                         <i data-lucide="wrench" style="width: 12px; height: 12px;"></i> Fix ID
-                    </button>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-size: 0.72rem;">Needs Fix</span>`;
+                    </button>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-size: 0.79rem;">Needs Fix</span>`;
             } else {
-                erpStatusHtml = `<span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #10b981; font-size: 0.72rem;">Ready</span>`;
+                erpStatusHtml = `<span class="badge" style="background: rgba(16, 185, 129, 0.14); color: var(--success); font-size: 0.79rem;">Ready</span>`;
             }
 
             const stlDate = isForeignRow ? payDate : (calculateSettlementDate(payDate) || '');
@@ -919,8 +919,8 @@ class ErpExportMixin {
                 <div style="line-height: 1.25;">
                     <div style="font-weight: 500;">${escapeHTML(payDate)}</div>
                     ${isForeignRow
-                        ? `<div style="font-size: 0.7rem; color: #10b981; margin-top: 2px;" title="Foreign bank deposit settles on the same Value Date (no next-day shift)">Same Date${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>`
-                        : (stlDate ? `<div style="font-size: 0.7rem; color: #38bdf8; margin-top: 2px;" title="Auto-calculated Fawry bank settlement date (Sun-Wed +1d, Thu/Fri/Sat -> Sun)">Settles: ${escapeHTML(stlDate)}${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>` : '')
+                        ? `<div style="font-size: 0.79rem; color: var(--success); margin-top: 2px;" title="Foreign bank deposit settles on the same Value Date (no next-day shift)">Same Date${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>`
+                        : (stlDate ? `<div style="font-size: 0.79rem; color: var(--info); margin-top: 2px;" title="Auto-calculated Fawry bank settlement date (Sun-Wed +1d, Thu/Fri/Sat -> Sun)">Settles: ${escapeHTML(stlDate)}${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>` : '')
                     }
                 </div>`;
 
@@ -936,7 +936,7 @@ class ErpExportMixin {
                 <td style="text-align: right; font-weight: 600; white-space: nowrap;">${creditDisplay}</td>
                 <td style="white-space: nowrap;">
                     <span>${escapeHTML(row.bank || '')}</span>
-                    ${row.is_settled ? `<span class="badge badge-success" style="font-size: 0.68rem; margin-left: 4px; padding: 0.1rem 0.45rem;">Settled</span>` : ''}
+                    ${row.is_settled ? `<span class="badge badge-success" style="font-size: 0.79rem; margin-left: 4px; padding: 0.1rem 0.45rem;">Settled</span>` : ''}
                 </td>
                 <td style="white-space: nowrap;">${erpStatusHtml}</td>
                 <td style="text-align: right; color: var(--text-muted);">${startIdx + index + 1}</td>
@@ -1031,9 +1031,9 @@ class ErpExportMixin {
                     <td style="font-family: monospace; font-weight: 600;">${escapeHTML(t.reference_number || '')}</td>
                     <td style="color: var(--danger); font-weight: bold; font-family: monospace;">${escapeHTML(t.student_id || 'Missing')}</td>
                     <td style="text-align: right; font-weight: 600;">${rowCur !== 'EGP' ? escapeHTML(rowCur) + ' ' : ''}${escapeHTML(formatMoney(this.erpAmount(t)))}</td>
-                    <td><span class="badge" style="background: rgba(239,68,68,0.15); color: var(--danger); font-size: 0.74rem;">${escapeHTML(t.id_status)}</span></td>
+                    <td><span class="badge" style="background: rgba(239,68,68,0.15); color: var(--danger); font-size: 0.79rem;">${escapeHTML(t.id_status)}</span></td>
                     <td style="text-align: right;">
-                        ${canFixErp ? `<button type="button" class="btn btn-outline btn-sm erp-modal-fix-btn" data-idx="${idx}" style="padding: 0.2rem 0.55rem; font-size: 0.74rem; height: 26px;">
+                        ${canFixErp ? `<button type="button" class="btn btn-outline btn-sm erp-modal-fix-btn" data-idx="${idx}" style="padding: 0.2rem 0.55rem; font-size: 0.79rem; height: 26px;">
                             <i data-lucide="wrench" style="width: 12px; height: 12px;"></i> Fix
                         </button>` : '-'}
                     </td>
@@ -1134,13 +1134,13 @@ class ErpExportMixin {
                     return `
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.22rem 0; border-bottom: 1px dashed rgba(148, 163, 184, 0.12);">
                             <span style="font-family: monospace; color: var(--text-secondary);">
-                                ${sameDay ? 'NuMisrUsd5:' : 'Paid:'} <strong>${escapeHTML(pDate)}</strong> ${pDay ? `<span style="color: ${isWeekendBatch ? '#f59e0b' : 'var(--text-muted)'};">(${escapeHTML(pDay)})</span>` : ''}
+                                ${sameDay ? 'NuMisrUsd5:' : 'Paid:'} <strong>${escapeHTML(pDate)}</strong> ${pDay ? `<span style="color: ${isWeekendBatch ? 'var(--warning)' : 'var(--text-muted)'};">(${escapeHTML(pDay)})</span>` : ''}
                             </span>
                             <span style="color: var(--text-muted);">&rarr;</span>
-                            <span style="font-family: monospace; color: ${sameDay ? '#10b981' : '#38bdf8'}; font-weight: 600;">
+                            <span style="font-family: monospace; color: ${sameDay ? 'var(--success)' : 'var(--info)'}; font-weight: 600;">
                                 ${sameDay ? `Same Date: ${escapeHTML(sDate)}` : `Settles: ${escapeHTML(sDate)}`} ${sDay ? `(${escapeHTML(sDay)})` : ''}
                             </span>
-                            <span style="font-size: 0.72rem; color: var(--text-muted); white-space: nowrap;">${count.toLocaleString()} line${count === 1 ? '' : 's'}</span>
+                            <span style="font-size: 0.79rem; color: var(--text-muted); white-space: nowrap;">${count.toLocaleString()} line${count === 1 ? '' : 's'}</span>
                         </div>
                     `;
                 }).join('');

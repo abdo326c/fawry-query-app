@@ -212,6 +212,16 @@ window.sanitizeExcelRows = sanitizeExcelRows;
 window.writeCompressedExcel = writeCompressedExcel;
 
 // Shared utility: format money
+/** Shows the sort arrow on the active column and tells screen readers about it. */
+export function showSortState(triggerSelector, column, ascending) {
+    document.querySelectorAll(triggerSelector).forEach(trigger => {
+        const active = trigger.getAttribute('data-sort-col') === column;
+        const indicator = trigger.querySelector('.sort-indicator');
+        if (indicator) indicator.textContent = active ? (ascending ? '▲' : '▼') : '';
+        trigger.closest('th')?.setAttribute('aria-sort', active ? (ascending ? 'ascending' : 'descending') : 'none');
+    });
+}
+
 export function formatMoney(num) {
     return parseFloat(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }

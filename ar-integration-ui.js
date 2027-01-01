@@ -266,7 +266,7 @@ const arIntegrationUiMethods = {
                     ${holdBadge}
                     ${balances}
                 </div>
-                <button type="button" class="btn btn-outline btn-sm btn-open-ar-360" data-ar-path="${stmtPath}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">
+                <button type="button" class="btn btn-outline btn-sm btn-open-ar-360" data-ar-path="${stmtPath}" style="padding: 0.14rem 0.5rem; font-size: 0.79rem;">
                     <i data-lucide="external-link" style="width: 12px; height: 12px;"></i> A/R
                 </button>
             </div>

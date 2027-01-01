@@ -89,7 +89,7 @@ const ArrowRightIcon: React.FC = () => (
 const changeText = (v: string | number, field: string) => (field === 'amount' ? money(Number(v)) : String(v || '(empty)'));
 
 const Changes: React.FC<{ row: BmPreviewRow }> = ({ row }) => (
-  <div style={{ marginTop: '0.35rem', fontSize: '0.76rem', lineHeight: 1.5, whiteSpace: 'normal' }}>
+  <div style={{ marginTop: '0.35rem', fontSize: '0.79rem', lineHeight: 1.5, whiteSpace: 'normal' }}>
     {row.changes.map(c => (
       <div key={c.field} className="bm-change-row">
         <strong>{c.label}:</strong>{' '}
@@ -134,7 +134,7 @@ const DepositsTable: React.FC<{ rows: BmPreviewRow[]; confirmed: Set<string>; to
           <td style={{ whiteSpace: 'nowrap' }}>
             <Pill {...STATUS[r.action]}>{STATUS[r.action].label}</Pill>
             {r.action === 'changed' && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.35rem', fontSize: '0.76rem', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.35rem', fontSize: '0.79rem', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={confirmed.has(r.reference_number)}
@@ -150,21 +150,21 @@ const DepositsTable: React.FC<{ rows: BmPreviewRow[]; confirmed: Set<string>; to
           <td>
             <strong>{r.student_id}</strong>
             {r.student_id && r.student_level ? ` (${r.student_level})` : ''}
-            {r.fill && r.action !== 'new' && <div style={{ fontSize: '0.74rem', color: 'var(--success)' }}>Student added</div>}
+            {r.fill && r.action !== 'new' && <div style={{ fontSize: '0.79rem', color: 'var(--success)' }}>Student added</div>}
             {r.historyCheck?.status === 'conflict' && (
-              <div style={{ fontSize: '0.73rem', color: 'var(--warning)', fontWeight: 600, marginTop: '0.2rem', lineHeight: 1.35 }}>
+              <div style={{ fontSize: '0.79rem', color: 'var(--warning)', fontWeight: 600, marginTop: '0.2rem', lineHeight: 1.35 }}>
                 {r.historyCheck.message}
               </div>
             )}
             {r.historyCheck?.status === 'consistent' && r.student_id && (
-              <div style={{ fontSize: '0.72rem', color: 'var(--success)', marginTop: '0.15rem' }}>
+              <div style={{ fontSize: '0.79rem', color: 'var(--success)', marginTop: '0.15rem' }}>
                 Consistent with {r.historyCheck.sameIdCount} prior deposit{r.historyCheck.sameIdCount === 1 ? '' : 's'}
               </div>
             )}
-            {r.suggestion && <div style={{ fontSize: '0.74rem', color: 'var(--primary)' }}>Suggested: {r.suggestion}</div>}
+            {r.suggestion && <div style={{ fontSize: '0.79rem', color: 'var(--primary)' }}>Suggested: {r.suggestion}</div>}
           </td>
           <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{r.currency} {money(r.amount)}</td>
-          <td style={{ fontSize: '0.78rem', maxWidth: 300, color: 'var(--text-secondary)' }}>
+          <td style={{ fontSize: '0.79rem', maxWidth: 300, color: 'var(--text-secondary)' }}>
             {r.description || '-'}
             {r.changes.length > 0 && <Changes row={r} />}
           </td>
@@ -195,11 +195,11 @@ const ExcludedTable: React.FC<{ rows: BmExcludedRow[] }> = ({ rows }) => (
       {rows.map((r, i) => (
         <tr key={i}>
           <td style={{ whiteSpace: 'nowrap' }}>{r.value_date || r.transaction_date || '-'}</td>
-          <td style={{ fontFamily: 'monospace', fontSize: '0.78rem' }}>{r.external_ref || r.transaction_ref || '-'} {r.transaction_code}</td>
+          <td style={{ fontFamily: 'monospace', fontSize: '0.79rem' }}>{r.external_ref || r.transaction_ref || '-'} {r.transaction_code}</td>
           <td>{r.event}</td>
           <td style={{ textAlign: 'right' }}>{r.credit > 0 ? money(r.credit) : '-'}</td>
           <td style={{ textAlign: 'right', color: 'var(--danger)' }}>{r.debit > 0 ? money(r.debit) : '-'}</td>
-          <td style={{ fontSize: '0.78rem', maxWidth: 280 }}>{r.description}</td>
+          <td style={{ fontSize: '0.79rem', maxWidth: 280 }}>{r.description}</td>
           <td><Pill color="var(--warning)" bg="var(--warning-bg)">{r.exclude_reason || 'Excluded'}</Pill></td>
         </tr>
       ))}

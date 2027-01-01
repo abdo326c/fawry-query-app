@@ -615,14 +615,14 @@ class AutoMatcherMixin {
             const isMissing = rawStatus.includes('Missing ID');
             const statusShort = isMissing ? 'Missing ID' : (rawStatus.includes('Error') ? rawStatus.replace(/^Error:\s*/i, '') : (rawStatus || 'Invalid'));
             const contactMetaHtml = [
-                proposal.customer_email ? `<div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px; word-break: break-all;" title="Email from Invoice Report">${escapeHTML(proposal.customer_email)}</div>` : '',
-                proposal.customer_national_id ? `<div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 1px; font-family: monospace;" title="National ID from Invoice Report">NID: ${escapeHTML(proposal.customer_national_id)}</div>` : ''
+                proposal.customer_email ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 2px; word-break: break-all;" title="Email from Invoice Report">${escapeHTML(proposal.customer_email)}</div>` : '',
+                proposal.customer_national_id ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 1px; font-family: monospace;" title="National ID from Invoice Report">NID: ${escapeHTML(proposal.customer_national_id)}</div>` : ''
             ].join('');
             const currentIdHtml = `
                 <div style="font-family: monospace; font-weight: 600; font-size: 0.84rem; color: ${proposal.original_student_id ? 'var(--text-main)' : 'var(--text-muted)'};">
                     ${proposal.original_student_id ? escapeHTML(proposal.original_student_id) : '<span style="font-style: italic; font-weight: 400;">(Empty)</span>'}
                 </div>
-                <span class="status-badge ${isMissing ? 'missing-id' : 'invalid-id'}" style="font-size: 0.7rem; padding: 0.1rem 0.45rem; margin-top: 2px; display: inline-block;" title="${escapeHTML(rawStatus)}">
+                <span class="status-badge ${isMissing ? 'missing-id' : 'invalid-id'}" style="font-size: 0.79rem; padding: 0.1rem 0.45rem; margin-top: 2px; display: inline-block;" title="${escapeHTML(rawStatus)}">
                     ${escapeHTML(statusShort)}
                 </span>
                 ${contactMetaHtml}
@@ -630,7 +630,7 @@ class AutoMatcherMixin {
 
             const canApplyFixes = this.hasRole('accountant');
             const quickFixBtnHtml = canApplyFixes ? `
-                <button type="button" class="btn btn-outline btn-sm" data-automatch-manual-fix="${escapeHTML(proposal.original_ref)}" data-proposed-sid="${escapeHTML(proposal.proposedStudent?.student_id || '')}" title="Open in Manual Fixes to inspect or override" style="padding: 0.15rem 0.45rem; font-size: 0.72rem; height: auto; display: inline-flex; align-items: center; gap: 3px;">
+                <button type="button" class="btn btn-outline btn-sm" data-automatch-manual-fix="${escapeHTML(proposal.original_ref)}" data-proposed-sid="${escapeHTML(proposal.proposedStudent?.student_id || '')}" title="Open in Manual Fixes to inspect or override" style="padding: 0.15rem 0.45rem; font-size: 0.79rem; height: auto; display: inline-flex; align-items: center; gap: 3px;">
                     <i data-lucide="wrench" style="width: 11px; height: 11px;"></i> Fix
                 </button>
             ` : '';
@@ -639,10 +639,10 @@ class AutoMatcherMixin {
                 let badgeStyle = '';
                 let tierTag = 'High';
                 if (proposal.confidenceTier === 'phone') {
-                    badgeStyle = 'style="background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-color: rgba(59, 130, 246, 0.3);"';
+                    badgeStyle = 'style="background: rgba(59, 130, 246, 0.15); color: var(--info); border-color: rgba(59, 130, 246, 0.3);"';
                     tierTag = 'Phone';
                 } else if (proposal.confidenceTier === 'name') {
-                    badgeStyle = 'style="background: rgba(234, 179, 8, 0.15); color: #eab308; border-color: rgba(234, 179, 8, 0.3);"';
+                    badgeStyle = 'style="background: rgba(234, 179, 8, 0.15); color: var(--warning); border-color: rgba(234, 179, 8, 0.3);"';
                     tierTag = 'Name';
                 }
 
@@ -650,7 +650,7 @@ class AutoMatcherMixin {
                     <tr>
                         <td>${canApplyFixes ? `<input type="checkbox" class="automatch-checkbox" value="${escapeHTML(proposal.tx_id)}" ${proposal.selected ? 'checked' : ''}>` : ''}</td>
                         <td style="font-family: monospace; font-weight: 500;">${escapeHTML(proposal.original_ref)}</td>
-                        <td>${escapeHTML(proposal.original_date)}</td>
+                        <td class="nowrap">${escapeHTML(proposal.original_date)}</td>
                         <td>${currentIdHtml}</td>
                         <td>${escapeHTML(proposal.original_mapping || '-')}</td>
                         <td>${escapeHTML(proposal.original_second_mapping || '-')}</td>
@@ -667,7 +667,7 @@ class AutoMatcherMixin {
                                 <span style="font-size:0.82rem; color:var(--text-muted);">${escapeHTML(proposal.matchReason)}</span>
                                 ${quickFixBtnHtml}
                             </div>
-                            ${proposal.locked ? '<div style="font-size:0.78rem; color: var(--warning); margin-top: 3px;"><i data-lucide="lock" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i>Locked: settled / in ERP</div>' : ''}
+                            ${proposal.locked ? '<div style="font-size:0.79rem; color: var(--warning); margin-top: 3px;"><i data-lucide="lock" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i>Locked: settled / in ERP</div>' : ''}
                         </td>
                     </tr>
                 `;
@@ -676,7 +676,7 @@ class AutoMatcherMixin {
                     <tr>
                         <td></td>
                         <td style="font-family: monospace; font-weight: 500;">${escapeHTML(proposal.original_ref)}</td>
-                        <td>${escapeHTML(proposal.original_date)}</td>
+                        <td class="nowrap">${escapeHTML(proposal.original_date)}</td>
                         <td>${currentIdHtml}</td>
                         <td>${escapeHTML(proposal.original_mapping || '-')}</td>
                         <td>${escapeHTML(proposal.original_second_mapping || '-')}</td>

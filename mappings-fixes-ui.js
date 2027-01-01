@@ -461,7 +461,7 @@ class MappingsFixesUiMixin {
 
             if (!txRows || txRows.length === 0) {
                 previewEl.innerHTML = `
-                    <div style="color: #f59e0b; display: flex; align-items: center; gap: 0.4rem;">
+                    <div style="color: var(--warning); display: flex; align-items: center; gap: 0.4rem;">
                         <span>⚠️ No transaction found in database with Reference Number <strong>${escapeHTML(ref)}</strong>. Verify there are no typos.</span>
                     </div>
                 `;
@@ -472,7 +472,7 @@ class MappingsFixesUiMixin {
             const { statusClass, statusText } = formatIdStatusMeta(t, { defaultStatus: 'Unknown' });
             const extraCount = txRows.length > 1 ? ` <span class="text-muted">(${txRows.length} items in order)</span>` : '';
             const multiItemItemsHtml = txRows.length > 1
-                ? `<div style="grid-column: 1 / -1; margin-top: 0.25rem; padding: 0.4rem 0.55rem; border-radius: 6px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: #f59e0b; font-size: 0.76rem;">
+                ? `<div style="grid-column: 1 / -1; margin-top: 0.25rem; padding: 0.4rem 0.55rem; border-radius: 6px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warning); font-size: 0.79rem;">
                     <strong>Multi-Item Order (${txRows.length} lines):</strong> ${txRows.map(r => `${escapeHTML(r.item_name || '-')} (EGP ${formatMoney(r.item_price)})`).join(' • ')}<br>
                     <span style="opacity: 0.9;">Tip: Leave Item Name &amp; Mapping blank to fix only the Student ID while preserving each item's own mapping rule.</span>
                    </div>`
@@ -481,7 +481,7 @@ class MappingsFixesUiMixin {
             previewEl.innerHTML = `
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.35rem;">
                     <span><strong>Transaction Found</strong>${extraCount} • ${escapeHTML(toDateOnly(t.payment_date) || 'N/A')}</span>
-                    <span class="badge ${statusClass}" style="font-size: 0.72rem;">${escapeHTML(statusText)}</span>
+                    <span class="badge ${statusClass}" style="font-size: 0.79rem;">${escapeHTML(statusText)}</span>
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 0.75rem; color: var(--text-muted); font-size: 0.8rem;">
                     <div>Current ID: <strong style="color: var(--text-main);">${escapeHTML(t.student_id || 'Empty')}</strong></div>
@@ -516,14 +516,14 @@ class MappingsFixesUiMixin {
         if (status !== 'Valid') {
             fbEl.style.background = 'rgba(239, 68, 68, 0.12)';
             fbEl.style.border = '1px solid rgba(239, 68, 68, 0.35)';
-            fbEl.style.color = '#ef4444';
+            fbEl.style.color = 'var(--danger)';
             fbEl.innerHTML = `⚠️ <strong>${escapeHTML(status)}</strong> — Saving this ID will mark the transaction as an Error.`;
             return;
         }
 
         fbEl.style.background = 'rgba(16, 185, 129, 0.12)';
         fbEl.style.border = '1px solid rgba(16, 185, 129, 0.35)';
-        fbEl.style.color = '#10b981';
+        fbEl.style.color = 'var(--success)';
         // Fast path: check in-memory Student Master cache first (0ms network wait)
         const cachedStudent = this.studentMasterByIdMap?.get(val)
             || (this.allStudentsData ? this.allStudentsData.find(s => String(s.student_id).trim() === val) : null);
@@ -1654,7 +1654,7 @@ class MappingsFixesUiMixin {
                     tbody.innerHTML = proposals.map((p, idx) => {
                         const { tx, diff, periodClosed } = p;
                         const lockBadge = diff.locked
-                            ? ` <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning, #f59e0b);">${tx.erp_batch_number ? 'In ERP' : 'Settled'}</span>`
+                            ? ` <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning);">${tx.erp_batch_number ? 'In ERP' : 'Settled'}</span>`
                             : '';
                         const closedBadge = periodClosed
                             ? ` <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger);">Closed ${escapeHTML(toPeriodMonth(tx.payment_date))}</span>`
@@ -1801,7 +1801,7 @@ class MappingsFixesUiMixin {
                     <td>
                         ${canEditMappings ? `<button type="button" class="btn btn-primary btn-sm" data-quick-map="${escapeHTML(item.originalName)}">
                             <i data-lucide="plus" style="width: 12px; height: 12px;"></i> Map Item
-                        </button>` : '<span style="color: var(--text-muted); font-size: 0.78rem;">View Only</span>'}
+                        </button>` : '<span style="color: var(--text-muted); font-size: 0.79rem;">View Only</span>'}
                     </td>
                 </tr>
             `).join('');
@@ -1881,7 +1881,7 @@ class MappingsFixesUiMixin {
                 <td style="white-space: nowrap;">
                     ${canEditMapping ? `<button class="btn btn-outline btn-sm" data-edit-mapping="${escapeHTML(m.item_name)}">Edit</button>` : ''}
                     ${canDeleteMapping ? `<button class="btn btn-outline btn-sm" style="color: var(--danger);" data-delete-mapping="${escapeHTML(m.item_name)}">Delete</button>` : ''}
-                    ${(!canEditMapping && !canDeleteMapping) ? '<span style="color: var(--text-muted); font-size: 0.78rem;">View Only</span>' : ''}
+                    ${(!canEditMapping && !canDeleteMapping) ? '<span style="color: var(--text-muted); font-size: 0.79rem;">View Only</span>' : ''}
                 </td>
             </tr>
         `).join('');
@@ -2186,7 +2186,7 @@ class MappingsFixesUiMixin {
                     <td>
                         ${canEditFixes ? `<button class="btn btn-primary btn-sm" data-fix-unresolved="${escapeHTML(t.reference_number)}">
                             <i data-lucide="wrench" style="width: 13px; height: 13px;"></i> Fix
-                        </button>` : '<span style="color: var(--text-muted); font-size: 0.78rem;">View Only</span>'}
+                        </button>` : '<span style="color: var(--text-muted); font-size: 0.79rem;">View Only</span>'}
                     </td>
                 </tr>
             `;
@@ -2330,7 +2330,7 @@ class MappingsFixesUiMixin {
             const idBadge = cid
                 ? (idStatus === 'Valid'
                     ? `<strong>${escapeHTML(cid)}</strong>`
-                    : `<span style="display: inline-flex; align-items: center; gap: 0.35rem;"><strong style="color: var(--danger);">${escapeHTML(cid)}</strong> <span class="badge error" title="${escapeHTML(idStatus)}" style="font-size: 0.68rem;">Invalid</span></span>`)
+                    : `<span style="display: inline-flex; align-items: center; gap: 0.35rem;"><strong style="color: var(--danger);">${escapeHTML(cid)}</strong> <span class="badge error" title="${escapeHTML(idStatus)}" style="font-size: 0.79rem;">Invalid</span></span>`)
                 : '-';
 
             return `
@@ -2338,12 +2338,12 @@ class MappingsFixesUiMixin {
                     <td><strong>${escapeHTML(f.reference_number)}</strong></td>
                     <td>${idBadge}</td>
                     <td>${escapeHTML(f.item_name) || '-'}</td>
-                    <td>${ f.mapping ? `<span class="badge valid" style="background: rgba(16, 185, 129, 0.12); color: #10b981;">${escapeHTML(f.mapping)}</span>` : '-' }</td>
+                    <td>${ f.mapping ? `<span class="badge valid" style="background: rgba(16, 185, 129, 0.12); color: var(--success);">${escapeHTML(f.mapping)}</span>` : '-' }</td>
                     <td>${escapeHTML(f.second_mapping) || '-'}</td>
                     <td>
                         ${canEditFix ? `<button class="btn btn-outline btn-sm" data-edit-fix="${escapeHTML(f.reference_number)}">Edit</button>` : ''}
                         ${canDeleteFix ? `<button class="btn btn-outline btn-sm" style="color: var(--danger);" data-delete-fix="${escapeHTML(f.reference_number)}">Delete</button>` : ''}
-                        ${(!canEditFix && !canDeleteFix) ? '<span style="color: var(--text-muted); font-size: 0.78rem;">View Only</span>' : ''}
+                        ${(!canEditFix && !canDeleteFix) ? '<span style="color: var(--text-muted); font-size: 0.79rem;">View Only</span>' : ''}
                     </td>
                 </tr>
             `;

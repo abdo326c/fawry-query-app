@@ -620,9 +620,9 @@ class PaymentLinksUiMixin {
         tbody.innerHTML = data.map(link => {
             const st = this.getPaymentLinkStatus(link, now);
             const expDateStr = toDateOnly(link.expiry_date);
-            let statusBadgeStyle = 'background: rgba(16, 185, 129, 0.14); color: #10b981;';
+            let statusBadgeStyle = 'background: rgba(16, 185, 129, 0.14); color: var(--success);';
             if (st.isExpired) statusBadgeStyle = 'background: rgba(239, 68, 68, 0.15); color: var(--danger);';
-            else if (st.isExpiringSoon) statusBadgeStyle = 'background: rgba(245, 158, 11, 0.16); color: #f59e0b;';
+            else if (st.isExpiringSoon) statusBadgeStyle = 'background: rgba(245, 158, 11, 0.16); color: var(--warning);';
 
             return `
                 <tr>
@@ -642,21 +642,21 @@ class PaymentLinksUiMixin {
                     <td style="white-space: nowrap;">
                         <div style="display: flex; align-items: center; gap: 0.5rem;">
                             <span>${expDateStr ? escapeHTML(expDateStr) : '-'}</span>
-                            <span class="badge" style="font-size: 0.72rem; padding: 0.15rem 0.55rem; ${statusBadgeStyle}">${escapeHTML(st.label)}</span>
+                            <span class="badge" style="font-size: 0.79rem; padding: 0.15rem 0.55rem; ${statusBadgeStyle}">${escapeHTML(st.label)}</span>
                         </div>
                     </td>
                     <td style="text-align: right; white-space: nowrap;">
                         <div style="display: inline-flex; gap: 0.35rem; align-items: center;">
-                            <button type="button" class="btn btn-outline btn-sm copy-link-btn" data-url="${escapeHTML(link.invoice_link || '')}" ${st.isExpired ? 'disabled title="Link Expired"' : 'title="Copy Payment Link URL"'} style="padding: 0.25rem 0.6rem; font-size: 0.76rem;">
+                            <button type="button" class="btn btn-outline btn-sm copy-link-btn" data-url="${escapeHTML(link.invoice_link || '')}" ${st.isExpired ? 'disabled title="Link Expired"' : 'title="Copy Payment Link URL"'} style="padding: 0.25rem 0.6rem; font-size: 0.79rem;">
                                 <i data-lucide="copy" style="width: 13px; height: 13px;"></i> Copy Link
                             </button>
-                            ${link.invoice_link ? `<a href="${escapeHTML(link.invoice_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" title="Open Payment Link in New Tab" style="padding: 0.25rem 0.45rem; font-size: 0.76rem; text-decoration: none;"><i data-lucide="external-link" style="width: 13px; height: 13px;"></i></a>` : ''}
+                            ${link.invoice_link ? `<a href="${escapeHTML(link.invoice_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm" title="Open Payment Link in New Tab" style="padding: 0.25rem 0.45rem; font-size: 0.79rem; text-decoration: none;"><i data-lucide="external-link" style="width: 13px; height: 13px;"></i></a>` : ''}
                             ${this.hasRole('operator') ? `
-                            <button type="button" class="btn btn-outline btn-sm edit-link-btn" data-id="${escapeHTML(link.id)}" title="Edit Link" style="padding: 0.25rem 0.45rem; font-size: 0.76rem;">
+                            <button type="button" class="btn btn-outline btn-sm edit-link-btn" data-id="${escapeHTML(link.id)}" title="Edit Link" style="padding: 0.25rem 0.45rem; font-size: 0.79rem;">
                                 <i data-lucide="edit-2" style="width: 13px; height: 13px;"></i>
                             </button>` : ''}
                             ${this.hasRole('admin') ? `
-                            <button type="button" class="btn btn-outline btn-sm delete-link-btn" style="color: var(--danger); padding: 0.25rem 0.45rem; font-size: 0.76rem;" data-id="${escapeHTML(link.id)}" title="Delete Link">
+                            <button type="button" class="btn btn-outline btn-sm delete-link-btn" style="color: var(--danger); padding: 0.25rem 0.45rem; font-size: 0.79rem;" data-id="${escapeHTML(link.id)}" title="Delete Link">
                                 <i data-lucide="trash-2" style="width: 13px; height: 13px;"></i>
                             </button>` : ''}
                         </div>

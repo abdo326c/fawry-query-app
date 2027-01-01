@@ -764,11 +764,11 @@ test('Studio production layout, ui-chrome, all 11 views, 20 modals, toasts, them
     expect(html).not.toContain('preview.css');
     expect(html).not.toContain('preview-ui.js');
     expect(html).not.toContain('Studio Preview');
-    expect(html).toContain('styles.css?v=3.0.8');
+    expect(html).toContain('styles.css?v=3.0.9');
     expect(html).toContain('ui-chrome.js?v=1.0.0');
 
     // 2. Service Worker cache consistency: every cached asset resolves to a real file
-    expect(swSrc).toContain('styles.css?v=3.0.8');
+    expect(swSrc).toContain('styles.css?v=3.0.9');
     expect(swSrc).toContain('ui-chrome.js?v=1.0.0');
     for (const mod of ['app-utils.js', 'dashboard.js', 'auto-matcher.js', 'erp-export.js', 'admin-audit.js', 'rules.js']) {
         expect(swSrc).toContain(`./${mod}`);

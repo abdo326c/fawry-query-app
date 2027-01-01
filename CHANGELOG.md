@@ -4,6 +4,14 @@
 
 No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_import_rows`, `client_errors`, `import_day_checks`) are created on first use and are also in `turso/schema.sql`.
 
+### Easier to read and use
+- **Light theme**: faint green, blue and purple text is now dark enough to read. Status colours come from the shared theme colours in both themes.
+- **Laptop screens**: the Dashboard, Fawry, Banque Misr and Auto Matcher tables fit at 1366 pixels. A table that still has more columns fades at its right edge.
+- **Keyboard**: dashboard cards, months and days, column sorting, column filters and payment rows can be reached with Tab and opened with Enter or Space.
+- **Dashboard**: the report starts higher, and Top Categories moved below it. The checklist says that it covers all dates.
+- **Small text** is at least 11 pixels, empty date boxes say From and To, and phones show two buttons per row.
+- Three missing icons are back.
+
 ### Missing Imports in the morning checklist
 - **Fawry days without payments** are listed for each bank account after 2 days, up to 90 days back. Closed months are skipped.
 - **No payments, checked** stops the warning for a quiet day. It can be undone, and both are in the audit log.

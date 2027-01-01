@@ -770,7 +770,7 @@ class SettlementProcessor {
             let badgeStyle = '';
             if (r.status === 'Amount Mismatch') {
                 badgeClass = 'missing-id';
-                badgeStyle = 'background: rgba(234, 179, 8, 0.15); color: #eab308; border: 1px solid rgba(234, 179, 8, 0.35);';
+                badgeStyle = 'background: rgba(234, 179, 8, 0.15); color: var(--warning); border: 1px solid rgba(234, 179, 8, 0.35);';
             } else if (r.status === 'Missing in System') {
                 badgeClass = 'invalid-id';
             } else if (r.status === 'Missing in Settlement') {
@@ -784,7 +784,7 @@ class SettlementProcessor {
             let varianceHtml = `<span style="color: var(--text-muted);">0.00</span>`;
             if (absVar >= SETTLEMENT_MATCH_TOLERANCE) {
                 const sign = variance > 0 ? '+' : '';
-                const varColor = r.status === 'Amount Mismatch' ? '#eab308' : 'var(--danger)';
+                const varColor = r.status === 'Amount Mismatch' ? 'var(--warning)' : 'var(--danger)';
                 varianceHtml = `<strong style="color: ${varColor}; font-family: monospace;">${sign}${formatStlMoney(variance)}</strong>`;
             }
 
@@ -797,29 +797,29 @@ class SettlementProcessor {
             // Settlement No + source file subtitle
             const stlNoHtml = r.settlement_no
                 ? `<div style="font-family: monospace; font-size: 0.83rem;">${esc(r.settlement_no)}</div>` +
-                  (r.source_file ? `<div style="font-size: 0.72rem; color: var(--text-muted); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(r.source_file)}">${esc(r.source_file)}</div>` : '')
+                  (r.source_file ? `<div style="font-size: 0.79rem; color: var(--text-muted); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(r.source_file)}">${esc(r.source_file)}</div>` : '')
                 : '<span style="color: var(--text-muted);">-</span>';
 
             // Payment date + settlement date subtitle
             const dateHtml = `
                 <div>${esc(r.payment_date || '-')}</div>
-                ${r.settlement_date ? `<div style="font-size: 0.72rem; color: var(--text-muted);" title="Fawry Settlement Date">Stl: ${esc(r.settlement_date)}</div>` : ''}
+                ${r.settlement_date ? `<div style="font-size: 0.79rem; color: var(--text-muted);" title="Fawry Settlement Date">Stl: ${esc(r.settlement_date)}</div>` : ''}
             `;
 
             // DB Settled badge + quick action
             const settledBadge = r.is_settled
-                ? `<span class="status-badge valid-id" style="font-size: 0.72rem; padding: 0.12rem 0.45rem;" title="${r.db_settlement_batch ? 'Batch: ' + esc(r.db_settlement_batch) : 'Marked as settled'}">Yes</span>`
-                : `<span style="color: var(--text-muted); font-size: 0.78rem;">No</span>`;
+                ? `<span class="status-badge valid-id" style="font-size: 0.79rem; padding: 0.12rem 0.45rem;" title="${r.db_settlement_batch ? 'Batch: ' + esc(r.db_settlement_batch) : 'Marked as settled'}">Yes</span>`
+                : `<span style="color: var(--text-muted); font-size: 0.79rem;">No</span>`;
 
             const inspectBtn = r.in_db
-                ? `<button type="button" class="btn btn-outline btn-sm stl-inspect-ref" data-ref="${esc(r.reference)}" title="View Transaction Details" style="padding: 0.12rem 0.4rem; font-size: 0.72rem; height: auto;">Details</button>`
+                ? `<button type="button" class="btn btn-outline btn-sm stl-inspect-ref" data-ref="${esc(r.reference)}" title="View Transaction Details" style="padding: 0.12rem 0.4rem; font-size: 0.79rem; height: auto;">Details</button>`
                 : '';
 
             return `
                 <tr>
                     <td>${refHtml}</td>
                     <td><span class="status-badge ${badgeClass}" style="${badgeStyle}">${esc(r.status)}</span></td>
-                    <td>${r.bank ? `<span class="badge badge-gray" style="font-size: 0.74rem;">${esc(r.bank)}</span>` : '<span style="color: var(--text-muted);">-</span>'}</td>
+                    <td>${r.bank ? `<span class="badge badge-gray" style="font-size: 0.79rem;">${esc(r.bank)}</span>` : '<span style="color: var(--text-muted);">-</span>'}</td>
                     <td style="font-family: monospace;">${formatStlMoney(r.sys_amount)}</td>
                     <td style="font-family: monospace;">${formatStlMoney(r.stl_amount)}</td>
                     <td>${varianceHtml}</td>
@@ -1152,22 +1152,22 @@ class SettlementProcessor {
                     <td style="white-space: nowrap; font-size: 0.8rem; color: var(--text-muted);">${esc(createdStr)}</td>
                     <td>
                         <strong>${esc(r.batch_label || 'Settlement Run')}</strong>
-                        <span class="badge badge-gray" style="margin-left: 0.35rem; font-size: 0.7rem;">${Number(r.files_count || 1)} file(s)</span>
+                        <span class="badge badge-gray" style="margin-left: 0.35rem; font-size: 0.79rem;">${Number(r.files_count || 1)} file(s)</span>
                     </td>
                     <td style="font-size: 0.82rem; white-space: nowrap;">${dateRange}</td>
                     <td style="white-space: nowrap;">
                         <span style="color: var(--success); font-weight: 600;">${Number(r.matched_count || 0).toLocaleString()} matched</span>
-                        ${issues > 0 ? `<span class="badge invalid-id" style="margin-left: 0.4rem; font-size: 0.7rem;">${issues.toLocaleString()} issue(s)</span>` : '<span class="badge valid-id" style="margin-left: 0.4rem; font-size: 0.7rem;">0 issues</span>'}
+                        ${issues > 0 ? `<span class="badge invalid-id" style="margin-left: 0.4rem; font-size: 0.79rem;">${issues.toLocaleString()} issue(s)</span>` : '<span class="badge valid-id" style="margin-left: 0.4rem; font-size: 0.79rem;">0 issues</span>'}
                     </td>
                     <td style="font-family: monospace; font-weight: 600;">EGP ${formatStlMoney(r.total_settlement_amount)}</td>
                     <td style="font-family: monospace;">EGP ${formatStlMoney(r.total_system_amount)}</td>
                     <td style="font-family: monospace; font-weight: 600; color: ${varColor};">${varSign}${formatStlMoney(variance)}</td>
                     <td style="font-size: 0.8rem; color: var(--text-muted);">${esc(r.created_by || 'System')}</td>
                     <td style="text-align: right; white-space: nowrap;">
-                        <button type="button" class="btn btn-outline btn-sm" data-load-stl-run="${esc(r.id)}" style="padding: 0.2rem 0.55rem; font-size: 0.75rem;">
+                        <button type="button" class="btn btn-outline btn-sm" data-load-stl-run="${esc(r.id)}" style="padding: 0.2rem 0.55rem; font-size: 0.79rem;">
                             <i data-lucide="eye" style="width: 12px; height: 12px;"></i> View
                         </button>
-                        ${isAdmin ? `<button type="button" class="btn btn-outline btn-sm" data-delete-stl-run="${esc(r.id)}" style="color: var(--danger); padding: 0.2rem 0.5rem; font-size: 0.75rem; margin-left: 0.3rem;">
+                        ${isAdmin ? `<button type="button" class="btn btn-outline btn-sm" data-delete-stl-run="${esc(r.id)}" style="color: var(--danger); padding: 0.2rem 0.5rem; font-size: 0.79rem; margin-left: 0.3rem;">
                             <i data-lucide="trash-2" style="width: 12px; height: 12px;"></i>
                         </button>` : ''}
                     </td>

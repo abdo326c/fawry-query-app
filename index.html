@@ -14,7 +14,7 @@
     <meta name="theme-color" content="#090a0d">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="stylesheet" href="styles.css?v=3.0.8">
+    <link rel="stylesheet" href="styles.css?v=3.0.9">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
@@ -102,7 +102,7 @@
                     </form>
 
                     <div id="auth-error" style="color: var(--danger); font-size: 0.85rem; margin-top: 0.9rem; display: none;"></div>
-                    <div id="auth-success" style="color: var(--success, #10b981); font-size: 0.85rem; margin-top: 0.9rem; display: none;"></div>
+                    <div id="auth-success" style="color: var(--success); font-size: 0.85rem; margin-top: 0.9rem; display: none;"></div>
                 </div>
             </div>
 
@@ -322,6 +322,7 @@
                 </div>
 
                 <!-- Morning Checklist / Needs Attention Strip -->
+                <p class="checklist-caption">Everything still open, for all dates</p>
                 <div id="dashboard-morning-checklist" class="morning-checklist-strip" aria-label="Daily Finance Checklist">
                     <button type="button" class="checklist-pill is-loading" data-checklist-action="invalid_ids">
                         <span class="checklist-dot"></span>
@@ -365,7 +366,7 @@
                     <!-- Left Hero: Total Treasury Volume + Integrated Bank Split -->
                     <div class="hero-treasury-card">
                         <div class="hero-metric-top">
-                            <div class="hero-stat-clickable" data-dash-drill="all_tx" title="Click to view transactions in Fawry Transactions">
+                            <div role="button" tabindex="0" data-key-click class="hero-stat-clickable" data-dash-drill="all_tx" title="Click to view transactions in Fawry Transactions">
                                 <div class="hero-eyebrow">
                                     <i data-lucide="wallet" style="width: 13px; height: 13px;"></i>
                                     Total Collections (Selected Period)
@@ -373,7 +374,7 @@
                                 <div class="hero-currency-value tnum" id="stat-total-collections">EGP 0.00</div>
                                 <div id="stat-avg-tx" class="stat-sub">Avg: EGP 0.00 / tx</div>
                             </div>
-                            <div class="hero-tx-pill" data-dash-drill="all_tx" title="Click to view all matching transactions">
+                            <div role="button" tabindex="0" data-key-click class="hero-tx-pill" data-dash-drill="all_tx" title="Click to view all matching transactions">
                                 <span class="stat-label" style="display: block;">Transactions</span>
                                 <div class="stat-value tnum" id="stat-total-transactions">0</div>
                                 <div id="stat-active-days" class="stat-sub" style="margin-top: 2px;">0 active days</div>
@@ -383,7 +384,7 @@
                         <div class="hero-split-box" id="dashboard-insights-bar">
                             <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.45rem;">
                                 <span class="insights-title">Multi-Bank Channel Split</span>
-                                <span id="dashboard-bank-split-label" class="text-muted tnum" style="font-size: 0.74rem;">NUADCB136: 0% • NUADIB64: 0% • NuMisrUsd5: 0%</span>
+                                <span id="dashboard-bank-split-label" class="text-muted tnum" style="font-size: 0.79rem;">NUADCB136: 0% • NUADIB64: 0% • NuMisrUsd5: 0%</span>
                             </div>
                             <div class="bank-split-track">
                                 <div id="dashboard-bar-cb136" style="width: 34%; height: 100%; background: var(--info); transition: width 0.3s ease;" title="NUADCB136"></div>
@@ -393,14 +394,14 @@
                             <div class="bank-split-legend tnum">
                                 <span><span class="legend-dot" style="background: var(--info);"></span>NUADCB136: <strong id="dashboard-split-cb136-val" style="color: var(--text-main);">EGP 0.00</strong></span>
                                 <span><span class="legend-dot" style="background: var(--warning);"></span>NUADIB64: <strong id="dashboard-split-ib64-val" style="color: var(--text-main);">EGP 0.00</strong></span>
-                                <span><span class="legend-dot" style="background: var(--primary);"></span>NuMisrUsd5: <strong id="dashboard-split-misrusd5-val" style="color: var(--text-main);">USD 0.00</strong> <span id="dashboard-split-misrusd5-egp" style="font-size: 0.72rem; color: var(--primary);">(≈ EGP 0.00)</span></span>
+                                <span><span class="legend-dot" style="background: var(--primary);"></span>NuMisrUsd5: <strong id="dashboard-split-misrusd5-val" style="color: var(--text-main);">USD 0.00</strong> <span id="dashboard-split-misrusd5-egp" style="font-size: 0.79rem; color: var(--primary);">(≈ EGP 0.00)</span></span>
                             </div>
                         </div>
                     </div>
 
                     <!-- Right 2x2 Operational Health Quadrant -->
                     <div class="health-quadrant-grid">
-                        <div class="stat-card" data-dash-drill="valid_tx" title="Click to view transactions with Valid Student IDs">
+                        <div role="button" tabindex="0" data-key-click class="stat-card" data-dash-drill="valid_tx" title="Click to view transactions with Valid Student IDs">
                             <div class="stat-card-header">
                                 <span class="kpi-label-row"><span class="kpi-dot is-success"></span><span class="stat-label">Valid IDs</span></span>
                                 <i data-lucide="check-circle" class="stat-icon"></i>
@@ -408,7 +409,7 @@
                             <div class="stat-value" id="stat-valid-pct">0%</div>
                             <div id="stat-valid-count" class="stat-sub">0 valid transactions</div>
                         </div>
-                        <div class="stat-card stat-alert-card" data-dash-drill="invalid_tx" title="Click to resolve Invalid / Missing Student IDs in Auto Matcher">
+                        <div role="button" tabindex="0" data-key-click class="stat-card stat-alert-card" data-dash-drill="invalid_tx" title="Click to resolve Invalid / Missing Student IDs in Auto Matcher">
                             <div class="stat-card-header">
                                 <span class="kpi-label-row"><span class="kpi-dot is-danger"></span><span class="stat-label">Invalid / Missing IDs</span></span>
                                 <i data-lucide="alert-triangle" class="stat-icon" style="color: var(--danger);"></i>
@@ -416,7 +417,7 @@
                             <div class="stat-value is-danger" id="stat-errors">0</div>
                             <div id="stat-unmapped-count" class="stat-sub">0 unmapped items</div>
                         </div>
-                        <div class="stat-card" data-dash-drill="unsettled_tx" title="Click to view unsettled transactions in Fawry Transactions">
+                        <div role="button" tabindex="0" data-key-click class="stat-card" data-dash-drill="unsettled_tx" title="Click to view unsettled transactions in Fawry Transactions">
                             <div class="stat-card-header">
                                 <span class="kpi-label-row"><span class="kpi-dot is-info"></span><span class="stat-label">Fawry Settled</span></span>
                                 <i data-lucide="shield-check" class="stat-icon"></i>
@@ -424,7 +425,7 @@
                             <div class="stat-value" id="stat-settled-pct">0%</div>
                             <div id="stat-settled-sub" class="stat-sub">0 settled • 0 unsettled</div>
                         </div>
-                        <div class="stat-card" data-dash-drill="erp_export" title="Click to open ERP Export for this date range">
+                        <div role="button" tabindex="0" data-key-click class="stat-card" data-dash-drill="erp_export" title="Click to open ERP Export for this date range">
                             <div class="stat-card-header">
                                 <span class="kpi-label-row"><span class="kpi-dot is-primary"></span><span class="stat-label">ERP Recorded</span></span>
                                 <i data-lucide="download-cloud" class="stat-icon"></i>
@@ -435,18 +436,10 @@
                     </div>
                 </div>
 
-                <!-- Top Categories Horizontal Ribbon -->
-                <div class="categories-ribbon">
-                    <span class="insights-title">Top Categories</span>
-                    <div id="dashboard-top-categories" style="display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; font-size: 0.78rem; color: var(--text-muted); flex: 1;">
-                        <span>Loading categories...</span>
-                    </div>
-                    <div id="dashboard-exec-insights" style="display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; font-size: 0.76rem;"></div>
-                </div>
-
                 <div class="dashboard-layout">
                     <!-- Pivot Table Area -->
-                    <div class="glass-card" style="flex: 1; width: 100%; overflow-x: auto;">
+                    <div class="dashboard-main">
+                    <div class="glass-card pivot-card">
                         <table class="pivot-table" id="dashboard-pivot-table">
                             <thead>
                                 <tr>
@@ -470,6 +463,15 @@
                             </tfoot>
                         </table>
                     </div>
+                <!-- Top Categories Horizontal Ribbon -->
+                <div class="categories-ribbon">
+                    <span class="insights-title">Top Categories</span>
+                    <div id="dashboard-top-categories" style="display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; font-size: 0.79rem; color: var(--text-muted); flex: 1;">
+                        <span>Loading categories...</span>
+                    </div>
+                    <div id="dashboard-exec-insights" style="display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; font-size: 0.79rem;"></div>
+                </div>
+                    </div>
 
                     <!-- Filters Area -->
                     <div class="dashboard-filters-rail">
@@ -480,7 +482,7 @@
                             </div>
                             <div class="filter-body" style="display: flex; flex-direction: column; gap: 0.65rem;">
                                 <div>
-                                    <label style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem; display: block;">Group Rows By</label>
+                                    <label for="dashboard-group-by" style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem; display: block;">Group Rows By</label>
                                     <select id="dashboard-group-by" class="input-select" style="width: 100%;">
                                         <option value="date">Date</option>
                                         <option value="mapping">Mapping</option>
@@ -489,7 +491,7 @@
                                     </select>
                                 </div>
                                 <div>
-                                    <label style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem; display: block;">Sort Rows By</label>
+                                    <label for="dashboard-sort-by" style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem; display: block;">Sort Rows By</label>
                                     <select id="dashboard-sort-by" class="input-select" style="width: 100%;">
                                         <option value="default">Default (Chronological / A–Z)</option>
                                         <option value="total_desc">Grand Total (High → Low)</option>
@@ -497,7 +499,7 @@
                                     </select>
                                 </div>
                                 <div>
-                                    <label style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem; display: block;">Transaction Subset</label>
+                                    <label for="dashboard-status-filter" style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem; display: block;">Transaction Subset</label>
                                     <select id="dashboard-status-filter" class="input-select" style="width: 100%;">
                                         <option value="all">All Transactions</option>
                                         <option value="valid">Valid Student IDs Only</option>
@@ -519,21 +521,21 @@
                         <div class="glass-card filter-box">
                             <div class="filter-header" style="display: flex; justify-content: space-between; align-items: center;">
                                 <h3>Payment Date</h3>
-                                <button type="button" class="btn btn-outline btn-sm" data-dash-preset="this_month" style="padding: 0.1rem 0.45rem; font-size: 0.7rem;" title="Reset to This Month">Reset</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-dash-preset="this_month" style="padding: 0.1rem 0.45rem; font-size: 0.79rem;" title="Reset to This Month">Reset</button>
                             </div>
                             <div class="filter-body">
-                                <label style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Date From</label>
-                                <input type="date" id="dashboard-date-from" class="input-text" autocomplete="off" style="width: 100%; margin-bottom: 0.6rem;">
-                                <label style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Date To</label>
-                                <input type="date" id="dashboard-date-to" class="input-text" autocomplete="off" style="width: 100%; margin-bottom: 0.65rem;">
+                                <label for="dashboard-date-from" style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Date From</label>
+                                <input type="date" id="dashboard-date-from" placeholder="From" class="input-text" autocomplete="off" style="width: 100%; margin-bottom: 0.6rem;">
+                                <label for="dashboard-date-to" style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Date To</label>
+                                <input type="date" id="dashboard-date-to" placeholder="To" class="input-text" autocomplete="off" style="width: 100%; margin-bottom: 0.65rem;">
                                 <div style="display: flex; flex-wrap: wrap; gap: 0.35rem; padding-top: 0.5rem; border-top: 1px solid var(--border-color);">
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="today" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">Today</button>
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="yesterday" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">Yesterday</button>
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="7d" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">Last 7d</button>
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="this_month" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">This Month</button>
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="last_month" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">Last Month</button>
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="this_year" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">This Year</button>
-                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="all_time" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;">All Time</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="today" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">Today</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="yesterday" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">Yesterday</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="7d" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">Last 7d</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="this_month" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">This Month</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="last_month" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">Last Month</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="this_year" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">This Year</button>
+                                    <button type="button" class="btn btn-outline btn-sm" data-dash-preset="all_time" style="padding: 0.15rem 0.5rem; font-size: 0.79rem;">All Time</button>
                                 </div>
                             </div>
                         </div>
@@ -549,21 +551,21 @@
                                         <input type="checkbox" value="NUADCB136" checked>
                                         NUADCB136
                                     </span>
-                                    <span id="dash-bank-badge-NUADCB136" style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">0.00</span>
+                                    <span id="dash-bank-badge-NUADCB136" style="font-size: 0.79rem; color: var(--text-muted); font-family: monospace;">0.00</span>
                                 </label>
                                 <label class="checkbox-label mt-2" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
                                     <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
                                         <input type="checkbox" value="NUADIB64" checked>
                                         NUADIB64
                                     </span>
-                                    <span id="dash-bank-badge-NUADIB64" style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">0.00</span>
+                                    <span id="dash-bank-badge-NUADIB64" style="font-size: 0.79rem; color: var(--text-muted); font-family: monospace;">0.00</span>
                                 </label>
                                 <label class="checkbox-label mt-2" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
                                     <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
                                         <input type="checkbox" value="NuMisrUsd5" checked>
                                         NuMisrUsd5
                                     </span>
-                                    <span id="dash-bank-badge-NuMisrUsd5" style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">0.00</span>
+                                    <span id="dash-bank-badge-NuMisrUsd5" style="font-size: 0.79rem; color: var(--text-muted); font-family: monospace;">0.00</span>
                                 </label>
                             </div>
                         </div>
@@ -572,17 +574,17 @@
                         <div class="glass-card filter-box" id="dashboard-fx-card">
                             <div class="filter-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
                                 <h3 style="margin: 0; font-size: 0.92rem;">USD &rarr; EGP Rate</h3>
-                                <button type="button" class="btn btn-outline btn-sm" id="btn-dash-sync-fx" style="padding: 0.18rem 0.55rem; font-size: 0.72rem;" title="Fetch latest &amp; missing historical USD/EGP exchange rates">
+                                <button type="button" class="btn btn-outline btn-sm" id="btn-dash-sync-fx" style="padding: 0.18rem 0.55rem; font-size: 0.79rem;" title="Fetch latest &amp; missing historical USD/EGP exchange rates">
                                     <i data-lucide="refresh-cw" style="width: 12px; height: 12px;"></i> Sync
                                 </button>
                             </div>
                             <div class="filter-body" style="display: flex; flex-direction: column; gap: 0.6rem;">
                                 <div class="fx-active-pill">
-                                    <span style="font-size: 0.75rem; color: var(--text-muted);">Current / Active</span>
+                                    <span style="font-size: 0.79rem; color: var(--text-muted);">Current / Active</span>
                                     <strong id="dashboard-fx-badge" style="font-size: 0.85rem; color: var(--success); font-family: monospace;">Not synced</strong>
                                 </div>
                                 <div>
-                                    <label style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Calculation Mode</label>
+                                    <label for="dashboard-fx-mode" style="font-size: 0.79rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Calculation Mode</label>
                                     <select id="dashboard-fx-mode" class="input-select" style="width: 100%; font-size: 0.82rem; padding: 0.35rem 0.5rem;">
                                         <option value="historical">Per-Tx Value Date Rate</option>
                                         <option value="latest">Latest Daily Rate</option>
@@ -590,13 +592,13 @@
                                     </select>
                                 </div>
                                 <div>
-                                    <label style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Manual Rate Override (1 USD = EGP)</label>
+                                    <label style="font-size: 0.79rem; color: var(--text-muted); margin-bottom: 0.2rem; display: block;">Manual Rate Override (1 USD = EGP)</label>
                                     <div style="display: flex; gap: 0.4rem; align-items: center;">
                                         <input type="number" step="0.0001" min="0" id="dashboard-fx-rate-input" class="input-text" placeholder="e.g. 49.50" style="padding: 0.35rem 0.55rem; font-size: 0.82rem; flex: 1;">
-                                        <button type="button" class="btn btn-primary btn-sm" id="btn-dash-apply-fx" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;">Apply</button>
+                                        <button type="button" class="btn btn-primary btn-sm" id="btn-dash-apply-fx" style="padding: 0.35rem 0.75rem; font-size: 0.79rem;">Apply</button>
                                     </div>
                                 </div>
-                                <div id="dashboard-fx-status" style="font-size: 0.72rem; color: var(--text-muted); line-height: 1.35;">
+                                <div id="dashboard-fx-status" style="font-size: 0.79rem; color: var(--text-muted); line-height: 1.35;">
                                     Converts NuMisrUsd5 USD deposits to EGP in Dashboard Totals &amp; % Share.
                                 </div>
                             </div>
@@ -654,9 +656,9 @@
                         </div>
                         <div class="ledger-date-capsule">
                             <i data-lucide="calendar" style="width: 13px; height: 13px; color: var(--text-muted); margin: 0 0.15rem;"></i>
-                            <input type="date" id="filter-date-from" class="input-text" autocomplete="off" aria-label="Date From" title="Date From">
-                            <span style="color: var(--text-muted); font-size: 0.74rem;">&rarr;</span>
-                            <input type="date" id="filter-date-to" class="input-text" autocomplete="off" aria-label="Date To" title="Date To">
+                            <input type="date" id="filter-date-from" placeholder="From" class="input-text" autocomplete="off" aria-label="Date From" title="Date From">
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">&rarr;</span>
+                            <input type="date" id="filter-date-to" placeholder="To" class="input-text" autocomplete="off" aria-label="Date To" title="Date To">
                             <span class="ledger-capsule-divider"></span>
                             <div class="ledger-date-presets">
                                 <button type="button" class="btn btn-ghost btn-sm" data-tx-date-preset="today">Today</button>
@@ -700,23 +702,23 @@
                 <div id="transactions-summary-bar" class="ledger-telemetry-strip" style="padding: 0.48rem 1.1rem;">
                     <div style="display: flex; align-items: center; gap: 1.15rem; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 0.4rem;">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Records:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Records:</span>
                             <strong id="tx-stat-count" style="font-size: 0.92rem; color: var(--text-main);">0</strong>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);" title="Sum of item price for every record matching the current filters">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Filtered Total:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Filtered Total:</span>
                             <strong id="tx-stat-filter-amount" style="font-size: 0.92rem; color: var(--primary);">—</strong>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Page Total:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Page Total:</span>
                             <strong id="tx-stat-page-amount" style="font-size: 0.92rem; color: var(--primary);">EGP 0.00</strong>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Page Health:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Page Health:</span>
                             <strong id="tx-stat-page-health" style="font-size: 0.85rem; color: var(--success);">0 Valid</strong>
                         </div>
                     </div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted);">
+                    <div style="font-size: 0.79rem; color: var(--text-muted);">
                         <span>Click any row for full transaction &amp; student details</span>
                     </div>
                 </div>
@@ -724,15 +726,15 @@
                 <div id="tx-bulk-assign-bar" class="hidden" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.6rem; padding: 0.55rem 1.2rem; border-bottom: 1px solid var(--border-color); background: rgba(56, 189, 248, 0.06);">
                     <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
                         <span style="font-size: 0.82rem; white-space: nowrap;"><strong id="tx-bulk-selected-count">0</strong> selected</span>
-                        <span id="tx-bulk-selected-sum" class="badge" style="background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); font-family: var(--font-mono); font-size: 0.78rem; padding: 0.18rem 0.5rem;">EGP 0.00</span>
-                        <button type="button" class="btn btn-outline btn-sm" id="btn-tx-copy-sum" title="Copy selected total amount" style="height: 28px; padding: 0 0.55rem; font-size: 0.74rem; white-space: nowrap;">Copy Sum</button>
-                        <button type="button" class="btn btn-outline btn-sm" id="btn-tx-select-same-mobile" title="Select all visible rows sharing the same customer mobile number" style="height: 28px; padding: 0 0.65rem; font-size: 0.76rem; white-space: nowrap;">Select Same Mobile</button>
+                        <span id="tx-bulk-selected-sum" class="badge" style="background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); font-family: var(--font-mono); font-size: 0.79rem; padding: 0.18rem 0.5rem;">EGP 0.00</span>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-tx-copy-sum" title="Copy selected total amount" style="height: 28px; padding: 0 0.55rem; font-size: 0.79rem; white-space: nowrap;">Copy Sum</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-tx-select-same-mobile" title="Select all visible rows sharing the same customer mobile number" style="height: 28px; padding: 0 0.65rem; font-size: 0.79rem; white-space: nowrap;">Select Same Mobile</button>
                     </div>
                     <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: nowrap;">
-                        <input type="text" id="tx-bulk-student-id" class="input-text" placeholder="Assign Student ID (e.g. 241001234)..." style="width: 210px; height: 28px; padding: 0 0.6rem; font-size: 0.78rem; border-radius: 6px;">
-                        <span id="tx-bulk-id-status" style="font-size: 0.76rem; color: var(--text-muted); white-space: nowrap;"></span>
-                        <button type="button" class="btn btn-primary btn-sm" id="btn-tx-bulk-assign-id" style="height: 28px; padding: 0 0.75rem; font-size: 0.78rem; white-space: nowrap;"><i data-lucide="user-check"></i> Apply Student ID</button>
-                        <button type="button" class="btn btn-outline btn-sm" id="btn-tx-clear-selection" style="height: 28px; padding: 0 0.65rem; font-size: 0.78rem; white-space: nowrap;">Clear</button>
+                        <input type="text" id="tx-bulk-student-id" class="input-text" placeholder="Assign Student ID (e.g. 241001234)..." style="width: 210px; height: 28px; padding: 0 0.6rem; font-size: 0.79rem; border-radius: 6px;">
+                        <span id="tx-bulk-id-status" style="font-size: 0.79rem; color: var(--text-muted); white-space: nowrap;"></span>
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-tx-bulk-assign-id" style="height: 28px; padding: 0 0.75rem; font-size: 0.79rem; white-space: nowrap;"><i data-lucide="user-check"></i> Apply Student ID</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-tx-clear-selection" style="height: 28px; padding: 0 0.65rem; font-size: 0.79rem; white-space: nowrap;">Clear</button>
                     </div>
                 </div>
 
@@ -747,66 +749,66 @@
                                 </th>
                                 <th>
                                     <div style="display: inline-flex; align-items: center; gap: 0.25rem;">
-                                        <span class="th-sort-trigger" data-sort-col="reference_number" style="cursor: pointer; user-select: none;" title="Sort by Reference Number">Ref Number <span class="sort-indicator"></span></span>
-                                        <div class="th-filter-wrapper" data-column="reference_number" data-table="transactions" style="display: inline-flex;">
+                                        <span role="button" tabindex="0" data-key-click class="th-sort-trigger" data-sort-col="reference_number" style="cursor: pointer; user-select: none;" title="Sort by Reference Number">Ref Number <span class="sort-indicator"></span></span>
+                                        <div role="button" tabindex="0" data-key-click aria-label="Filter by reference number" class="th-filter-wrapper" data-column="reference_number" data-table="transactions" style="display: inline-flex;">
                                             <i data-lucide="filter" class="header-filter-icon"></i>
                                         </div>
                                     </div>
                                 </th>
                                 <th>
                                     <div style="display: inline-flex; align-items: center; gap: 0.25rem;">
-                                        <span class="th-sort-trigger" data-sort-col="payment_date" style="cursor: pointer; user-select: none;" title="Sort by Date">Date <span class="sort-indicator">▼</span></span>
-                                        <div class="th-filter-wrapper" data-column="payment_date" data-table="transactions" style="display: inline-flex;">
+                                        <span role="button" tabindex="0" data-key-click class="th-sort-trigger" data-sort-col="payment_date" style="cursor: pointer; user-select: none;" title="Sort by Date">Date <span class="sort-indicator">▼</span></span>
+                                        <div role="button" tabindex="0" data-key-click aria-label="Filter by date" class="th-filter-wrapper" data-column="payment_date" data-table="transactions" style="display: inline-flex;">
                                             <i data-lucide="filter" class="header-filter-icon"></i>
                                         </div>
                                     </div>
                                 </th>
                                 <th>
                                     <div style="display: inline-flex; align-items: center; gap: 0.25rem;">
-                                        <span class="th-sort-trigger" data-sort-col="student_id" style="cursor: pointer; user-select: none;" title="Sort by Student ID">Student ID <span class="sort-indicator"></span></span>
-                                        <div class="th-filter-wrapper" data-column="student_id" data-table="transactions" style="display: inline-flex;">
+                                        <span role="button" tabindex="0" data-key-click class="th-sort-trigger" data-sort-col="student_id" style="cursor: pointer; user-select: none;" title="Sort by Student ID">Student ID <span class="sort-indicator"></span></span>
+                                        <div role="button" tabindex="0" data-key-click aria-label="Filter by student ID" class="th-filter-wrapper" data-column="student_id" data-table="transactions" style="display: inline-flex;">
                                             <i data-lucide="filter" class="header-filter-icon"></i>
                                         </div>
                                     </div>
                                 </th>
                                 <th>
                                     <div style="display: inline-flex; align-items: center; gap: 0.25rem;">
-                                        <span class="th-sort-trigger" data-sort-col="item_price" style="cursor: pointer; user-select: none;" title="Sort by Item Price">Item Price <span class="sort-indicator"></span></span>
-                                        <div class="th-filter-wrapper" data-column="item_price" data-table="transactions" style="display: inline-flex;">
+                                        <span role="button" tabindex="0" data-key-click class="th-sort-trigger" data-sort-col="item_price" style="cursor: pointer; user-select: none;" title="Sort by Item Price">Item Price <span class="sort-indicator"></span></span>
+                                        <div role="button" tabindex="0" data-key-click aria-label="Filter by amount" class="th-filter-wrapper" data-column="item_price" data-table="transactions" style="display: inline-flex;">
                                             <i data-lucide="filter" class="header-filter-icon"></i>
                                         </div>
                                     </div>
                                 </th>
                                 <th>
                                     <div style="display: inline-flex; align-items: center; gap: 0.25rem;">
-                                        <span class="th-sort-trigger" data-sort-col="item_name" style="cursor: pointer; user-select: none;" title="Sort by Item Name">Item Name <span class="sort-indicator"></span></span>
-                                        <div class="th-filter-wrapper" data-column="item_name" data-table="transactions" style="display: inline-flex;">
+                                        <span role="button" tabindex="0" data-key-click class="th-sort-trigger" data-sort-col="item_name" style="cursor: pointer; user-select: none;" title="Sort by Item Name">Item Name <span class="sort-indicator"></span></span>
+                                        <div role="button" tabindex="0" data-key-click aria-label="Filter by item name" class="th-filter-wrapper" data-column="item_name" data-table="transactions" style="display: inline-flex;">
                                             <i data-lucide="filter" class="header-filter-icon"></i>
                                         </div>
                                     </div>
                                 </th>
                                 <th>
-                                    <div class="th-filter-wrapper" data-column="mapping" data-table="transactions">
+                                    <div role="button" tabindex="0" data-key-click aria-label="Filter by mapping" class="th-filter-wrapper" data-column="mapping" data-table="transactions">
                                         Mapping <i data-lucide="filter" class="header-filter-icon"></i>
                                     </div>
                                 </th>
                                 <th>
-                                    <div class="th-filter-wrapper" data-column="second_mapping" data-table="transactions">
+                                    <div role="button" tabindex="0" data-key-click aria-label="Filter by 2nd mapping" class="th-filter-wrapper" data-column="second_mapping" data-table="transactions">
                                         2nd Mapping <i data-lucide="filter" class="header-filter-icon"></i>
                                     </div>
                                 </th>
                                 <th>
-                                    <div class="th-filter-wrapper" data-column="bank" data-table="transactions">
+                                    <div role="button" tabindex="0" data-key-click aria-label="Filter by bank" class="th-filter-wrapper" data-column="bank" data-table="transactions">
                                         Bank <i data-lucide="filter" class="header-filter-icon"></i>
                                     </div>
                                 </th>
                                 <th>
-                                    <div class="th-filter-wrapper" data-column="id_status" data-table="transactions">
+                                    <div role="button" tabindex="0" data-key-click aria-label="Filter by ID status" class="th-filter-wrapper" data-column="id_status" data-table="transactions">
                                         ID Status <i data-lucide="filter" class="header-filter-icon"></i>
                                     </div>
                                 </th>
                                 <th>
-                                    <div class="th-filter-wrapper" data-column="is_settled" data-table="transactions">
+                                    <div role="button" tabindex="0" data-key-click aria-label="Filter by settled" class="th-filter-wrapper" data-column="is_settled" data-table="transactions">
                                         Settled? <i data-lucide="filter" class="header-filter-icon"></i>
                                     </div>
                                 </th>
@@ -891,9 +893,9 @@
                         </div>
                         <div class="ledger-date-capsule">
                             <i data-lucide="calendar" style="width: 13px; height: 13px; color: var(--text-muted); margin: 0 0.15rem;"></i>
-                            <input type="date" id="foreign-date-from" class="input-text" autocomplete="off" aria-label="Date From" title="Date From">
-                            <span style="color: var(--text-muted); font-size: 0.74rem;">&rarr;</span>
-                            <input type="date" id="foreign-date-to" class="input-text" autocomplete="off" aria-label="Date To" title="Date To">
+                            <input type="date" id="foreign-date-from" placeholder="From" class="input-text" autocomplete="off" aria-label="Date From" title="Date From">
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">&rarr;</span>
+                            <input type="date" id="foreign-date-to" placeholder="To" class="input-text" autocomplete="off" aria-label="Date To" title="Date To">
                             <span class="ledger-capsule-divider"></span>
                             <div class="ledger-date-presets">
                                 <button type="button" class="btn btn-ghost btn-sm" data-foreign-date-preset="today">Today</button>
@@ -917,7 +919,7 @@
                             <button type="button" class="btn btn-outline btn-sm" data-foreign-quick-filter="name_match">Matched by Name</button>
                             <button type="button" class="btn btn-outline btn-sm" data-foreign-quick-filter="conflicts" id="btn-foreign-filter-conflicts">Conflicts <span id="foreign-conflicts-badge" class="nav-badge hidden" style="margin-left: 0.3rem;">0</span></button>
                         </div>
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">
                             <span id="foreign-stat-account-badge">Bank: NuMisrUsd5 · Click any row for details or Fix icon to edit Student ID</span>
                         </div>
                     </div>
@@ -926,15 +928,15 @@
                 <div id="foreign-summary-bar" class="ledger-telemetry-strip" style="padding: 0.48rem 1.1rem;">
                     <div style="display: flex; align-items: center; gap: 1.15rem; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 0.4rem;">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Records:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Records:</span>
                             <strong id="foreign-stat-count" style="font-size: 0.92rem; color: var(--text-main);">0</strong>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Total Amount:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Total Amount:</span>
                             <strong id="foreign-stat-amount" style="font-size: 0.92rem; color: var(--primary);">USD 0.00</strong>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.4rem; padding-left: 0.85rem; border-left: 1px solid var(--border-color);">
-                            <span style="color: var(--text-muted); font-size: 0.78rem;">Valid / Issues:</span>
+                            <span style="color: var(--text-muted); font-size: 0.79rem;">Valid / Issues:</span>
                             <strong id="foreign-stat-valid" style="font-size: 0.85rem; color: var(--success);">0 Valid</strong>
                             <span style="color: var(--text-muted);">·</span>
                             <strong id="foreign-stat-invalid" style="font-size: 0.85rem; color: var(--danger);">0 Issues</strong>
@@ -949,19 +951,19 @@
                         <thead>
                             <tr>
                                 <th>
-                                    <span class="foreign-sort-trigger" data-sort-col="reference_number" style="cursor: pointer; user-select: none;" title="Sort by Reference Number">Ref Number <span class="sort-indicator"></span></span>
+                                    <span role="button" tabindex="0" data-key-click class="foreign-sort-trigger" data-sort-col="reference_number" style="cursor: pointer; user-select: none;" title="Sort by Reference Number">Ref Number <span class="sort-indicator"></span></span>
                                 </th>
                                 <th>
-                                    <span class="foreign-sort-trigger" data-sort-col="value_date" style="cursor: pointer; user-select: none;" title="Sort by Date">Date <span class="sort-indicator">▼</span></span>
+                                    <span role="button" tabindex="0" data-key-click class="foreign-sort-trigger" data-sort-col="value_date" style="cursor: pointer; user-select: none;" title="Sort by Date">Date <span class="sort-indicator">▼</span></span>
                                 </th>
                                 <th>
-                                    <span class="foreign-sort-trigger" data-sort-col="student_id" style="cursor: pointer; user-select: none;" title="Sort by Student ID">Student ID <span class="sort-indicator"></span></span>
+                                    <span role="button" tabindex="0" data-key-click class="foreign-sort-trigger" data-sort-col="student_id" style="cursor: pointer; user-select: none;" title="Sort by Student ID">Student ID <span class="sort-indicator"></span></span>
                                 </th>
                                 <th>
-                                    <span class="foreign-sort-trigger" data-sort-col="amount" style="cursor: pointer; user-select: none;" title="Sort by Item Price">Item Price <span class="sort-indicator"></span></span>
+                                    <span role="button" tabindex="0" data-key-click class="foreign-sort-trigger" data-sort-col="amount" style="cursor: pointer; user-select: none;" title="Sort by Item Price">Item Price <span class="sort-indicator"></span></span>
                                 </th>
                                 <th>
-                                    <span class="foreign-sort-trigger" data-sort-col="description" style="cursor: pointer; user-select: none;" title="Sort by Description">Description <span class="sort-indicator"></span></span>
+                                    <span role="button" tabindex="0" data-key-click class="foreign-sort-trigger" data-sort-col="description" style="cursor: pointer; user-select: none;" title="Sort by Description">Description <span class="sort-indicator"></span></span>
                                 </th>
                                 <th>Mapping</th>
                                 <th>2nd Mapping</th>
@@ -1266,23 +1268,23 @@
                 <!-- Mappings Filter & Search Bar -->
                 <div class="filters-bar glass-card" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap; padding: 1rem; align-items: flex-end;">
                     <div class="form-group" style="margin: 0; flex: 2; min-width: 220px;">
-                        <label style="font-size: 0.75rem">Search</label>
+                        <label style="font-size: 0.79rem">Search</label>
                         <input type="text" id="mappings-search" class="input-text" placeholder="Search Original Name, Adjusted Name, or Category..." style="padding: 0.4rem 0.75rem; font-size: 0.85rem">
                     </div>
                     <div class="form-group" style="margin: 0; flex: 1; min-width: 150px;">
-                        <label style="font-size: 0.75rem">Mapping Category</label>
+                        <label style="font-size: 0.79rem">Mapping Category</label>
                         <select id="mappings-filter-category" class="input-text" style="padding: 0.4rem; font-size: 0.85rem">
                             <option value="">All Categories</option>
                         </select>
                     </div>
                     <div class="form-group" style="margin: 0; flex: 1; min-width: 150px;">
-                        <label style="font-size: 0.75rem">2nd Mapping</label>
+                        <label style="font-size: 0.79rem">2nd Mapping</label>
                         <select id="mappings-filter-second-category" class="input-text" style="padding: 0.4rem; font-size: 0.85rem">
                             <option value="">All 2nd Categories</option>
                         </select>
                     </div>
                     <div class="form-group" style="margin: 0; flex: 1; min-width: 140px;">
-                        <label style="font-size: 0.75rem">Rule Type</label>
+                        <label style="font-size: 0.79rem">Rule Type</label>
                         <select id="mappings-filter-type" class="input-text" style="padding: 0.4rem; font-size: 0.85rem">
                             <option value="">All Rules</option>
                             <option value="renamed">Has Adjusted Name</option>
@@ -1607,7 +1609,7 @@
                                     <i data-lucide="receipt" style="width: 17px; height: 17px; color: var(--primary);"></i>
                                     <h3 style="margin: 0; font-size: 1rem;">Statement of Payments (Chronological)</h3>
                                 </div>
-                                <span style="font-size: 0.76rem; color: var(--text-muted);">Click any Ref # to inspect or copy</span>
+                                <span style="font-size: 0.79rem; color: var(--text-muted);">Click any Ref # to inspect or copy</span>
                             </div>
                             <div class="table-container">
                                 <table class="data-table" style="min-width: 100%;">
@@ -1650,15 +1652,15 @@
 
                         <div class="filters-bar glass-card" style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap; padding: 1rem; align-items: flex-end;">
                             <div class="form-group" style="margin: 0; min-width: 130px; flex: 1;">
-                                <label style="font-size: 0.75rem">Date From</label>
-                                <input type="date" id="automatcher-date-from" class="input-text" autocomplete="off" style="padding: 0.4rem; font-size: 0.85rem">
+                                <label for="automatcher-date-from" style="font-size: 0.79rem">Date From</label>
+                                <input type="date" id="automatcher-date-from" placeholder="From" class="input-text" autocomplete="off" style="padding: 0.4rem; font-size: 0.85rem">
                             </div>
                             <div class="form-group" style="margin: 0; min-width: 130px; flex: 1;">
-                                <label style="font-size: 0.75rem">Date To</label>
-                                <input type="date" id="automatcher-date-to" class="input-text" autocomplete="off" style="padding: 0.4rem; font-size: 0.85rem">
+                                <label for="automatcher-date-to" style="font-size: 0.79rem">Date To</label>
+                                <input type="date" id="automatcher-date-to" placeholder="To" class="input-text" autocomplete="off" style="padding: 0.4rem; font-size: 0.85rem">
                             </div>
                             <div class="form-group" style="margin: 0; flex: 2; min-width: 220px;">
-                                <label style="font-size: 0.75rem">Instant Filter (Preserves Selection)</label>
+                                <label for="automatcher-search" style="font-size: 0.79rem">Instant Filter (Preserves Selection)</label>
                                 <input type="text" id="automatcher-search" class="input-text" placeholder="Search Ref, Current ID, Proposed Student ID/Name, Item, or Reason..." style="padding: 0.4rem; font-size: 0.85rem">
                             </div>
                             <div class="form-group" style="margin: 0; display: flex;">
@@ -1685,7 +1687,7 @@
                                         <strong id="automatch-stat-total" style="font-size: 1.05rem; color: var(--text-main);">0</strong>
                                     </div>
                                     <div style="display: flex; align-items: center; gap: 0.45rem; padding-left: 0.9rem; border-left: 1px solid var(--border-color);">
-                                        <span class="status-badge valid-id" style="font-size: 0.72rem;"><i data-lucide="check" style="width: 12px; height: 12px; margin-right: 3px;"></i> Matched</span>
+                                        <span class="status-badge valid-id" style="font-size: 0.79rem;"><i data-lucide="check" style="width: 12px; height: 12px; margin-right: 3px;"></i> Matched</span>
                                         <strong id="automatch-stat-matched" style="font-size: 1.05rem; color: var(--success);">0</strong>
                                     </div>
                                     <div style="display: flex; align-items: center; gap: 0.45rem; padding-left: 0.9rem; border-left: 1px solid var(--border-color);">
@@ -1698,10 +1700,10 @@
                                     </div>
                                     <div style="display: flex; align-items: center; gap: 0.45rem; padding-left: 0.9rem; border-left: 1px solid var(--border-color);">
                                         <span style="color: var(--text-muted); font-size: 0.82rem;">Name:</span>
-                                        <strong id="automatch-stat-name" style="font-size: 1rem; color: #f59e0b;">0</strong>
+                                        <strong id="automatch-stat-name" style="font-size: 1rem; color: var(--warning);">0</strong>
                                     </div>
                                     <div style="display: flex; align-items: center; gap: 0.45rem; padding-left: 0.9rem; border-left: 1px solid var(--border-color);">
-                                        <span class="status-badge invalid-id" style="font-size: 0.72rem;"><i data-lucide="x" style="width: 12px; height: 12px; margin-right: 3px;"></i> Unmatched</span>
+                                        <span class="status-badge invalid-id" style="font-size: 0.79rem;"><i data-lucide="x" style="width: 12px; height: 12px; margin-right: 3px;"></i> Unmatched</span>
                                         <strong id="automatch-stat-unmatched" style="font-size: 1.05rem; color: var(--text-muted);">0</strong>
                                     </div>
                                 </div>
@@ -1713,12 +1715,12 @@
                                 </div>
                             </div>
                             <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; padding-top: 0.65rem; border-top: 1px solid var(--border-color);" id="automatch-tier-pills">
-                                <span style="font-size: 0.75rem; color: var(--text-muted); margin-right: 0.25rem;">Filter by Confidence / Method:</span>
-                                <button type="button" class="btn btn-primary btn-sm" data-automatch-tier="all" style="padding: 0.15rem 0.6rem; font-size: 0.74rem;">All Visible</button>
-                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="high" style="padding: 0.15rem 0.6rem; font-size: 0.74rem;">High Confidence (ID / Email / NatID)</button>
-                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="phone" style="padding: 0.15rem 0.6rem; font-size: 0.74rem;">Phone Match</button>
-                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="name" style="padding: 0.15rem 0.6rem; font-size: 0.74rem;">Name / Fuzzy Match</button>
-                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="unmatched" style="padding: 0.15rem 0.6rem; font-size: 0.74rem;">Unmatched Only</button>
+                                <span style="font-size: 0.79rem; color: var(--text-muted); margin-right: 0.25rem;">Filter by Confidence / Method:</span>
+                                <button type="button" class="btn btn-primary btn-sm" data-automatch-tier="all" style="padding: 0.15rem 0.6rem; font-size: 0.79rem;">All Visible</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="high" style="padding: 0.15rem 0.6rem; font-size: 0.79rem;">High Confidence (ID / Email / NatID)</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="phone" style="padding: 0.15rem 0.6rem; font-size: 0.79rem;">Phone Match</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="name" style="padding: 0.15rem 0.6rem; font-size: 0.79rem;">Name / Fuzzy Match</button>
+                                <button type="button" class="btn btn-outline btn-sm" data-automatch-tier="unmatched" style="padding: 0.15rem 0.6rem; font-size: 0.79rem;">Unmatched Only</button>
                             </div>
                         </div>
 
@@ -1739,48 +1741,48 @@
                             <table class="data-table" id="automatcher-table">
                                 <thead>
                                     <tr>
-                                        <th style="width: 40px;"><input type="checkbox" id="automatcher-select-all"></th>
-                                        <th style="min-width: 115px;">
-                                            <div class="th-filter-wrapper" data-column="reference_number" data-table="automatch">
+                                        <th style="width: 40px;"><input type="checkbox" id="automatcher-select-all" aria-label="Select all matches"></th>
+                                        <th style="min-width: 100px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by reference number" class="th-filter-wrapper" data-column="reference_number" data-table="automatch">
                                                 Ref Number <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 105px;">
-                                            <div class="th-filter-wrapper" data-column="payment_date" data-table="automatch">
+                                        <th style="min-width: 85px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by date" class="th-filter-wrapper" data-column="payment_date" data-table="automatch">
                                                 Date <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 145px;">
-                                            <div class="th-filter-wrapper" data-column="id_status" data-table="automatch">
+                                        <th style="min-width: 110px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by ID status" class="th-filter-wrapper" data-column="id_status" data-table="automatch">
                                                 Current ID / Status <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 100px;">
-                                            <div class="th-filter-wrapper" data-column="mapping" data-table="automatch">
+                                        <th style="min-width: 80px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by mapping" class="th-filter-wrapper" data-column="mapping" data-table="automatch">
                                                 Mapping <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 110px;">
-                                            <div class="th-filter-wrapper" data-column="second_mapping" data-table="automatch">
+                                        <th style="min-width: 85px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by 2nd mapping" class="th-filter-wrapper" data-column="second_mapping" data-table="automatch">
                                                 2nd Mapping <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 150px;">
-                                            <div class="th-filter-wrapper" data-column="item_name" data-table="automatch">
+                                        <th style="min-width: 115px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by item name" class="th-filter-wrapper" data-column="item_name" data-table="automatch">
                                                 Item Name <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
                                         <th style="min-width: 100px;">
-                                            <div class="th-filter-wrapper" data-column="item_price" data-table="automatch">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by amount" class="th-filter-wrapper" data-column="item_price" data-table="automatch">
                                                 Amount <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 210px;">
-                                            <div class="th-filter-wrapper" data-column="proposed_fix" data-table="automatch">
+                                        <th style="min-width: 150px;">
+                                            <div role="button" tabindex="0" data-key-click aria-label="Filter by proposed fix" class="th-filter-wrapper" data-column="proposed_fix" data-table="automatch">
                                                 Proposed Fix <i data-lucide="filter" class="header-filter-icon"></i>
                                             </div>
                                         </th>
-                                        <th style="min-width: 240px;">Match Reason &amp; Action</th>
+                                        <th style="min-width: 165px;">Match Reason &amp; Action</th>
                                     </tr>
                                 </thead>
                                 <tbody id="automatcher-table-body">
@@ -1835,7 +1837,7 @@
                     </div>
                     <div style="display: flex; align-items: center; gap: 0.5rem; padding-left: 1rem; border-left: 1px solid var(--border-color);">
                         <span style="color: var(--text-muted); font-size: 0.85rem;">Expiring Soon (&le;7d):</span>
-                        <strong id="links-stat-expiring" style="font-size: 1.05rem; color: var(--warning, #f59e0b);">0</strong>
+                        <strong id="links-stat-expiring" style="font-size: 1.05rem; color: var(--warning);">0</strong>
                     </div>
                     <div style="display: flex; align-items: center; gap: 0.5rem; padding-left: 1rem; border-left: 1px solid var(--border-color);">
                         <span style="color: var(--text-muted); font-size: 0.85rem;">Expired:</span>
@@ -1868,12 +1870,12 @@
                     <button class="btn btn-outline hidden" id="btn-clear-links-filters" title="Clear Search &amp; Filters">Clear</button>
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border-color);">
-                    <span style="font-size: 0.78rem; color: var(--text-muted); margin-right: 0.25rem;">Status Filter:</span>
-                    <button type="button" class="btn btn-outline btn-sm active" data-link-filter="all" style="padding: 0.22rem 0.65rem; font-size: 0.76rem; border-radius: 6px;">All</button>
-                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="active" style="padding: 0.22rem 0.65rem; font-size: 0.76rem; border-radius: 6px;">Active</button>
-                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="expiring" style="padding: 0.22rem 0.65rem; font-size: 0.76rem; border-radius: 6px;">Expiring Soon (&le;7d)</button>
-                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="expired" style="padding: 0.22rem 0.65rem; font-size: 0.76rem; border-radius: 6px;">Expired</button>
-                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="missing_invoice" style="padding: 0.22rem 0.65rem; font-size: 0.76rem; border-radius: 6px;">Missing Invoice #</button>
+                    <span style="font-size: 0.79rem; color: var(--text-muted); margin-right: 0.25rem;">Status Filter:</span>
+                    <button type="button" class="btn btn-outline btn-sm active" data-link-filter="all" style="padding: 0.22rem 0.65rem; font-size: 0.79rem; border-radius: 6px;">All</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="active" style="padding: 0.22rem 0.65rem; font-size: 0.79rem; border-radius: 6px;">Active</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="expiring" style="padding: 0.22rem 0.65rem; font-size: 0.79rem; border-radius: 6px;">Expiring Soon (&le;7d)</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="expired" style="padding: 0.22rem 0.65rem; font-size: 0.79rem; border-radius: 6px;">Expired</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-link-filter="missing_invoice" style="padding: 0.22rem 0.65rem; font-size: 0.79rem; border-radius: 6px;">Missing Invoice #</button>
                 </div>
             </div>
 
@@ -1926,15 +1928,15 @@
                         <div class="ledger-toolbar">
                             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
                                 <div class="form-group" style="margin: 0; min-width: 120px; flex: 1;">
-                                    <label>Date From</label>
-                                    <input type="date" id="erp-filter-date-from" class="input-text" autocomplete="off">
+                                    <label for="erp-filter-date-from">Date From</label>
+                                    <input type="date" id="erp-filter-date-from" placeholder="From" class="input-text" autocomplete="off">
                                 </div>
                                 <div class="form-group" style="margin: 0; min-width: 120px; flex: 1;">
-                                    <label>Date To</label>
-                                    <input type="date" id="erp-filter-date-to" class="input-text" autocomplete="off">
+                                    <label for="erp-filter-date-to">Date To</label>
+                                    <input type="date" id="erp-filter-date-to" placeholder="To" class="input-text" autocomplete="off">
                                 </div>
                                 <div class="form-group" style="margin: 0; min-width: 115px; flex: 1;">
-                                    <label>Bank</label>
+                                    <label for="erp-filter-bank">Bank</label>
                                     <select id="erp-filter-bank" class="input-text">
                                         <option value="">All Banks</option>
                                         <option value="NUADIB64">NUADIB64</option>
@@ -1943,17 +1945,17 @@
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin: 0; min-width: 130px; flex: 1;">
-                                    <label>ERP Batch #</label>
+                                    <label for="erp-filter-batch">ERP Batch #</label>
                                     <select id="erp-filter-batch" class="input-text">
                                         <option value="">All Batches</option>
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin: 0; min-width: 140px; flex: 1.2;">
-                                    <label>Item Name</label>
+                                    <label for="erp-filter-item-name">Item Name</label>
                                     <select id="erp-filter-item-name" class="input-select" multiple><option value="">All Items</option></select>
                                 </div>
                                 <div class="form-group" style="margin: 0; min-width: 140px; flex: 1.2;">
-                                    <label>Mapping</label>
+                                    <label for="erp-filter-mapping">Mapping</label>
                                     <select id="erp-filter-mapping" class="input-select" multiple><option value="">All Mappings</option></select>
                                 </div>
                             </div>
@@ -2020,7 +2022,7 @@
                     <aside class="voucher-ticket">
                         <div class="voucher-ticket-head">
                             <h3>Dynamics 365 Posting Ticket</h3>
-                            <p style="font-size: 0.77rem; color: var(--text-muted); margin: 0;">Live journal summary &amp; batch stamp</p>
+                            <p style="font-size: 0.79rem; color: var(--text-muted); margin: 0;">Live journal summary &amp; batch stamp</p>
                         </div>
                         <div class="voucher-ticket-body">
                             <div id="erp-summary-card" class="voucher-mini-grid">
@@ -2091,7 +2093,7 @@
                         <button class="btn btn-outline" id="btn-export-recon">
                             <i data-lucide="file-spreadsheet"></i> Export Reconciliation Report
                         </button>
-                        <button class="btn btn-primary" id="btn-mark-settled" style="background-color: var(--success); color: white; border: none;">
+                        <button class="btn btn-primary" id="btn-mark-settled" style="background-color: var(--success); color: var(--primary-ink); border: none;">
                             <i data-lucide="check-square"></i> <span id="btn-mark-settled-label">Mark Matched as Settled in DB</span>
                         </button>
                     </div>
@@ -2105,7 +2107,7 @@
                             </div>
                             <div>
                                 <p style="margin: 0; font-weight: 600; font-size: 0.9rem;">Drop Fawry Settlement ZIP or Excel files here</p>
-                                <p style="margin: 0.15rem 0 0 0; font-size: 0.78rem; color: var(--text-muted);">Supports multiple .zip, .xlsx, .xls, and .xlsm payout sheets</p>
+                                <p style="margin: 0.15rem 0 0 0; font-size: 0.79rem; color: var(--text-muted);">Supports multiple .zip, .xlsx, .xls, and .xlsm payout sheets</p>
                             </div>
                         </div>
                         <span class="btn btn-outline btn-sm" style="pointer-events: none;">Browse Files</span>
@@ -2128,7 +2130,7 @@
                                 <i data-lucide="archive" style="width: 18px; height: 18px; color: var(--primary);"></i>
                                 Saved Settlement Reconciliation History
                             </h3>
-                            <p style="margin: 0.15rem 0 0 0; font-size: 0.78rem; color: var(--text-muted);">Persistent record of reconciled Fawry payout batches, variances, and discrepancies</p>
+                            <p style="margin: 0.15rem 0 0 0; font-size: 0.79rem; color: var(--text-muted);">Persistent record of reconciled Fawry payout batches, variances, and discrepancies</p>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.5rem;">
                             <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-settlement-history" style="padding: 0.3rem 0.75rem; font-size: 0.8rem;">
@@ -2166,22 +2168,22 @@
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; padding-bottom: 0.85rem; border-bottom: 1px solid var(--border-color);">
                         <div style="display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap;">
                             <div>
-                                <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Settlement Payout Total</div>
+                                <div style="font-size: 0.79rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Settlement Payout Total</div>
                                 <strong id="stl-stat-stl-amount" style="font-size: 1.15rem; color: var(--primary);">EGP 0.00</strong>
                             </div>
                             <div style="padding-left: 1.25rem; border-left: 1px solid var(--border-color);">
-                                <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">System Total (Reconciled Refs)</div>
+                                <div style="font-size: 0.79rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">System Total (Reconciled Refs)</div>
                                 <strong id="stl-stat-sys-amount" style="font-size: 1.15rem; color: var(--text-main);">EGP 0.00</strong>
                             </div>
                             <div style="padding-left: 1.25rem; border-left: 1px solid var(--border-color);">
-                                <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Net Variance (Stl &minus; Sys)</div>
+                                <div style="font-size: 0.79rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Net Variance (Stl &minus; Sys)</div>
                                 <strong id="stl-stat-variance" style="font-size: 1.15rem;">EGP 0.00</strong>
                             </div>
                         </div>
                         <div style="display: flex; align-items: center; gap: 1.1rem; flex-wrap: wrap; font-size: 0.85rem;">
                             <span>Files: <strong id="stl-stat-files">0</strong></span>
                             <span>Matched: <strong id="stl-stat-matched" style="color: var(--success);">0</strong></span>
-                            <span>Amount Mismatch: <strong id="stl-stat-mismatch" style="color: var(--warning, #eab308);">0</strong></span>
+                            <span>Amount Mismatch: <strong id="stl-stat-mismatch" style="color: var(--warning);">0</strong></span>
                             <span>Missing in System: <strong id="stl-stat-missing-sys" style="color: var(--danger);">0</strong></span>
                             <span>Missing in Settlement: <strong id="stl-stat-missing-stl" style="color: #f97316;">0</strong></span>
                             <span>Ready to Settle: <strong id="stl-stat-unsettled-matched" style="color: var(--primary);">0</strong></span>
@@ -2191,14 +2193,14 @@
                     <!-- Filter Pills & Search Bar -->
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.85rem;">
                         <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-                            <span style="font-size: 0.78rem; color: var(--text-muted); margin-right: 0.2rem;">Filter:</span>
-                            <button type="button" class="btn btn-outline btn-sm active" data-stl-filter="all" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">All</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="issues" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">Discrepancies Only</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Matched" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">Matched</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Amount Mismatch" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">Amount Mismatch</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Missing in System" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">Missing in System</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Missing in Settlement" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">Missing in Settlement</button>
-                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="unsettled_matched" style="padding: 0.2rem 0.6rem; font-size: 0.76rem; border-radius: 6px;">Not Yet Settled in DB</button>
+                            <span style="font-size: 0.79rem; color: var(--text-muted); margin-right: 0.2rem;">Filter:</span>
+                            <button type="button" class="btn btn-outline btn-sm active" data-stl-filter="all" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">All</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="issues" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">Discrepancies Only</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Matched" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">Matched</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Amount Mismatch" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">Amount Mismatch</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Missing in System" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">Missing in System</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="Missing in Settlement" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">Missing in Settlement</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-stl-filter="unsettled_matched" style="padding: 0.2rem 0.6rem; font-size: 0.79rem; border-radius: 6px;">Not Yet Settled in DB</button>
                         </div>
                         <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; flex: 1; min-width: 260px; justify-content: flex-end;">
                             <input type="text" id="settlement-search" class="input-text" placeholder="Search Ref Number, Settlement No, File..." style="padding: 0.35rem 0.65rem; font-size: 0.82rem; min-width: 200px; max-width: 280px;">
@@ -2463,7 +2465,7 @@
                         <div id="period-lock-status" style="margin: 0.75rem 0 0.35rem; font-size: 0.82rem; color: var(--text-secondary);"></div>
 
                         <div id="period-unlock-panel" class="hidden" style="margin: 0.65rem 0 0.9rem; padding: 0.85rem 1rem; border-radius: 8px; border: 1px solid rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08);">
-                            <div style="font-size: 0.82rem; font-weight: 600; margin-bottom: 0.5rem; color: var(--warning, #f59e0b);">
+                            <div style="font-size: 0.82rem; font-weight: 600; margin-bottom: 0.5rem; color: var(--warning);">
                                 Audited Unlock for <span id="period-unlock-target-label"></span>
                             </div>
                             <div style="display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center;">
@@ -2517,7 +2519,7 @@
                                 <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
                                     <strong id="db-storage-used-label" style="font-size: 1.05rem; color: var(--text-main);">-- MB / 5,120 MB</strong>
                                     <span id="db-storage-pct-badge" class="badge" style="background: rgba(148, 163, 184, 0.15); color: var(--text-muted);">--%</span>
-                                    <span id="db-storage-headroom-label" style="font-size: 0.78rem; color: var(--text-muted);"></span>
+                                    <span id="db-storage-headroom-label" style="font-size: 0.79rem; color: var(--text-muted);"></span>
                                 </div>
                                 <div class="progress-bar" style="margin: 0.65rem 0 0.75rem;">
                                     <div class="progress-fill" id="db-storage-progress-bar" style="width: 0%;"></div>
@@ -2679,7 +2681,7 @@
                 <div class="form-group">
                     <label>Original Item Name</label>
                     <input type="text" id="map-original" class="input-text" autocomplete="off">
-                    <div id="mapping-duplicate-warning" style="font-size: 0.82rem; color: var(--warning, #f59e0b); background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); padding: 0.5rem 0.75rem; border-radius: 6px; margin-top: 0.5rem; cursor: pointer; display: none;"></div>
+                    <div id="mapping-duplicate-warning" style="font-size: 0.82rem; color: var(--warning); background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); padding: 0.5rem 0.75rem; border-radius: 6px; margin-top: 0.5rem; cursor: pointer; display: none;"></div>
                     <div id="mapping-suggestion" style="font-size: 0.85rem; color: var(--primary); margin-top: 0.5rem; cursor: pointer; display: none;"></div>
                 </div>
                 <div class="form-group">
@@ -2715,7 +2717,7 @@
                 <div class="form-group">
                     <label>Reference Number</label>
                     <input type="text" id="fix-ref" class="input-text" placeholder="Enter Fawry Reference Number...">
-                    <div id="fix-duplicate-warning" style="display: none; margin-top: 0.5rem; font-size: 0.85rem; color: #f59e0b; cursor: pointer; background: rgba(245, 158, 11, 0.12); padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid rgba(245, 158, 11, 0.35);"></div>
+                    <div id="fix-duplicate-warning" style="display: none; margin-top: 0.5rem; font-size: 0.85rem; color: var(--warning); cursor: pointer; background: rgba(245, 158, 11, 0.12); padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid rgba(245, 158, 11, 0.35);"></div>
                     <div id="fix-tx-preview" style="display: none; margin-top: 0.5rem; font-size: 0.82rem; padding: 0.6rem 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-subtle);"></div>
                 </div>
                 <div class="form-group">
@@ -2752,9 +2754,9 @@
             <div class="modal-header">
                 <h2 id="modal-tx-details-title">Transaction Details</h2>
                 <div style="display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto; margin-right: 0.5rem;">
-                    <button type="button" class="btn btn-outline btn-sm hidden" id="btn-tx-detail-prev" title="Previous row (Up Arrow or [)" style="height: 28px; padding: 0 0.5rem; font-size: 0.75rem;">&larr; Prev</button>
-                    <span id="tx-detail-position" style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono);"></span>
-                    <button type="button" class="btn btn-outline btn-sm hidden" id="btn-tx-detail-next" title="Next row (Down Arrow or ])" style="height: 28px; padding: 0 0.5rem; font-size: 0.75rem;">Next &rarr;</button>
+                    <button type="button" class="btn btn-outline btn-sm hidden" id="btn-tx-detail-prev" title="Previous row (Up Arrow or [)" style="height: 28px; padding: 0 0.5rem; font-size: 0.79rem;">&larr; Prev</button>
+                    <span id="tx-detail-position" style="font-size: 0.79rem; color: var(--text-muted); font-family: var(--font-mono);"></span>
+                    <button type="button" class="btn btn-outline btn-sm hidden" id="btn-tx-detail-next" title="Next row (Down Arrow or ])" style="height: 28px; padding: 0 0.5rem; font-size: 0.79rem;">Next &rarr;</button>
                 </div>
                 <button class="btn-close" data-close-modal="modal-tx-details" aria-label="Close"><i data-lucide="x"></i></button>
             </div>
@@ -2796,7 +2798,7 @@
                 <p style="color: var(--text-muted); margin-bottom: 2rem;">Matching purely by name can be highly inaccurate and lead to misleading data if multiple students share similar names. Are you sure you want to enable this fallback method?</p>
                 <div style="display: flex; gap: 1rem; justify-content: center;">
                     <button class="btn btn-outline" data-close-modal="modal-name-match-warn" style="flex: 1;">Cancel</button>
-                    <button class="btn btn-primary" id="btn-confirm-name-match" style="flex: 1; background: var(--warning); color: #ffffff; border: 1px solid var(--warning);">Yes, Enable</button>
+                    <button class="btn btn-primary" id="btn-confirm-name-match" style="flex: 1; background: var(--warning); color: var(--primary-ink); border: 1px solid var(--warning);">Yes, Enable</button>
                 </div>
             </div>
         </div>
@@ -2878,7 +2880,7 @@
                             <option value="UG">UG — Undergraduate</option>
                             <option value="PG">PG — Postgraduate</option>
                         </select>
-                        <small style="color: var(--text-muted); font-size: 0.72rem;">Filled from the program</small>
+                        <small style="color: var(--text-muted); font-size: 0.79rem;">Filled from the program</small>
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
                         <label for="stu-modal-college">College</label>
@@ -2936,7 +2938,7 @@
                         <input type="text" id="link-invoice" class="input-text" placeholder="1234ABC" autocomplete="off">
                     </div>
                 </div>
-                <div id="link-duplicate-warning" style="font-size: 0.82rem; color: var(--warning, #f59e0b); background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); padding: 0.5rem 0.75rem; border-radius: 6px; margin-bottom: 1rem; cursor: pointer; display: none;"></div>
+                <div id="link-duplicate-warning" style="font-size: 0.82rem; color: var(--warning); background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); padding: 0.5rem 0.75rem; border-radius: 6px; margin-bottom: 1rem; cursor: pointer; display: none;"></div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                     <div class="form-group">
                         <label>Creation Date</label>
@@ -2946,9 +2948,9 @@
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
                             <label style="margin-bottom: 0;">Expiry Date</label>
                             <div style="display: flex; gap: 0.25rem;">
-                                <button type="button" class="btn btn-outline btn-sm link-expiry-preset" data-days="7" style="padding: 0.1rem 0.4rem; font-size: 0.7rem; height: 22px;">+7d</button>
-                                <button type="button" class="btn btn-outline btn-sm link-expiry-preset" data-days="14" style="padding: 0.1rem 0.4rem; font-size: 0.7rem; height: 22px;">+14d</button>
-                                <button type="button" class="btn btn-outline btn-sm link-expiry-preset" data-days="30" style="padding: 0.1rem 0.4rem; font-size: 0.7rem; height: 22px;">+30d</button>
+                                <button type="button" class="btn btn-outline btn-sm link-expiry-preset" data-days="7" style="padding: 0.1rem 0.4rem; font-size: 0.79rem; height: 22px;">+7d</button>
+                                <button type="button" class="btn btn-outline btn-sm link-expiry-preset" data-days="14" style="padding: 0.1rem 0.4rem; font-size: 0.79rem; height: 22px;">+14d</button>
+                                <button type="button" class="btn btn-outline btn-sm link-expiry-preset" data-days="30" style="padding: 0.1rem 0.4rem; font-size: 0.79rem; height: 22px;">+30d</button>
                             </div>
                         </div>
                         <input type="datetime-local" id="link-expiry" class="input-text">
@@ -3026,12 +3028,12 @@
                     <div style="flex: 1; min-width: 0;">
                         <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                             <strong style="font-size: 0.92rem; color: var(--text-main);">Settlement Date (Auto-Calculated)</strong>
-                            <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--success); font-size: 0.7rem;">Recommended</span>
+                            <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--success); font-size: 0.79rem;">Recommended</span>
                         </div>
                         <p id="erp-date-settlement-desc" style="margin: 0.25rem 0 0.55rem 0; font-size: 0.8rem; color: var(--text-muted); line-height: 1.4;">
                             Automatically shifts each order to its bank transfer date: <strong>Sun–Wed &rarr; Next Day (+1d)</strong>, while <strong>Thu, Fri &amp; Sat &rarr; Sunday</strong>.
                         </p>
-                        <div id="erp-date-choice-preview" style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.55rem 0.75rem; font-size: 0.78rem; max-height: 135px; overflow-y: auto;">
+                        <div id="erp-date-choice-preview" style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.55rem 0.75rem; font-size: 0.79rem; max-height: 135px; overflow-y: auto;">
                             <!-- Populated dynamically with Payment Date -> Settlement Date mappings -->
                         </div>
                     </div>
@@ -3054,7 +3056,7 @@
                     <div style="flex: 1;">
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
                             <strong style="font-size: 0.92rem; color: var(--text-main);">Custom Bank Transfer Date</strong>
-                            <span style="font-size: 0.72rem; color: var(--text-muted);">Holiday / Single-Day Batch Override</span>
+                            <span style="font-size: 0.79rem; color: var(--text-muted);">Holiday / Single-Day Batch Override</span>
                         </div>
                         <p style="margin: 0.2rem 0 0.5rem 0; font-size: 0.8rem; color: var(--text-muted); line-height: 1.4;">
                             Stamp one specific date across all exported lines (useful when Sunday is an official bank holiday and funds arrive on Monday).
@@ -3099,7 +3101,7 @@
             </div>
             <div class="modal-footer" style="padding: 1.5rem; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 1rem;">
                 <button class="btn btn-outline" data-close-modal="modal-detect-duplicates">Cancel</button>
-                <button class="btn btn-primary" id="btn-cleanup-duplicates" style="background-color: var(--danger); border-color: var(--danger);">Clean Up Duplicates</button>
+                <button class="btn btn-primary" id="btn-cleanup-duplicates" style="background-color: var(--danger-solid); border-color: var(--danger-solid); color: #ffffff;">Clean Up Duplicates</button>
             </div>
         </div>
     </div>
@@ -3110,7 +3112,7 @@
             <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
                     <h2 id="modal-double-payments-heading" style="margin: 0; font-size: 1.2rem; display: flex; align-items: center; gap: 0.5rem;">
-                        <i data-lucide="copy-check" style="width: 20px; height: 20px; color: var(--warning, #f59e0b);"></i>
+                        <i data-lucide="copy-check" style="width: 20px; height: 20px; color: var(--warning);"></i>
                         Double-Payment &amp; Potential Refund Detector
                     </h2>
                     <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: var(--text-muted);">Identifies students who paid the exact same Tuition fee item and amount across multiple Fawry Reference Numbers within a short window</p>
@@ -3153,7 +3155,7 @@
                 </div>
             </div>
             <div class="modal-footer" style="padding: 1.25rem 1.5rem; border-top: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
-                <span style="font-size: 0.78rem; color: var(--text-muted);">Click a Student ID to open their 360° Statement, or click a Reference Number to inspect the transaction.</span>
+                <span style="font-size: 0.79rem; color: var(--text-muted);">Click a Student ID to open their 360° Statement, or click a Reference Number to inspect the transaction.</span>
                 <div style="display: flex; gap: 0.75rem;">
                     <button class="btn btn-outline" data-close-modal="modal-double-payments">Close</button>
                     <button class="btn btn-primary" id="btn-export-double-payments">
@@ -3200,43 +3202,43 @@
                 <!-- Health Score Hero Banner -->
                 <div id="hygiene-hero-banner" style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; border-radius: 10px; background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), var(--primary-soft)); border: 1px solid rgba(16, 185, 129, 0.3); margin-bottom: 1.15rem;">
                     <div>
-                        <div style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600;">Database Integrity Status</div>
+                        <div style="font-size: 0.79rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600;">Database Integrity Status</div>
                         <div id="hygiene-health-status-text" style="font-size: 1.02rem; font-weight: 600; color: var(--success); margin-top: 2px;">Ready for Live Scan</div>
                     </div>
                     <div style="text-align: right; flex-shrink: 0;">
                         <span id="hygiene-modal-score" style="font-size: 1.8rem; font-weight: 700; color: var(--success); font-family: monospace;">--%</span>
-                        <div style="font-size: 0.7rem; color: var(--text-muted);">Health Score</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Health Score</div>
                     </div>
                 </div>
 
                 <!-- Interactive Metrics Grid -->
                 <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-bottom: 0.5rem;">
                     <div class="hygiene-metric-card" data-hygiene-drill="transactions" role="button" tabindex="0" title="Open Fawry Transactions">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Total Transactions</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Total Transactions</div>
                         <div id="hygiene-modal-tx-count" style="font-size: 1.2rem; font-weight: 600; margin-top: 4px; color: var(--text-primary);">-</div>
                     </div>
                     <div class="hygiene-metric-card" data-hygiene-drill="dup-mappings" role="button" tabindex="0" title="Inspect Item Mappings">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Duplicate Mappings</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Duplicate Mappings</div>
                         <div id="hygiene-modal-dup-mappings" style="font-size: 1.2rem; font-weight: 600; margin-top: 4px; color: var(--text-primary);">0</div>
                     </div>
                     <div class="hygiene-metric-card" data-hygiene-drill="dup-fixes" role="button" tabindex="0" title="Inspect Manual Fixes">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Duplicate Fixes</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Duplicate Fixes</div>
                         <div id="hygiene-modal-dup-fixes" style="font-size: 1.2rem; font-weight: 600; margin-top: 4px; color: var(--text-primary);">0</div>
                     </div>
                     <div class="hygiene-metric-card" data-hygiene-drill="identical-dups" role="button" tabindex="0" title="Open Duplicate Transactions Scanner">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Identical Duplicates</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Identical Duplicates</div>
                         <div id="hygiene-modal-identical-dups" style="font-size: 1.2rem; font-weight: 600; margin-top: 4px; color: var(--text-primary);">0</div>
                     </div>
                     <div class="hygiene-metric-card" data-hygiene-drill="unmapped" role="button" tabindex="0" title="Inspect Transactions Missing Mapping">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Missing Mappings</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Missing Mappings</div>
                         <div id="hygiene-modal-unmapped" style="font-size: 1.2rem; font-weight: 600; margin-top: 4px; color: var(--text-primary);">0</div>
                     </div>
                     <div class="hygiene-metric-card" data-hygiene-drill="invalid-ids" role="button" tabindex="0" title="Inspect Unmatched Student IDs">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Unmatched IDs</div>
+                        <div style="font-size: 0.79rem; color: var(--text-muted);">Unmatched IDs</div>
                         <div id="hygiene-modal-invalid-ids" style="font-size: 1.2rem; font-weight: 600; margin-top: 4px; color: var(--text-primary);">0</div>
                     </div>
                 </div>
-                <div style="font-size: 0.73rem; color: var(--text-muted); text-align: right; margin-bottom: 1rem;">
+                <div style="font-size: 0.79rem; color: var(--text-muted); text-align: right; margin-bottom: 1rem;">
                     Click any card to inspect records
                 </div>
 
@@ -3262,7 +3264,7 @@
                     <button type="button" class="btn btn-outline" id="btn-hygiene-run-scan" title="Run a live inspection scan now without deleting records">
                         <i data-lucide="refresh-cw"></i> Run Live Scan
                     </button>
-                    <button type="button" class="btn btn-outline" id="btn-hygiene-run-clean" style="display: none; border-color: rgba(245, 158, 11, 0.45); color: var(--warning, #f59e0b);" title="Safely remove true duplicate mappings &amp; fixes with a rollback snapshot">
+                    <button type="button" class="btn btn-outline" id="btn-hygiene-run-clean" style="display: none; border-color: rgba(245, 158, 11, 0.45); color: var(--warning);" title="Safely remove true duplicate mappings &amp; fixes with a rollback snapshot">
                         <i data-lucide="sparkles"></i> Auto-Clean Duplicates
                     </button>
                     <button type="button" class="btn btn-outline" id="btn-hygiene-revert" style="display: none; border-color: rgba(239, 68, 68, 0.4); color: var(--danger);" title="Revert any changes made by this automated run">

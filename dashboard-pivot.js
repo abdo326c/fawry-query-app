@@ -65,7 +65,7 @@ function createRowBuilders({ selectedBanks, showShare }, bankTotals) {
     const bankCells = (row) => selectedBanks.map(b => {
         const highlight = b === 'NUADIB64' ? 'highlight-cell' : '';
         const egpCell = `<td class="${highlight}">${formatAmount(row[b] || 0)}</td>`;
-        return b === DEFAULT_FOREIGN_BANK ? `<td style="color: #10b981;">${formatAmount(row._misrUsd || 0)}</td>${egpCell}` : egpCell;
+        return b === DEFAULT_FOREIGN_BANK ? `<td style="color: var(--success);">${formatAmount(row._misrUsd || 0)}</td>${egpCell}` : egpCell;
     }).join('');
 
     const shareCell = (amount) => {
@@ -77,7 +77,7 @@ function createRowBuilders({ selectedBanks, showShare }, bankTotals) {
                         <div style="width: 44px; height: 5px; background: rgba(255,255,255,0.07); border-radius: 999px; overflow: hidden;">
                             <div style="width: ${widthPct.toFixed(1)}%; height: 100%; background: var(--primary);"></div>
                         </div>
-                        <span style="font-size: 0.78rem; color: var(--text-muted); min-width: 40px; text-align: right;">${pct.toFixed(1)}%</span>
+                        <span style="font-size: 0.79rem; color: var(--text-muted); min-width: 40px; text-align: right;">${pct.toFixed(1)}%</span>
                     </div>
                 </td>`;
     };
@@ -151,7 +151,7 @@ function buildDatePivot(rows, view, build) {
     const addDay = (d, row, className, style) => {
         const label = dayLabelOf(d);
         result.html += `<tr class="${className}" data-drill-group="date" data-drill-key="${d}" style="${style}" title="Click to view transactions for ${label}">
-                            <td>${label}</td>${build.amountCells(row)}</tr>`;
+                            <td><span role="button" tabindex="0" data-key-click>${label}</span></td>${build.amountCells(row)}</tr>`;
         result.exportRows.push(build.exportRow('Date', d, row)); // Excel exports use yyyy-mm-dd
         result.dailyRows.push(build.reportRow(d, row));
     };
@@ -169,7 +169,7 @@ function buildDatePivot(rows, view, build) {
     months.forEach(m => {
         if (multiMonth) {
             result.html += `<tr class="month-row" data-month="${m}">
-                                <td><div class="month-toggle"><i data-lucide="chevron-right"></i><span>${monthLabelOf(m)}</span></div></td>${build.amountCells(byMonth[m])}</tr>`;
+                                <td><div class="month-toggle" role="button" tabindex="0" data-key-click aria-expanded="false"><i data-lucide="chevron-right"></i><span>${monthLabelOf(m)}</span></div></td>${build.amountCells(byMonth[m])}</tr>`;
         }
         Object.keys(byMonth[m].days).sort().forEach(d =>
             addDay(d, byMonth[m].days[d], `day-row month-${m}`, `${multiMonth ? 'display: none;' : ''} cursor: pointer;`));
@@ -201,7 +201,7 @@ function buildGroupPivot(rows, view, build) {
     keys.forEach(k => {
         const key = escapeHTML(k);
         result.html += `<tr data-drill-group="${groupBy}" data-drill-key="${key}" style="cursor: pointer;" title="Click to view transactions for ${key}">
-                        <td>${key}</td>${build.amountCells(groups[k])}</tr>`;
+                        <td><span role="button" tabindex="0" data-key-click>${key}</span></td>${build.amountCells(groups[k])}</tr>`;
         result.exportRows.push(build.exportRow(groupLabelOf(groupBy), k, groups[k]));
         result.groupedRows.push(build.reportRow(k, groups[k]));
     });
@@ -237,7 +237,7 @@ export function buildPivotHead({ groupBy, selectedBanks, showShare, totalColSpan
                     <tr>
                         <th class="pivot-row-label">${label}</th>
                         ${selectedBanks.map(b => b === DEFAULT_FOREIGN_BANK
-                            ? `<th class="pivot-col-label" style="color: #10b981;">NuMisrUsd5 (USD)</th><th class="pivot-col-label">NuMisrUsd5 (EGP Eq.)</th>`
+                            ? `<th class="pivot-col-label" style="color: var(--success);">NuMisrUsd5 (USD)</th><th class="pivot-col-label">NuMisrUsd5 (EGP Eq.)</th>`
                             : `<th class="pivot-col-label ${b === 'NUADIB64' ? 'highlight-col' : ''}">${b} (EGP)</th>`
                         ).join('')}
                         <th class="pivot-col-label">Grand Total (EGP)</th>

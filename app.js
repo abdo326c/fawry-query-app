@@ -42,7 +42,8 @@ import {
     clearIndexedDbCache,
     setButtonProgress,
     clearButtonProgress,
-    Toast
+    Toast,
+    showSortState
 } from './app-utils.js';
 import {
     initMotionEngine,
@@ -689,9 +690,9 @@ class App {
         const badgeEl = document.getElementById('user-role-badge');
         if (badgeEl) {
             const roleMeta = {
-                admin: { label: 'Admin', bg: 'rgba(168, 85, 247, 0.15)', color: '#a855f7', border: 'rgba(168, 85, 247, 0.35)' },
-                accountant: { label: 'Accountant', bg: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: 'rgba(16, 185, 129, 0.35)' },
-                operator: { label: 'Operator', bg: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', border: 'rgba(56, 189, 248, 0.35)' },
+                admin: { label: 'Admin', bg: 'rgba(168, 85, 247, 0.15)', color: 'var(--violet)', border: 'rgba(168, 85, 247, 0.35)' },
+                accountant: { label: 'Accountant', bg: 'rgba(16, 185, 129, 0.15)', color: 'var(--success)', border: 'rgba(16, 185, 129, 0.35)' },
+                operator: { label: 'Operator', bg: 'rgba(56, 189, 248, 0.15)', color: 'var(--info)', border: 'rgba(56, 189, 248, 0.35)' },
                 viewer: { label: 'Viewer', bg: 'rgba(148, 163, 184, 0.15)', color: 'var(--text-muted)', border: 'rgba(148, 163, 184, 0.3)' }
             };
             const meta = roleMeta[role] || roleMeta.viewer;
@@ -1617,7 +1618,7 @@ class App {
                 });
                 
                 let skippedHtml = `
-                    <div class="alert alert-warning" style="margin-top: 1rem; border-radius: 8px; padding: 1rem; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: #f59e0b;">
+                    <div class="alert alert-warning" style="margin-top: 1rem; border-radius: 8px; padding: 1rem; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warning);">
                         <strong>⚠️ Notice: Skipped ${processor.skippedTransactions.length} transaction(s) with non-payable status:</strong>
                         <ul style="margin: 0.5rem 0 0 1.25rem; font-size: 0.85rem;">
                 `;
@@ -1908,15 +1909,7 @@ class App {
                     this.txSortCol = col;
                     this.txSortAsc = (col === 'item_name' || col === 'student_id' || col === 'reference_number');
                 }
-                document.querySelectorAll('.th-sort-trigger').forEach(t => {
-                    const ind = t.querySelector('.sort-indicator');
-                    if (!ind) return;
-                    if (t.getAttribute('data-sort-col') === this.txSortCol) {
-                        ind.textContent = this.txSortAsc ? '▲' : '▼';
-                    } else {
-                        ind.textContent = '';
-                    }
-                });
+                showSortState('.th-sort-trigger', this.txSortCol, this.txSortAsc);
                 this.currentPage = 1;
                 this.loadTransactions();
             });
@@ -2134,7 +2127,7 @@ class App {
             pillsEl.innerHTML = presets.slice(0, 4).map(p => {
                 const isActive = p.id === this.activeTxPresetId;
                 const star = p.id === pinnedId ? '★ ' : '';
-                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-tx-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.72rem;">${star}${escapeHTML(p.name)}</button>`;
+                return `<button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-outline'} btn-sm" data-tx-preset-id="${escapeHTML(p.id)}" style="padding: 0.14rem 0.5rem; font-size: 0.79rem;">${star}${escapeHTML(p.name)}</button>`;
             }).join('');
         }
     }
@@ -2176,15 +2169,7 @@ class App {
 
         this.txSortCol = st.sortCol || 'payment_date';
         this.txSortAsc = Boolean(st.sortAsc);
-        document.querySelectorAll('.th-sort-trigger').forEach(t => {
-            const ind = t.querySelector('.sort-indicator');
-            if (!ind) return;
-            if (t.getAttribute('data-sort-col') === this.txSortCol) {
-                ind.textContent = this.txSortAsc ? '▲' : '▼';
-            } else {
-                ind.textContent = '';
-            }
-        });
+        showSortState('.th-sort-trigger', this.txSortCol, this.txSortAsc);
 
         this.headerFilters.transactions = st.headerFilters && typeof st.headerFilters === 'object'
             ? JSON.parse(JSON.stringify(st.headerFilters))
@@ -3008,7 +2993,7 @@ class App {
             const mappingCell = t.mapping
                 ? escapeHTML(t.mapping)
                 : (origItem && canEditRules
-                    ? `<button type="button" class="btn btn-outline btn-sm" data-quick-map-item="${escapeHTML(origItem)}" title="Map '${escapeHTML(origItem)}'" style="padding: 0.12rem 0.45rem; font-size: 0.72rem; color: var(--warning); border-color: rgba(245, 158, 11, 0.4);">+ Map</button>`
+                    ? `<button type="button" class="btn btn-outline btn-sm" data-quick-map-item="${escapeHTML(origItem)}" title="Map '${escapeHTML(origItem)}'" style="padding: 0.12rem 0.45rem; font-size: 0.79rem; color: var(--warning); border-color: rgba(245, 158, 11, 0.4);">+ Map</button>`
                     : '-');
 
             const stuLevelBadge = this.renderStudentLevelBadge(this.getTransactionStudentLevel(t));
@@ -3021,9 +3006,9 @@ class App {
                     <td style="text-align: center;">
                         <input type="checkbox" class="tx-row-checkbox" data-tx-id="${escapeHTML(t.id)}" data-tx-row-idx="${idx}" ${rowSelected ? 'checked' : ''} aria-label="Select transaction ${escapeHTML(t.reference_number)}">
                     </td>
-                    <td style="white-space: nowrap;"><strong>${escapeHTML(t.reference_number)}</strong>${refVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(refVal)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}</td>
+                    <td style="white-space: nowrap;"><strong role="button" tabindex="0" data-key-click>${escapeHTML(t.reference_number)}</strong>${refVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(refVal)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}</td>
                     <td style="white-space: nowrap;">${escapeHTML(toDateOnly(t.payment_date))}</td>
-                    <td style="white-space: normal; word-wrap: break-word; max-width: 165px; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id)}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}</td>
+                    <td style="white-space: nowrap; font-size: 0.85rem; line-height: 1.3;"><strong>${escapeHTML(t.student_id)}</strong>${sidVal ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(sidVal)}" data-copy-label="Student ID" title="Copy Student ID">${inlineIcon('copy', 12)}</button>` : ''}${stuLevelBadge}</td>
                     <td style="white-space: nowrap;">EGP ${formatMoney(t.item_price)}</td>
                     <td style="white-space: normal; word-wrap: break-word; max-width: 200px; font-size: 0.8rem; line-height: 1.3;">${escapeHTML(t.item_name)}</td>
                     <td style="white-space: nowrap;">${mappingCell}</td>
@@ -3037,7 +3022,7 @@ class App {
                             </button>` : ''}
                         </div>
                     </td>
-                    <td>${t.is_settled ? '<span class="badge" style="background:#3b82f6;color:white;padding:0.2rem 0.4rem;font-size:0.7rem;">Yes</span>' : '<span style="color:var(--text-muted);font-size:0.8rem;">No</span>'}</td>
+                    <td>${t.is_settled ? '<span class="badge" style="background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border);">Yes</span>' : '<span style="color:var(--text-muted);font-size:0.8rem;">No</span>'}</td>
                 </tr>
             `;
         }).join('');
@@ -3283,12 +3268,12 @@ class App {
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
                     <span style="color: var(--text-muted); font-size: 0.82rem;">Reference:</span>
                     <strong style="font-size: 1.05rem;">${escapeHTML(tx.reference_number || '-')}</strong>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-tx-detail-copy-ref" style="padding: 0.12rem 0.45rem; font-size: 0.72rem;">Copy</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-tx-detail-copy-ref" style="padding: 0.12rem 0.45rem; font-size: 0.79rem;">Copy</button>
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
                     <span class="badge ${statusClass}">${escapeHTML(statusText)}</span>
                     ${tx.is_settled ? '<span class="badge" style="background:#3b82f6;color:white;">Settled</span>' : '<span class="badge" style="background:rgba(148,163,184,0.2);color:var(--text-muted);">Unsettled</span>'}
-                    ${tx._isArchived ? '<span class="badge" style="background:rgba(245,158,11,0.16);color:#d97706;">Archived</span>' : ''}
+                    ${tx._isArchived ? '<span class="badge" style="background:rgba(245,158,11,0.16);color:var(--warning);">Archived</span>' : ''}
                 </div>
             </div>
 
@@ -3335,7 +3320,7 @@ class App {
 
             <div style="display: flex; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap;">
                 <button type="button" class="btn btn-outline" id="btn-tx-detail-copy-followup">
-                    <i data-lucide="message-square-text" style="width: 14px; height: 14px;"></i> Copy Follow-up
+                    <i data-lucide="message-square" style="width: 14px; height: 14px;"></i> Copy Follow-up
                 </button>
                 ${!tx._isArchived && this.hasRole('accountant') ? `
                 <button type="button" class="btn btn-outline" id="btn-tx-detail-map">
@@ -3392,7 +3377,7 @@ class App {
         }).join('');
 
         const clearAllHtml = `
-            <button type="button" class="btn btn-outline" id="btn-clear-all-${table}-chips" style="padding: 0.15rem 0.55rem; font-size: 0.75rem; border-radius: 9999px; height: auto;">
+            <button type="button" class="btn btn-outline" id="btn-clear-all-${table}-chips" style="padding: 0.15rem 0.55rem; font-size: 0.79rem; border-radius: 9999px; height: auto;">
                 Clear All
             </button>
         `;
@@ -3717,7 +3702,7 @@ class App {
         if (foreignHits.length > 0) {
             html += foreignHits.map(fx => `
                             <div class="search-result-item" data-type="foreign" data-ref="${escapeHTML(fx.reference_number)}">
-                                <span class="result-type" style="color: #f59e0b;">FOREIGN</span>
+                                <span class="result-type" style="color: var(--warning);">FOREIGN</span>
                                 <div class="result-text">
                                     <strong>${escapeHTML(fx.reference_number)}</strong>
                                     <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">
@@ -3731,7 +3716,7 @@ class App {
         if (students.length > 0) {
             html += students.map(st => `
                             <div class="search-result-item" data-type="student" data-sid="${escapeHTML(st.student_id)}">
-                                <span class="result-type" style="color: var(--success, #10b981);">STUDENT</span>
+                                <span class="result-type" style="color: var(--success);">STUDENT</span>
                                 <div class="result-text">
                                     <strong>${escapeHTML(st.student_id)}</strong>
                                     <span style="margin-left: 0.5rem;">${escapeHTML(st.full_name || 'N/A')}</span>

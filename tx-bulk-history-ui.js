@@ -100,7 +100,7 @@ const txBulkHistoryUiMethods = {
             const status = validateID(val);
             const student = this.studentMasterByIdMap?.get(val.toLowerCase()) || null;
             idStatusEl.textContent = student?.full_name ? `${status} — ${student.full_name}` : status;
-            idStatusEl.style.color = status === 'Valid' ? 'var(--success)' : 'var(--warning, #f59e0b)';
+            idStatusEl.style.color = status === 'Valid' ? 'var(--success)' : 'var(--warning)';
         });
 
         btnApply?.addEventListener('click', () => this.applyBulkStudentIdToSelected());
@@ -177,7 +177,7 @@ const txBulkHistoryUiMethods = {
             overlay.setAttribute('role', 'alertdialog');
             overlay.setAttribute('aria-modal', 'true');
             const boxBg = review.blocked ? 'var(--danger-bg, rgba(239,68,68,0.12))' : 'var(--warning-bg, rgba(245,158,11,0.12))';
-            const boxFg = review.blocked ? 'var(--danger, #ef4444)' : 'var(--warning, #f59e0b)';
+            const boxFg = review.blocked ? 'var(--danger)' : 'var(--warning)';
             overlay.innerHTML = `
                 <div class="modal-content glass-card" style="max-width: 900px; width: 95%;">
                     <div class="modal-header"><h2 style="font-size:1.2rem;">${review.blocked ? 'Bulk assignment blocked' : 'Review Student ID change'}</h2></div>
@@ -506,17 +506,17 @@ const txBulkHistoryUiMethods = {
                 if (b.status === 'success') statusColor = 'var(--success)';
                 else if (b.status === 'failed') statusColor = 'var(--danger)';
                 else if (b.status === 'reverted' || b.status === 'partially reverted') statusColor = 'var(--warning)';
-                else if (b.status === 'partial') statusColor = '#eab308'; // yellow-500
+                else if (b.status === 'partial') statusColor = 'var(--warning)'; // yellow-500
 
                 return `
                     <tr>
-                        <td>${escapeHTML(b.file_name)} <span style="font-size: 0.75rem; color: var(--text-muted);">(${escapeHTML(type)})</span></td>
+                        <td>${escapeHTML(b.file_name)} <span style="font-size: 0.79rem; color: var(--text-muted);">(${escapeHTML(type)})</span></td>
                         <td>${escapeHTML(date)}</td>
                         <td>${escapeHTML(b.user_email || 'System')}</td>
                         <td>${Number(b.records_processed) || 0}</td>
                         <td style="color: ${statusColor};">
                             <div style="text-transform: capitalize; font-weight: 500;">${escapeHTML(b.status)}</div>
-                            ${b.status === 'failed' && b.details && b.details.error_message ? `<div style="font-size: 0.75rem; margin-top: 0.25rem; word-break: break-word; max-width: 250px;">${escapeHTML(b.details.error_message)}</div>` : ''}
+                            ${b.status === 'failed' && b.details && b.details.error_message ? `<div style="font-size: 0.79rem; margin-top: 0.25rem; word-break: break-word; max-width: 250px;">${escapeHTML(b.details.error_message)}</div>` : ''}
                         </td>
                         <td>
                             ${canRevert ? `<button class="btn btn-outline btn-revert-batch" data-batch-id="${escapeHTML(b.id)}" data-file-name="${escapeHTML(b.file_name)}" data-type="${escapeHTML(type)}" style="padding: 0.2rem 0.5rem; font-size: 0.8rem;"><i data-lucide="rotate-ccw" style="width: 14px; height: 14px;"></i> Revert</button>` : ''}
