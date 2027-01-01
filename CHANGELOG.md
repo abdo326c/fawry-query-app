@@ -35,6 +35,7 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 - **Fixing a BM student ID** keeps the deposit's mapping and description; clearing an ID stays cleared. "Save & Next" visits each open deposit once.
 - **Dashboard**: a slow older request can't overwrite newer totals, clicking a card reloads the list, and totals are fresh after reverts, cleanups, fixes and settlement.
 - **Dashboard address** follows the chosen dates and filters, so refreshing the page or sharing its link keeps them.
+- **ERP Export address** follows its dates, bank and status too. Refreshing the page now restores a pinned view in full, unless other filters were chosen.
 - **Signing in as someone else** on the same page no longer shows the previous user's A/R totals, selection or admin screens.
 - **Pinned views** no longer override what was clicked, and an ERP view saved with all batches clears the batch filter.
 - **Exporting an empty filtered list** exports nothing instead of everything; payment link search reads "1,500" as one amount; global search always includes archived payments.

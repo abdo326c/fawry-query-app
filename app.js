@@ -1369,6 +1369,8 @@ class App {
             if (to) params.set('to', to);
             if (bank) params.set('bank', bank);
             if (this.erpStatusFilter && this.erpStatusFilter !== 'all') params.set('status', this.erpStatusFilter);
+            const pinnedView = this.shownPinnedErpView?.();
+            if (pinnedView) params.set('view', pinnedView);
         } else if (tab === 'student-master' && this.currentProfileSid) {
             params.set('student', this.currentProfileSid);
         }
@@ -1432,7 +1434,10 @@ class App {
             if (params.has('group')) setVal('dashboard-group-by', params.get('group'));
             if (params.has('status')) setVal('dashboard-status-filter', params.get('status'));
         } else if (tabId === 'erp-export') {
-            if (['from', 'to', 'bank', 'status'].some(k => params.has(k))) this._erpPinnedApplied = true;
+            // Filters in the address win over the pinned view, unless they are the pinned view itself.
+            const isOwnPinnedView = params.has('view')
+                && params.get('view') === getPinnedPresetId(this._erpPresetStorageKey, this.currentUser?.email);
+            if (!isOwnPinnedView && ['from', 'to', 'bank', 'status'].some(k => params.has(k))) this._erpPinnedApplied = true;
             if (params.has('from')) setVal('erp-filter-date-from', params.get('from'));
             if (params.has('to')) setVal('erp-filter-date-to', params.get('to'));
             if (params.has('bank')) setVal('erp-filter-bank', params.get('bank'));

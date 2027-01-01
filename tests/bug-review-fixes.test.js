@@ -368,3 +368,68 @@ test('exporting an empty filtered list exports nothing', async () => {
     expect(toasts).toContain('No payment links match the current filters');
     expect(toasts).not.toContain('Exported');
 });
+
+// ---- ERP Export address
+
+const erpParams = () => new URLSearchParams(window.location.hash.split('?')[1] || '');
+const openTab = tab => document.querySelectorAll('.nav-link[data-tab]').forEach(l => l.classList.toggle('active', l.dataset.tab === tab));
+const pinErpView = (app, state) => {
+    app.erpFilterPresets = [{ id: 'p1', name: 'Jan', state }];
+    utils.setPinnedPresetId(app._erpPresetStorageKey, app.currentUser.email, 'p1');
+    app._erpPinnedApplied = false;
+};
+
+test('the address follows the ERP dates and status, and only while ERP Export is open', async () => {
+    const app = await startApp();
+    app._erpPinnedApplied = true;
+    openTab('erp-export');
+    window.history.replaceState(null, '', '#erp-export?from=2020-01-01&to=2020-01-31');
+    document.querySelector('.erp-date-preset[data-preset="last_month"]').click();
+    expect(erpParams().get('from')).toBe(el('erp-filter-date-from').value);
+    expect(erpParams().get('from')).not.toBe('2020-01-01');
+    document.querySelector('[data-erp-filter="unposted"]').click();
+    expect(erpParams().get('status')).toBe('unposted');
+    expect(erpParams().has('view')).toBe(false);
+
+    openTab('transactions');
+    window.history.replaceState(null, '', '#transactions?q=231000123');
+    await app.loadErpExport();
+    expect(window.location.hash).toBe('#transactions?q=231000123');
+});
+
+test('refreshing ERP Export restores the pinned view, or the filters chosen after it', async () => {
+    const app = await startApp();
+    const pinned = { dateFrom: '2026-01-01', dateTo: '2026-01-31', statusFilter: 'exported', search: 'bus' };
+    pinErpView(app, pinned);
+    openTab('erp-export');
+    await app.loadErpExport();
+    expect(erpParams().get('view')).toBe('p1');
+
+    // Refresh: the page starts again with this address.
+    const refresh = async () => {
+        const { params } = app.parseHashRoute();
+        app._erpPinnedApplied = false;
+        app.erpStatusFilter = 'all';
+        app.erpSearchQuery = '';
+        el('erp-search').value = '';
+        app.applyRouteParams('erp-export', params);
+        await app.loadErpExport();
+    };
+    await refresh();
+    expect(app.erpStatusFilter).toBe('exported');
+    expect(el('erp-search').value).toBe('bus');
+
+    document.querySelector('.erp-date-preset[data-preset="last_month"]').click();
+    const chosen = el('erp-filter-date-from').value;
+    expect(erpParams().has('view')).toBe(false);
+    await refresh();
+    expect(el('erp-filter-date-from').value).toBe(chosen);
+});
+
+test("someone else's pinned-view link opens its dates, not your own pinned view", async () => {
+    const app = await startApp();
+    pinErpView(app, { dateFrom: '2026-01-01', dateTo: '2026-01-31' });
+    app.applyRouteParams('erp-export', new URLSearchParams('from=2026-03-01&to=2026-03-31&view=other'));
+    await app.loadErpExport();
+    expect(el('erp-filter-date-from').value).toBe('2026-03-01');
+});

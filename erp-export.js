@@ -239,6 +239,7 @@ class ErpExportMixin {
             const nextPinned = currentPinned === id ? '' : id;
             setPinnedPresetId(this._erpPresetStorageKey, this.currentUser?.email, nextPinned);
             this.renderErpFilterPresets();
+            this.syncErpAddress();
             const target = this.erpFilterPresets.find(p => p.id === id);
             Toast.show(
                 nextPinned
@@ -306,6 +307,23 @@ class ErpExportMixin {
             itemNames: readSelectValues(this.erpItemNameSelect, 'erp-filter-item-name'),
             mappings: readSelectValues(this.erpMappingSelect, 'erp-filter-mapping')
         };
+    }
+
+    /** The id of the user's pinned view when the filters on screen are exactly that view, otherwise ''. */
+    shownPinnedErpView() {
+        const pinnedId = getPinnedPresetId(this._erpPresetStorageKey, this.currentUser?.email);
+        const state = pinnedId ? (this.erpFilterPresets || []).find(p => p.id === pinnedId)?.state : null;
+        if (!state) return '';
+        const key = s => JSON.stringify([
+            s.dateFrom || '', s.dateTo || '', s.bank || '', s.batch || '', s.search || '', s.statusFilter || 'all',
+            [...(s.itemNames || [])].sort(), [...(s.mappings || [])].sort()
+        ]);
+        return key(this.captureErpFilterState()) === key(state) ? pinnedId : '';
+    }
+
+    /** Keep the address on the filters shown, so a refresh or a copied link matches them. */
+    syncErpAddress() {
+        if (document.querySelector('.nav-link.active[data-tab="erp-export"]')) this.syncRouteToUrl?.();
     }
 
     renderErpFilterPresets() {
@@ -535,6 +553,7 @@ class ErpExportMixin {
                 return;
             }
         }
+        this.syncErpAddress();
         const requestId = (this.erpRequestId = (this.erpRequestId || 0) + 1);
         
         const dateFrom = document.getElementById('erp-filter-date-from').value;
