@@ -9,8 +9,6 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "sync:views": "node scripts/sync_react_views.mjs",
-    "sync:views:check": "node scripts/sync_react_views.mjs --check",
     "sync:vendor": "node scripts/sync_vendor.mjs",
     "postinstall": "node scripts/sync_vendor.mjs",
     "test": "vitest run",

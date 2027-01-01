@@ -36,9 +36,6 @@ jobs:
       - name: ESLint Code Quality Check
         run: npm run lint
 
-      - name: React View Sync Check
-        run: npm run sync:views:check
-
       - name: TypeScript & Vite Production Build Check
         run: npm run build
 

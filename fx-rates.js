@@ -2,9 +2,6 @@ import { toDateOnly } from './rules.js';
 
 export const FX_STORAGE_KEY = 'fawry_app_fx_rates_v1';
 export const DEFAULT_FX_MODE = 'historical'; // 'historical' | 'latest' | 'custom'
-// Historical constant kept for imports only: resolveUsdToEgpRate() no longer falls back to it
-// (an unknown rate is reported as rate 0 / missing: true).
-export const DEFAULT_USD_EGP_FALLBACK_RATE = 49.5;
 export const EGYPT_TIMEZONE = 'Africa/Cairo';
 export const EGYPT_DAILY_FX_HOUR = 12;
 

@@ -24,7 +24,7 @@ The front end is built with Vite and served by Vercel. Data lives in a Turso (li
 
 | File | Purpose |
 |---|---|
-| `index.html` | Page layout, modals, CDN libraries (with SRI hashes), Content-Security-Policy |
+| `index.html` | Page layout, modals, Content-Security-Policy. Libraries are served from `vendor/`, copied there by `npm install` |
 | `styles.css` | Styling (dark and light themes) |
 | `ui-chrome.js` | Service Worker registration, sidebar rail collapse, auth password toggle, and dropdown popovers |
 | `supabase.js` | Supabase-compatible client wrapper that calls the `/api/*` functions |
@@ -43,11 +43,11 @@ The front end is built with Vite and served by Vercel. Data lives in a Turso (li
 | `auto-matcher.js` | Student ID auto-matching engine UI and proposal review |
 | `erp-export.js` | Dynamics 365 (ERP) journal preview, Excel export, and batch/voucher recording |
 | `admin-audit.js` | Users & Roles RBAC admin panel, Audit Log viewer/undo, Double-Payment detector, and Database Hygiene modal |
-| `app.js` | Core application controller, authentication, transactions, mappings, fixes, students, and foreign deposits UI |
+| `app.js` | Core application controller: sign-in, navigation, global search and the Transactions screen. The other screens add their methods to it |
 | `api/` | Vercel functions: sign-in (JWT), table queries and RPCs with role checks |
 | `turso/schema.sql` | Live database schema (tables, period-lock and append-only triggers) |
 | `scripts/` | Setup, backup/restore, hygiene, FX rate and maintenance scripts (see Operations) |
-| `legacy/supabase/` | Old PostgreSQL schema and migrations. History only: never apply them |
+| `GEMINI.md` | Code map and working rules for AI assistants (`CLAUDE.md` loads the same file) |
 
 ## Setup and deploy (Turso + Vercel)
 

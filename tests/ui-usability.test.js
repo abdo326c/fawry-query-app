@@ -205,8 +205,7 @@ test('Multi-ID paste beyond 150 IDs warns instead of truncating silently', async
 }, 20000);
 
 test('Strict CSP uses self-hosted vendor scripts with zero supabase.co or unsafe-inline script-src', () => {
-    const reactHtml = fs.readFileSync(path.resolve(__dirname, '../react.html'), 'utf8');
-    for (const doc of [html, reactHtml]) {
+    for (const doc of [html]) {
         expect(doc).toContain("script-src 'self';");
         expect(doc).not.toContain('supabase.co');
         expect(doc).not.toContain('cdn.sheetjs.com');

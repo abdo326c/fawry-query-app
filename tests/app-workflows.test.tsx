@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, expect, test, beforeEach, vi } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { fireEvent } from '@testing-library/react';
 
 vi.mock('../supabase.js', () => ({
   supabase: {
@@ -34,27 +33,28 @@ vi.mock('../supabase.js', () => ({
 }));
 
 import { supabase } from '../supabase.js';
-import { App } from '../src/App';
-import { mountReactApp } from '../src/main';
-import { AppProvider, useAppContext } from '../src/context/AppContext';
+import fs from 'fs';
+import path from 'path';
 import {
   validateID,
   isIdValidationExempt,
   getEffectiveIdStatus,
   toDateOnly,
   getStudentProgramLevel
-} from '../src/services/rules';
-import { createEmptyFxStore, setManualFxRate, convertUsdToEgp } from '../src/services/fx-rates';
-import { parseStatementDate } from '../src/services/foreign-transactions';
+} from '../rules.js';
+import { createEmptyFxStore, setManualFxRate, convertUsdToEgp } from '../fx-rates.js';
+import { parseStatementDate } from '../foreign-transactions.js';
 import { inlineIcon } from '../app-utils.js';
 
-describe('React 19 + TypeScript Migration Architecture', () => {
+const html = fs.readFileSync(path.resolve(__dirname, '../index.html'), 'utf8');
+
+describe('Main app workflows on index.html', () => {
   beforeEach(() => {
-    document.body.innerHTML = '';
+    document.documentElement.innerHTML = html;
   });
 
-  test('renders full React 19 <App /> component tree with all 11 views and 19 modals', () => {
-    const { container } = render(<App />);
+  test('index.html contains all 11 views and 19 modals', () => {
+    const container = document;
 
     expect(container.querySelector('#auth-overlay')).not.toBeNull();
     expect(container.querySelector('aside.sidebar')).not.toBeNull();
@@ -74,7 +74,7 @@ describe('React 19 + TypeScript Migration Architecture', () => {
       'view-users'
     ];
     for (const id of expectedViewIds) {
-      expect(container.querySelector(`#${id}`), `Missing React view #${id}`).not.toBeNull();
+      expect(container.querySelector(`#${id}`), `Missing view #${id}`).not.toBeNull();
     }
 
     const expectedModals = [
@@ -99,46 +99,11 @@ describe('React 19 + TypeScript Migration Architecture', () => {
       'global-search-overlay'
     ];
     for (const id of expectedModals) {
-      expect(container.querySelector(`#${id}`), `Missing React modal #${id}`).not.toBeNull();
+      expect(container.querySelector(`#${id}`), `Missing modal #${id}`).not.toBeNull();
     }
   });
 
-  test('AppProvider and useAppContext manage reactive tab and theme state', () => {
-    const Probe: React.FC = () => {
-      const { activeTab, setActiveTab, theme, toggleTheme, userRole } = useAppContext();
-      return (
-        <div>
-          <span data-testid="active-tab">{activeTab}</span>
-          <span data-testid="theme">{theme}</span>
-          <span data-testid="role">{userRole}</span>
-          <button data-testid="btn-erp" onClick={() => setActiveTab('erp-export')}>
-            Switch ERP
-          </button>
-          <button data-testid="btn-theme" onClick={() => toggleTheme()}>
-            Toggle Theme
-          </button>
-        </div>
-      );
-    };
-
-    const { getByTestId } = render(
-      <AppProvider>
-        <Probe />
-      </AppProvider>
-    );
-
-    expect(getByTestId('active-tab').textContent).toBe('dashboard');
-    expect(getByTestId('role').textContent).toBe('viewer');
-
-    fireEvent.click(getByTestId('btn-erp'));
-    expect(getByTestId('active-tab').textContent).toBe('erp-export');
-
-    const initialTheme = getByTestId('theme').textContent;
-    fireEvent.click(getByTestId('btn-theme'));
-    expect(getByTestId('theme').textContent).toBe(initialTheme === 'dark' ? 'light' : 'dark');
-  });
-
-  test('TypeScript service wrappers provide accurate typed domain results', () => {
+  test('shared ID, date and currency rules give the expected results', () => {
     expect(validateID('241001234')).toBe('Valid');
     expect(validateID('DIP12345678901234')).toBe('Valid');
     expect(isIdValidationExempt({ mapping: 'Diploma & Workshop' })).toBe(true);
@@ -154,12 +119,9 @@ describe('React 19 + TypeScript Migration Architecture', () => {
     expect(parseStatementDate(45672).dateOnly).toBe('2025-01-15');
   });
 
-  test('mountReactApp boots FawryAppController on a clean #root and all 120+ controller functions work', async () => {
-    const rootDiv = document.createElement('div');
-    rootDiv.id = 'root';
-    document.body.appendChild(rootDiv);
-
-    mountReactApp(rootDiv);
+  test('the app starts and its main screens and admin tools work', async () => {
+    await import('../app.js');
+    document.dispatchEvent(new Event('DOMContentLoaded'));
 
     const app = (window as unknown as { app: Record<string, unknown> }).app;
     expect(app).toBeDefined();
@@ -203,14 +165,14 @@ describe('React 19 + TypeScript Migration Architecture', () => {
       'renderForeignTransactionsTable', 'openForeignTransactionDetailsModal', 'openForeignFixModal',
       'saveForeignTransactionFix', 'detectForeignDuplicates', 'cleanupForeignDuplicates',
       'openForeignDoublePaymentsModal', 'runForeignAutoMatchNames',
-      'exportForeignTransactionsExcel', 'copyForeignTransactionsForEmail'
+      'exportForeignTransactionsExcel'
     ];
 
     for (const methodName of requiredMethods) {
       expect(typeof app[methodName], `window.app.${methodName} should be a function`).toBe('function');
     }
 
-    // Exercise key controller workflows against the React-mounted DOM
+    // Exercise key controller workflows against the page
     await (app.loadDashboard as () => Promise<void>)();
     await (app.loadTransactions as () => Promise<void>)();
     await (app.loadForeignTransactions as () => Promise<void>)();

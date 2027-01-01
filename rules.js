@@ -711,32 +711,6 @@ export async function updateRuleFields(updates, { idChunkSize = 300, concurrency
 }
 
 /**
- * Upserts full transaction rows in chunks and throws on the first error.
- * (Used by imports only – rule re-applies use updateRuleFields.)
- */
-export async function upsertTransactions(rows, chunkSize = 500, concurrency = 4) {
-    if (!rows || rows.length === 0) return 0;
-    const tasks = [];
-    for (let i = 0; i < rows.length; i += chunkSize) {
-        const chunk = rows.slice(i, i + chunkSize);
-        tasks.push(async () => {
-            const { error } = await supabase.from('transactions').upsert(chunk, {
-                onConflict: 'reference_number,item_price,check_column',
-                ignoreDuplicates: false
-            });
-            if (error) throw error;
-            return chunk.length;
-        });
-    }
-    let saved = 0;
-    for (let i = 0; i < tasks.length; i += concurrency) {
-        const results = await Promise.all(tasks.slice(i, i + concurrency).map(fn => fn()));
-        saved += results.reduce((a, b) => a + b, 0);
-    }
-    return saved;
-}
-
-/**
  * Escapes a value for safe insertion into HTML.
  */
 export function escapeHTML(str) {

@@ -735,22 +735,6 @@ test('Double-Payment Detector, Settlement History, and Universal Audit Log Undo 
     window.app.applyForeignFilters();
     expect(window.app.filteredForeignTransactions.map(r => r.reference_number)).toEqual(['Q_ERR']);
 
-    // Verify schema.sql consolidates all required tables & RPCs including foreign ERP revert
-    const schemaSql = fs.readFileSync(path.resolve(process.cwd(), 'legacy/supabase/schema.sql'), 'utf-8');
-    expect(schemaSql).toContain('CREATE TABLE IF NOT EXISTS public.settlement_batches');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.run_database_hygiene_audit');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.rollback_database_hygiene_audit');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.detect_double_payments');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.revert_audit_log_entry');
-    expect(schemaSql).toContain("ELSIF v_table = 'foreign_transactions_erp'");
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.get_dashboard_summary');
-    expect(schemaSql).toContain('idx_transactions_mapping_trgm');
-    expect(schemaSql).toContain('(SELECT public.has_min_role(');
-    expect(schemaSql).toContain('CREATE TRIGGER trg_secure_audit_log_insert');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.admin_set_user_active');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.admin_delete_user');
-    expect(schemaSql).toContain('conflicting_case_mappings');
-
     // Verify head libraries use defer and no inline <script> blocks remain in index.html
     const deferredScripts = Array.from(document.querySelectorAll('head script[src]'));
     expect(deferredScripts.length).toBeGreaterThan(0);
@@ -780,11 +764,11 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
     expect(html).not.toContain('preview.css');
     expect(html).not.toContain('preview-ui.js');
     expect(html).not.toContain('Studio Preview');
-    expect(html).toContain('styles.css?v=3.0.7');
+    expect(html).toContain('styles.css?v=3.0.8');
     expect(html).toContain('ui-chrome.js?v=1.0.0');
 
     // 2. Service Worker cache consistency: every cached asset resolves to a real file
-    expect(swSrc).toContain('styles.css?v=3.0.7');
+    expect(swSrc).toContain('styles.css?v=3.0.8');
     expect(swSrc).toContain('ui-chrome.js?v=1.0.0');
     for (const mod of ['app-utils.js', 'dashboard.js', 'auto-matcher.js', 'erp-export.js', 'admin-audit.js', 'rules.js']) {
         expect(swSrc).toContain(`./${mod}`);
@@ -1094,10 +1078,6 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
 
     // 16. Admin user deactivation, reactivation, and deletion + sign-in enforcement
     {
-        const mig260 = fs.readFileSync(path.join(appDir, 'legacy/supabase/migrations/2.6.0_user_deactivation_and_delete.sql'), 'utf8');
-        expect(mig260).toContain('CREATE OR REPLACE FUNCTION public.admin_set_user_active');
-        expect(mig260).toContain('CREATE OR REPLACE FUNCTION public.admin_delete_user');
-
         const { supabase } = await import('../supabase.js');
         const origRpc = supabase.rpc;
         const origConfirm = window.customConfirm;

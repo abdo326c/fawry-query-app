@@ -1694,34 +1694,6 @@ class ForeignUiMixin {
         }
     }
 
-    async copyForeignTransactionsForEmail() {
-        const rows = this.filteredForeignTransactions || this.foreignTransactions;
-        if (!rows || rows.length === 0) {
-            Toast.show(this.foreignTransactions?.length ? 'No BM transactions match the current filters' : 'No BM transactions to copy', 'warning');
-            return;
-        }
-        const tsv = [
-            ['Ref Number', 'Date', 'Student ID', 'Level', 'Item Price', 'Description', 'Mapping', '2nd Mapping', 'Bank', 'ID Status'].join('\t'),
-            ...rows.map(r => [
-                r.reference_number || '',
-                toDateOnly(r.value_date || r.payment_date || r.transaction_date),
-                r.student_id || '',
-                formatStudentLevelTag(this.getTransactionStudentLevel(r)),
-                formatMoney(r.amount ?? r.item_price),
-                r.description || '',
-                r.mapping || DEFAULT_FOREIGN_MAPPING,
-                r.second_mapping || '-',
-                r.bank || DEFAULT_FOREIGN_BANK,
-                r.id_status || 'Missing ID'
-            ].join('\t'))
-        ].join('\n');
-
-        if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(tsv);
-            Toast.show(`Copied ${rows.length} BM transactions to clipboard`, 'success');
-        }
-    }
-
 }
 
 export function applyForeignUiMixin(AppClass) {

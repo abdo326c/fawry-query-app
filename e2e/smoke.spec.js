@@ -43,28 +43,6 @@ test.describe('Production dist/ Browser Smoke Tests', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('/react.html mounts React 19 <App /> inside #root, exposes window.app, and has zero page errors or local 404s', async ({ page }) => {
-    const pageErrors = [];
-    const localFailures = [];
-    page.on('pageerror', err => pageErrors.push(err.message));
-    page.on('response', res => {
-      const url = res.url();
-      // vite preview serves no /api backend; the signed-out session check there is expected to 404
-      if (url.startsWith('http://127.0.0.1:4173/') && !url.startsWith('http://127.0.0.1:4173/api/') && res.status() >= 400) {
-        localFailures.push(`${res.status()} ${url}`);
-      }
-    });
-
-    await page.goto('/react.html');
-    await expect(page.locator('#auth-overlay')).toBeVisible();
-    await expect(page.locator('#root .app-layout')).toBeAttached();
-    await expect(page.locator('#admin-archive-card')).toBeAttached();
-    await expect.poll(async () => page.evaluate(() => Boolean(window.app))).toBe(true);
-
-    expect(localFailures).toEqual([]);
-    expect(pageErrors).toEqual([]);
-  });
-
   test('all 11 views, 19 modals, and key static assets (settlement.js, sw.js) are served with HTTP 200', async ({ page, request }) => {
     await page.goto('/');
     for (const asset of ['settlement.js', 'ui-chrome.js', 'sw.js', 'automatcher.worker.js', 'manifest.json']) {

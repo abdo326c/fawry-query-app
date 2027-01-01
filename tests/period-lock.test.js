@@ -1,6 +1,4 @@
 import { describe, expect, test, vi } from 'vitest';
-import fs from 'fs';
-import path from 'path';
 
 vi.mock('../supabase.js', () => ({
   supabase: {}
@@ -13,7 +11,6 @@ import {
   formatPeriodMonthLabel
 } from '../rules.js';
 
-const rootDir = path.resolve(__dirname, '..');
 
 describe('Accounting Period Lock (Month-End Close) Rules & Schema', () => {
   test('toPeriodMonth normalizes Date objects, ISO strings, Excel serials, and YYYY-MM inputs', () => {
@@ -66,35 +63,5 @@ describe('Accounting Period Lock (Month-End Close) Rules & Schema', () => {
     expect(formatPeriodMonthLabel('2026-09')).toBe('Sep 2026');
     expect(formatPeriodMonthLabel('2026-12')).toBe('Dec 2026');
     expect(formatPeriodMonthLabel('bad-month')).toBe('bad-month');
-  });
-
-  test('migration 2.11.4 and schema.sql define closed_periods, RPCs, triggers, and compatibility guards', () => {
-    const migSql = fs.readFileSync(path.join(rootDir, 'legacy/supabase/migrations/2.11.4_accounting_period_lock.sql'), 'utf8');
-    const schemaSql = fs.readFileSync(path.join(rootDir, 'legacy/supabase/schema.sql'), 'utf8');
-
-    const requiredTokens = [
-      'CREATE TABLE IF NOT EXISTS public.closed_periods',
-      'CREATE OR REPLACE FUNCTION public.is_period_closed(p_date DATE)',
-      'CREATE OR REPLACE FUNCTION public.set_accounting_period_lock(',
-      'CREATE OR REPLACE FUNCTION public.trg_enforce_transactions_period_lock()',
-      'CREATE OR REPLACE FUNCTION public.trg_enforce_foreign_tx_period_lock()',
-      'CREATE TRIGGER trg_transactions_period_lock',
-      'EXECUTE FUNCTION public.trg_enforce_transactions_period_lock()',
-      'CREATE TRIGGER trg_foreign_transactions_period_lock',
-      'EXECUTE FUNCTION public.trg_enforce_foreign_tx_period_lock()',
-      'DROP FUNCTION IF EXISTS public.trg_enforce_tx_period_lock();',
-      'CREATE OR REPLACE FUNCTION public.trg_enforce_manual_fix_period_lock()',
-      'CREATE TRIGGER trg_manual_fixes_period_lock',
-      "PERFORM set_config('app.bypass_period_lock', 'on', true);",
-      'AND NOT public.is_period_closed(t.payment_date)',
-      "'Accounting Period Unlocked'"
-    ];
-
-    for (const sql of [migSql, schemaSql]) {
-      for (const token of requiredTokens) {
-        expect(sql, `Missing SQL token: ${token}`).toContain(token);
-      }
-      expect(sql).not.toContain('WHEN TG_TABLE_NAME');
-    }
   });
 });

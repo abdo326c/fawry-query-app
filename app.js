@@ -942,50 +942,6 @@ class App {
         } catch (_e) { /* ignore storage errors */ }
     }
 
-    /**
-     * Checks if any database transactions have a time component in payment_date
-     * and strips it in-place to pure YYYY-MM-DD without shifting the calendar date.
-     * Since payment_date is a DATE column in PostgreSQL, this is a no-op unless force=true.
-     */
-    async stripDatabaseTransactionTimes({ force = false } = {}) {
-        if (!force) return 0;
-        try {
-            const rows = await fetchAll('transactions', 'id, payment_date', null, 'id');
-            const byDate = new Map();
-            for (const r of rows) {
-                if (!r.payment_date) continue;
-                const raw = String(r.payment_date).trim();
-                const clean = toDateOnly(raw);
-                if (clean && raw !== clean) {
-                    if (!byDate.has(clean)) byDate.set(clean, []);
-                    byDate.get(clean).push(r.id);
-                }
-            }
-            if (byDate.size === 0) return 0;
-
-            const tasks = [];
-            for (const [cleanDate, ids] of byDate.entries()) {
-                for (let i = 0; i < ids.length; i += 200) {
-                    const chunk = ids.slice(i, i + 200);
-                    tasks.push(async () => {
-                        const { error } = await supabase.from('transactions').update({ payment_date: cleanDate }).in('id', chunk);
-                        if (error) throw error;
-                        return chunk.length;
-                    });
-                }
-            }
-            const counts = await runConcurrent(tasks, 4);
-            const totalCleaned = counts.reduce((a, b) => a + b, 0);
-            if (totalCleaned > 0) {
-                this.loadTransactions();
-            }
-            return totalCleaned;
-        } catch (err) {
-            console.warn('Date normalization check skipped:', err.message);
-            return 0;
-        }
-    }
-
     markLocalTxMutation() {
         this._lastLocalTxMutationAt = Date.now();
         this._txPrefetchCache = null;

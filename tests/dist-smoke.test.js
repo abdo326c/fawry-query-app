@@ -1,20 +1,18 @@
-// Smoke tests verifying the production Vite build output (dist/), backup integrity hashing,
-// and consolidated v2.11.3 governance & archiving schema definitions.
+// Smoke tests verifying the production Vite build output (dist/) and backup integrity hashing.
 import { describe, expect, test } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { computeFileSha256 } from '../scripts/backup_to_drive.js';
-import { syncOrCheckReactViews } from '../scripts/sync_react_views.mjs';
 
 const rootDir = path.resolve(__dirname, '..');
 const distDir = path.join(rootDir, 'dist');
 
 describe('Production dist/ Bundle, Governance & Disaster Recovery Smoke Tests', () => {
-  test('dist/ build output contains index.html, react.html, and every referenced local JS/CSS asset', () => {
+  test('dist/ build output contains index.html and every referenced local JS/CSS asset', () => {
     expect(fs.existsSync(distDir), 'Run npm run build before dist smoke test').toBe(true);
 
-    for (const entryHtml of ['index.html', 'react.html']) {
+    for (const entryHtml of ['index.html']) {
       const htmlPath = path.join(distDir, entryHtml);
       expect(fs.existsSync(htmlPath), `Missing dist/${entryHtml}`).toBe(true);
       const content = fs.readFileSync(htmlPath, 'utf8');
@@ -77,27 +75,6 @@ describe('Production dist/ Bundle, Governance & Disaster Recovery Smoke Tests', 
     } finally {
       if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
     }
-  });
-
-  test('v2.11.3 migration and schema.sql define table-driven primary admin, executive analytics, and cold-storage archive', () => {
-    const migSql = fs.readFileSync(path.join(rootDir, 'legacy/supabase/migrations/2.11.3_governance_and_analytics.sql'), 'utf8');
-    const schemaSql = fs.readFileSync(path.join(rootDir, 'legacy/supabase/schema.sql'), 'utf8');
-
-    expect(migSql).toContain('is_primary_admin BOOLEAN NOT NULL DEFAULT FALSE');
-    expect(migSql).toContain('CREATE TABLE IF NOT EXISTS public.transactions_archive');
-    expect(migSql).toContain('CREATE OR REPLACE FUNCTION public.archive_settled_transactions');
-    expect(migSql).toContain("'prev_period'");
-    expect(migSql).toContain("'levels'");
-
-    expect(schemaSql).toContain('is_primary_admin BOOLEAN NOT NULL DEFAULT FALSE');
-    expect(schemaSql).toContain('CREATE TABLE IF NOT EXISTS public.transactions_archive');
-    expect(schemaSql).toContain('CREATE OR REPLACE FUNCTION public.archive_settled_transactions');
-  });
-
-  test('src/components React views and modals stay 100% synced with index.html', () => {
-    const { drifted, total } = syncOrCheckReactViews({ checkOnly: true });
-    expect(total).toBe(15);
-    expect(drifted).toEqual([]);
   });
 
   test('scripts/database_hygiene.js accurately reports conflicting_case_mappings and leaves identical duplicates uncleaned', () => {

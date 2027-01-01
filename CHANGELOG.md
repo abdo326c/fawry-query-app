@@ -23,6 +23,11 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 - **A valid student ID is no longer replaced by text in a payment link.** Only a link value that is itself an ID replaces it; two IDs in one value, or a landline number, never do.
 - **Number search** finds partial references again, and mobiles typed with or without the first 0 or the country code.
 
+### Code cleanup
+- **Removed the unused second copy of every screen** (`react.html` and most of `src/`). The app itself never loaded it. React still draws the Banque Misr import windows.
+- **Removed old files**: the Supabase schema and migrations (`legacy/`), the Supabase notebook and two one-time scripts. They remain in the git history.
+- **Added a code map for AI assistants** to `GEMINI.md` (`CLAUDE.md` loads the same file), and corrected the README and release steps.
+
 ### Bug fixes
 - **Password reset links** from email work again.
 - **BM Auto-Match** skips closed months instead of saving nothing, and says so when a save fails. It no longer relabels name guesses as statement IDs.

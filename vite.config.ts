@@ -53,8 +53,7 @@ export default defineConfig({
     target: 'es2022',
     rollupOptions: {
       input: {
-        main: path.resolve(import.meta.dirname, 'index.html'),
-        react: path.resolve(import.meta.dirname, 'react.html')
+        main: path.resolve(import.meta.dirname, 'index.html')
       },
       external: [/^https?:\/\//],
       output: {
@@ -73,9 +72,6 @@ export default defineConfig({
           }
           if (/src[\\/]components[\\/]bm[\\/]/.test(id)) {
             return 'react-bm';
-          }
-          if (id.includes('src/components/')) {
-            return 'react-views';
           }
           if (id.endsWith('/dashboard.js') || id.endsWith('\\dashboard.js')) {
             return 'feature-dashboard';
