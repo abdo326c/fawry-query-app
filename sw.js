@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fawry-app-cache-v91';
+const CACHE_NAME = 'fawry-app-cache-v92';
 const urlsToCache = [
   './',
   './index.html',
@@ -44,20 +44,21 @@ const urlsToCache = [
   './foreign-transactions.js',
   './fx-rates.js',
   './supabase.js',
-  './brand-emblem.png?v=2',
-  './brand-logo.png?v=2',
+  './brand-emblem.svg?v=3',
+  './brand-logo.png?v=3',
   './nu-logo.png',
   './fawry-logo-dark.png',
   './fawry-logo-light.png',
   './banque-misr-logo-dark.png',
   './banque-misr-logo-light.png',
   './banque-misr-emblem.png',
-  './favicon.svg',
-  './favicon.png',
-  './favicon.ico',
-  './icon-192.png',
-  './icon-512.png',
-  './manifest.json'
+  './favicon.svg?v=3',
+  './favicon.png?v=3',
+  './favicon.ico?v=3',
+  './icon-192.png?v=3',
+  './icon-512.png?v=3',
+  './icon-maskable-512.png?v=3',
+  './manifest.json?v=3'
 ];
 
 self.addEventListener('install', event => {

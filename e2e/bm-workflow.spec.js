@@ -27,7 +27,8 @@ test('import, fix, ERP export, re-import and undo', async ({ page }) => {
   const upload = async (file) => {
     await page.locator('#btn-show-foreign-import').click();
     await page.locator('#foreign-file-input').setInputFiles(file);
-    await expect(page.locator('#foreign-import-plan')).toBeVisible();
+    // The first file also loads the spreadsheet and preview code, which is slow while other tests start.
+    await expect(page.locator('#foreign-import-plan')).toBeVisible({ timeout: 15000 });
   };
   const save = async () => {
     await importButton.click();

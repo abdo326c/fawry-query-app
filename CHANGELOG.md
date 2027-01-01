@@ -4,6 +4,9 @@
 
 No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_import_rows`, `client_errors`, `import_day_checks`) are created on first use and are also in `turso/schema.sql`.
 
+### New logo
+- **Student receipt**: a payment receipt with a graduation cap, a gold line for Fawry and a wine line for Banque Misr. It is on the sign-in page, in the sidebar, in the browser tab (a simpler drawing) and on the installed app. The installed app could not find its icon before; now it does.
+
 ### New look and the month strip
 - **Month strip** at the top of the Dashboard: one column per day, Fawry above the line and Banque Misr below it, on one scale. Solid is settled (Fawry) or in ERP (Banque Misr), pale is not yet, a dot marks a missing or wrong student ID, and a dashed box marks a day that was not imported.
 - **Drag across days** to set the Dashboard's dates. The buttons under the strip light the days with open work and open the matching screen for that month. It also works by keyboard.

@@ -64,6 +64,12 @@ describe('Production dist/ Bundle, Governance & Disaster Recovery Smoke Tests', 
     }
     const manifestJson = JSON.parse(fs.readFileSync(path.join(distDir, 'manifest.json'), 'utf8'));
     expect(manifestJson.name).toBeTruthy();
+    // The build moves the manifest into /assets, so its links must start at the site root.
+    expect(manifestJson.start_url).toBe('/');
+    for (const { src } of manifestJson.icons) {
+      expect(src).toMatch(/^\//);
+      expect(fs.existsSync(path.join(distDir, src.split('?')[0]))).toBe(true);
+    }
   });
 
   test('backup integrity helper computes deterministic 64-character SHA-256 checksums', () => {

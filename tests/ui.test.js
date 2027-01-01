@@ -312,18 +312,18 @@ test('App brand icon and responsive header components are properly structured', 
     // Favicon and PWA icons in <head>
     const svgFavicon = document.querySelector('link[type="image/svg+xml"]');
     expect(svgFavicon).not.toBeNull();
-    expect(svgFavicon.getAttribute('href')).toBe('favicon.svg');
+    expect(svgFavicon.getAttribute('href')).toBe('favicon.svg?v=3');
 
     const appleTouchIcon = document.querySelector('link[rel="apple-touch-icon"]');
     expect(appleTouchIcon).not.toBeNull();
-    expect(appleTouchIcon.getAttribute('href')).toBe('apple-touch-icon.png');
+    expect(appleTouchIcon.getAttribute('href')).toBe('apple-touch-icon.png?v=3');
 
     // Sidebar Brand
     const sidebar = document.querySelector('aside.sidebar');
     expect(sidebar).not.toBeNull();
     const sidebarBrand = sidebar.querySelector('.app-brand');
     expect(sidebarBrand).not.toBeNull();
-    expect(sidebarBrand.querySelector('.brand-badge img.brand-icon')?.getAttribute('src')).toBe('brand-emblem.png?v=2');
+    expect(sidebarBrand.querySelector('.brand-badge img.brand-icon')?.getAttribute('src')).toBe('brand-emblem.svg?v=3');
     expect(sidebarBrand.querySelector('.brand-name').textContent).toBe('Student Payments');
     expect(sidebarBrand.querySelector('.brand-tag').textContent).toBe('DATABASE');
 
@@ -332,7 +332,7 @@ test('App brand icon and responsive header components are properly structured', 
     expect(mobileHeader).not.toBeNull();
     const mobileBrand = mobileHeader.querySelector('.app-brand');
     expect(mobileBrand).not.toBeNull();
-    expect(mobileBrand.querySelector('.brand-badge img.brand-icon')?.getAttribute('src')).toBe('brand-emblem.png?v=2');
+    expect(mobileBrand.querySelector('.brand-badge img.brand-icon')?.getAttribute('src')).toBe('brand-emblem.svg?v=3');
     expect(mobileBrand.querySelector('.brand-name').textContent).toBe('Student Payments');
     expect(mobileBrand.querySelector('.brand-tag').textContent).toBe('DATABASE');
 
@@ -341,7 +341,7 @@ test('App brand icon and responsive header components are properly structured', 
     expect(authOverlay).not.toBeNull();
     expect(authOverlay.querySelector('.app-brand')).toBeNull();
     expect(authOverlay.querySelector('.showcase-org-tag')).toBeNull();
-    expect(authOverlay.querySelector('img.showcase-brand-logo')?.getAttribute('src')).toBe('brand-logo.png?v=2');
+    expect(authOverlay.querySelector('img.showcase-brand-logo')?.getAttribute('src')).toBe('brand-logo.png?v=3');
     expect(authOverlay.querySelector('img.showcase-brand-logo')?.getAttribute('alt')).toBe('Student Payments Database');
 });
 

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Student Payments</title>
+  <rect width="128" height="128" rx="28" fill="#0c5149"/>
+  <g transform="translate(4.48 4.48) scale(1.24)">
+    <path fill="#f5f2eb" d="M18 6H78V90L68 82 58 90 48 82 38 90 28 82 18 90Z"/>
+    <path fill="#0c5149" d="M48 16 72 28 48 40 24 28ZM34 37.5V44Q48 54 62 44V37.5L48 44.5Z"/>
+    <path fill="#e0a100" d="M28 59H68V65H28Z"/>
+    <path fill="#94294b" d="M28 70H54V76H28Z"/>
+  </g>
+</svg>
