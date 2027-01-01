@@ -182,7 +182,15 @@ test.describe('Visual & Layout Smoke Checks', () => {
     await pill.click();
     await expect(pill).toHaveClass(/btn-primary/);
 
-    const clipped = await pill.evaluate(el => el.scrollWidth > el.clientWidth + 2);
+    // Measure the label itself: scrollWidth also counts the decorative hover shine (.btn-primary::after).
+    const clipped = await pill.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const label = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return label.width === 0 || label.left < box.left - 1 || label.right > box.right + 1
+        || label.top < box.top - 1 || label.bottom > box.bottom + 1;
+    });
     expect(clipped).toBe(false);
 
     expect(pageErrors).toEqual([]);
