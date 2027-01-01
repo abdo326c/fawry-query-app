@@ -53,7 +53,7 @@ describe('Main app workflows on index.html', () => {
     document.documentElement.innerHTML = html;
   });
 
-  test('index.html contains all 11 views and 19 modals', () => {
+  test('index.html contains all 11 views and 20 modals', () => {
     const container = document;
 
     expect(container.querySelector('#auth-overlay')).not.toBeNull();
@@ -273,8 +273,8 @@ describe('Main app workflows on index.html', () => {
     }
     expect(btnExecute?.disabled).toBe(true);
 
-    // Verify Accounting Period Lock (#admin-period-lock-card) UI & 19-modal invariant
-    expect(document.querySelectorAll('.modal').length).toBe(19);
+    // Verify Accounting Period Lock (#admin-period-lock-card) UI & 20-modal invariant
+    expect(document.querySelectorAll('.modal').length).toBe(20);
     const periodCard = document.getElementById('admin-period-lock-card');
     const periodMonthInput = document.getElementById('period-lock-month') as HTMLInputElement | null;
     const periodNotesInput = document.getElementById('period-lock-notes') as HTMLInputElement | null;
@@ -345,7 +345,7 @@ describe('Main app workflows on index.html', () => {
 
     // Verify Feature #4: Saved Filter Presets (Transactions & ERP Export)
     expect(document.getElementById('btn-download-import-errors')).not.toBeNull();
-    expect(document.querySelectorAll('.modal').length).toBe(19);
+    expect(document.querySelectorAll('.modal').length).toBe(20);
 
     const txPresetName = document.getElementById('tx-preset-name-input') as HTMLInputElement | null;
     const btnSaveTxPreset = document.getElementById('btn-save-tx-preset') as HTMLButtonElement | null;
@@ -423,7 +423,7 @@ describe('Main app workflows on index.html', () => {
     expect(bulkBar?.classList.contains('hidden')).toBe(true);
 
     // Verify Stage 1 Performance: Live DB Storage Meter & 1-ms Sidebar Badge RPC
-    expect(document.querySelectorAll('.modal').length).toBe(19);
+    expect(document.querySelectorAll('.modal').length).toBe(20);
     expect(document.getElementById('admin-db-storage-card')).not.toBeNull();
     expect(document.getElementById('btn-refresh-db-storage')).not.toBeNull();
 
@@ -459,7 +459,7 @@ describe('Main app workflows on index.html', () => {
     }
 
     // Verify Admin Console Sub-Navigation, Show All toggle, Audit Category Pills & KPI cards
-    expect(document.querySelectorAll('.modal').length).toBe(19);
+    expect(document.querySelectorAll('.modal').length).toBe(20);
     expect(document.getElementById('user-roles-count-label')).not.toBeNull();
     expect(document.getElementById('admin-kpi-locked-periods')).not.toBeNull();
     expect(document.getElementById('admin-kpi-storage-used')?.textContent).toContain('135.4 / 500 MB');
@@ -504,7 +504,7 @@ describe('Main app workflows on index.html', () => {
     expect(document.getElementById('audit-logs-table-body')?.textContent).not.toContain('User Role Assigned');
 
     // Verify Live Hygiene Report Scan, Dynamic Status & Explanation, Drive Row visibility, and Buttons
-    expect(document.querySelectorAll('.modal').length).toBe(19);
+    expect(document.querySelectorAll('.modal').length).toBe(20);
     expect(document.getElementById('btn-hygiene-run-scan')).not.toBeNull();
     expect(document.getElementById('btn-hygiene-run-clean')).not.toBeNull();
     expect(document.getElementById('hygiene-hero-banner')).not.toBeNull();

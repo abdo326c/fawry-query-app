@@ -370,6 +370,7 @@ class ForeignImportMixin {
             this.resetForeignImportModal();
         }
         this.erpBaseKey = null;
+        this.invalidateTabs('dashboard');
         await this.loadForeignTransactions();
         const parts = [`${plural(data.added, 'new deposit')}`, `${data.updated} updated`, `${data.same} already there`];
         if (data.kept) parts.push(`${plural(data.kept, 'difference')} not applied`);
@@ -440,6 +441,7 @@ class ForeignImportMixin {
             if (undoError) throw new Error(undoError.message);
             Toast.show(`Import undone: ${data.delete_count} deleted, ${data.restore_count} restored, ${data.kept.length} kept`, 'success');
             this.erpBaseKey = null;
+            this.invalidateTabs('dashboard');
             await Promise.all([this.refreshBmImportHistory(), this.loadForeignTransactions()]);
         } catch (err) {
             Toast.show(`Import not undone: ${err.message}`, 'error');

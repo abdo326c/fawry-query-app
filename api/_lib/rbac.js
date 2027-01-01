@@ -378,7 +378,9 @@ const SERVER_ONLY_ACTIONS = new Set([
   'BM Statement Imported',
   'BM Statement Import Undone',
   'Student Programs Cleaned',
-  'Student Programs Cleanup Undone'
+  'Student Programs Cleanup Undone',
+  'Fawry Day Marked Checked',
+  'Fawry Day Check Undone'
 ]);
 
 const txContactColumnsEnsured = new WeakSet();

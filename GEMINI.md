@@ -33,6 +33,7 @@ Gemini loads this file directly; Claude loads it through `CLAUDE.md`. Edit only 
 | Bulk ID assignment, import history, Fawry duplicates | `tx-bulk-history-ui.js` |
 | Fawry order and link imports | `csv-processor.js`, `handleFiles` in `app.js` |
 | Dashboard totals, morning checklist | `dashboard-pivot.js` (calculations), `dashboard.js` (loading, display), `get_dashboard_*` in `api/rpc.js` |
+| Missing Imports (checklist item, "No payments, checked") | `import-gaps-ui.js`, `api/_lib/import-gaps.js` |
 | USD rates | `fx-rates.js`, `scripts/update_fx_rate.js` |
 | Banque Misr: list, fixes, Auto-Match | `foreign-ui.js`, `bm-suggestions.js` |
 | Banque Misr: statement parsing | `foreign-transactions.js` |

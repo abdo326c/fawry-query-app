@@ -54,6 +54,7 @@ import {
 } from './motion-engine.js';
 import { applyDashboardMixin } from './dashboard.js';
 import { applyNotificationsMixin } from './notifications-ui.js';
+import { applyImportGapsUiMixin } from './import-gaps-ui.js';
 import { applyAutoMatcherMixin } from './auto-matcher.js';
 import { applyErpExportMixin } from './erp-export.js';
 import { applyAdminAuditMixin } from './admin-audit.js';
@@ -152,6 +153,7 @@ class App {
         this.initStudentMaster();
         this.initHistory();
         this.initDoublePaymentsDetector();
+        this.initMissingImports();
         this.initUsersAndRoles();
         this.initHygieneReportModal();
         this._authUsersSynced = false;
@@ -3816,6 +3818,7 @@ class App {
 
 applyDashboardMixin(App);
 applyNotificationsMixin(App);
+applyImportGapsUiMixin(App);
 applyAutoMatcherMixin(App);
 applyErpExportMixin(App);
 applyAdminAuditMixin(App);

@@ -688,6 +688,16 @@ CREATE TABLE IF NOT EXISTS export_template_defaults (
   PRIMARY KEY (user_email, scope)
 );
 
+-- 21b. Days marked "No payments, checked" in the Missing Imports list (api/_lib/import-gaps.js, which
+--      also creates it).
+CREATE TABLE IF NOT EXISTS import_day_checks (
+  day        TEXT NOT NULL,
+  bank       TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  PRIMARY KEY (day, bank)
+);
+
 -- 22. Performance Indexes & O(1) Trigger-Maintained Live Summary Counters
 --     Eliminates full-table scans for Morning Checklist, sidebar badge, unfiltered
 --     transactions count/sum, student_master version checks, and Dashboard UG/PG split.

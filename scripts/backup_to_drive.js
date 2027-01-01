@@ -75,6 +75,7 @@ export const BACKUP_TABLES = [
     { table: 'client_errors', file: 'client_errors.json', key: ['fingerprint'], optional: true, addedLater: true },
     { table: 'export_templates', file: 'export_templates.json', key: ['id'], optional: true, addedLater: true },
     { table: 'export_template_defaults', file: 'export_template_defaults.json', key: ['user_email', 'scope'], optional: true, addedLater: true },
+    { table: 'import_day_checks', file: 'import_day_checks.json', key: ['day', 'bank'], optional: true, addedLater: true },
     { table: 'audit_logs', file: 'audit_logs_full.jsonl', key: ['id'] }
 ];
 

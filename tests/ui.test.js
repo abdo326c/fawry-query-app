@@ -743,7 +743,7 @@ test('Double-Payment Detector, Settlement History, and Universal Audit Log Undo 
     expect(inlineScripts.length).toBe(0);
 });
 
-test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, theme toggle, and SW cache integrity', async () => {
+test('Studio production layout, ui-chrome, all 11 views, 20 modals, toasts, theme toggle, and SW cache integrity', async () => {
     const appDir = path.resolve(__dirname, '..');
     const swSrc = fs.readFileSync(path.join(appDir, 'sw.js'), 'utf8');
     const cssSrc = fs.readFileSync(path.join(appDir, 'styles.css'), 'utf8');
@@ -879,9 +879,9 @@ test('Studio production layout, ui-chrome, all 11 views, 19 modals, toasts, them
     expect(document.getElementById('btn-foreign-automatch').style.display).toBe('');
     expect(document.getElementById('btn-foreign-detect-duplicates').style.display).toBe('');
 
-    // 10. All 19 Modals + 4 alert-styled dialogs + customConfirm + XSS-safe Toast notifications
+    // 10. All 20 Modals + 4 alert-styled dialogs + customConfirm + XSS-safe Toast notifications
     const modals = Array.from(document.querySelectorAll('.modal'));
-    expect(modals.length).toBe(19);
+    expect(modals.length).toBe(20);
     expect(document.querySelectorAll('.modal-dialog-alert').length).toBe(4);
     for (const m of modals) {
         expect(m.querySelector('.modal-content')).not.toBeNull();

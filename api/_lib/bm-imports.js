@@ -134,7 +134,7 @@ async function selectIn(db, sqlFor, values) {
 const loadDeposits = (db, refs) =>
   selectIn(db, marks => `SELECT * FROM foreign_transactions WHERE reference_number IN (${marks})`, refs);
 
-async function loadClosedMonths(db) {
+export async function loadClosedMonths(db) {
   const res = await withDbRetry(() => db.execute('SELECT period_month FROM closed_periods WHERE is_closed = 1'));
   return new Set(res.rows.map(r => String(r.period_month)));
 }

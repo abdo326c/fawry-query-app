@@ -18,6 +18,7 @@ import {
   roleLevel
 } from './_lib/rbac.js';
 import { EXEMPT_MAPPING_SQL, INVALID_ID_SQL } from './_lib/id-status-sql.js';
+import { getMissingImports, isDay, setImportDayCheck } from './_lib/import-gaps.js';
 import { ensureNotificationsSchema, notificationStatement } from './_lib/notifications.js';
 import { applyProgramCleanup, previewProgramCleanup, undoProgramCleanup } from './_lib/student-programs.js';
 import {
@@ -30,13 +31,6 @@ import {
 /** Most elements any array argument of an RPC may have (413 above). */
 export const MAX_RPC_ARRAY = 5000;
 const SYSTEM_AUDIT_EMAIL = 'system@nu.edu.eg';
-
-/** True for a real calendar date written as YYYY-MM-DD. */
-function isIsoDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
-}
 
 export { EXEMPT_MAPPING_SQL };
 
@@ -401,6 +395,17 @@ export default async function handler(req, res) {
 
       case 'get_operational_checklist': {
         return await rpcGetOperationalChecklist(res, db, user);
+      }
+
+      case 'get_missing_imports': {
+        requireRole(user, 'viewer', 'view missing imports');
+        return sendJson(res, 200, { data: await getMissingImports(db) });
+      }
+
+      case 'set_import_day_check': {
+        requireRole(user, 'operator', 'mark a Fawry day as checked');
+        const check = { day: args.p_day, bank: args.p_bank, checked: args.p_checked };
+        return sendJson(res, 200, { data: await setImportDayCheck(db, user, check) });
       }
 
       case 'get_period_close_readiness': {
@@ -1091,7 +1096,7 @@ async function rpcArchiveSettledTransactions({ res, db, user, args }) {
 
   // String comparison against minAllowed is only meaningful for a real YYYY-MM-DD date
   // ("2" or "0000-99-99" compared lower and passed the guard).
-  if (!isIsoDate(beforeDate)) {
+  if (!isDay(beforeDate)) {
     return sendJson(res, 400, { error: 'p_before_date must be a date in YYYY-MM-DD format.' });
   }
   if (beforeDate > minAllowed) {

@@ -1261,6 +1261,7 @@ class DashboardMixin {
         const container = document.getElementById('dashboard-morning-checklist');
         if (!container || typeof supabase.rpc !== 'function') return null;
         void this.loadArChecklist({ force });
+        void this.loadMissingImports();
         try {
             const { data, error } = await supabase.rpc('get_operational_checklist');
             if (error || !data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -1427,6 +1428,10 @@ class DashboardMixin {
     }
 
     handleChecklistAction(action) {
+        if (action === 'missing_imports') {
+            this.openMissingImports();
+            return;
+        }
         if (action === 'ar_unposted') {
             const ws = this._arChecklistWs ? `&workspace=${encodeURIComponent(this._arChecklistWs)}` : '';
             this.switchToArApp(`/bulk?tab=fawry-sync${ws}`);

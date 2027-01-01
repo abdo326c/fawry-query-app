@@ -34,6 +34,7 @@ test.describe('Visual & Layout Smoke Checks', () => {
         el.closest('.checklist-pill')?.classList.remove('hidden', 'is-loading');
       };
       setVal('checklist-invalid-val', '26 need fix');
+      setVal('checklist-missing-imports-val', 'Banque Misr not checked');
       setVal('checklist-unmapped-val', 'All mapped ✓');
       setVal('checklist-unsettled-val', '19,534 (EGP 305,817,592.34)');
       setVal('checklist-erp-val', '45,589 ready');

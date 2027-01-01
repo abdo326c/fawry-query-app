@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_import_rows`, `client_errors`) are created on first use and are also in `turso/schema.sql`.
+No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_import_rows`, `client_errors`, `import_day_checks`) are created on first use and are also in `turso/schema.sql`.
+
+### Missing Imports in the morning checklist
+- **Fawry days without payments** are listed for each bank account after 2 days, up to 90 days back. Closed months are skipped.
+- **No payments, checked** stops the warning for a quiet day. It can be undone, and both are in the audit log.
+- **Banque Misr** is checked by the dates each statement covers, so days without deposits never warn. It warns when the balance does not continue from one statement to the next, or when the newest statement ended more than 3 days ago. Until a statement is saved with its dates, the item says "Banque Misr not checked".
 
 ### BM (USD) statement import
 - **The preview shows what will change**: each deposit is new, already there, changed or locked. A changed deposit is overwritten only when ticked; before, a re-import overwrote it silently. ERP-posted and closed-month deposits are never changed.

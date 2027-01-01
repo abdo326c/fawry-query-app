@@ -328,6 +328,11 @@
                         <span class="checklist-label">Student IDs</span>
                         <strong class="checklist-value" id="checklist-invalid-val">--</strong>
                     </button>
+                    <button type="button" class="checklist-pill is-loading" data-checklist-action="missing_imports">
+                        <span class="checklist-dot"></span>
+                        <span class="checklist-label">Missing Imports</span>
+                        <strong class="checklist-value" id="checklist-missing-imports-val">--</strong>
+                    </button>
                     <button type="button" class="checklist-pill is-loading" data-checklist-action="unmapped_items">
                         <span class="checklist-dot"></span>
                         <span class="checklist-label">Unmapped Items</span>
@@ -3156,6 +3161,23 @@
                     </button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Missing Imports: Fawry days and Banque Misr statements never imported (import-gaps-ui.js) -->
+    <div id="modal-missing-imports" class="modal hidden" style="z-index: 10025;" role="dialog" aria-modal="true" aria-labelledby="modal-missing-imports-heading">
+        <div class="modal-content glass-card" style="max-width: 760px; max-height: 90vh; display: flex; flex-direction: column;">
+            <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h2 id="modal-missing-imports-heading" style="margin: 0; font-size: 1.2rem; display: flex; align-items: center; gap: 0.5rem;">
+                        <i data-lucide="calendar-x" style="width: 20px; height: 20px; color: var(--warning);"></i>
+                        Missing Imports
+                    </h2>
+                    <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: var(--text-muted);">Fawry days without payments and Banque Misr statements that were not imported</p>
+                </div>
+                <button class="btn-close" data-close-modal="modal-missing-imports" aria-label="Close"><i data-lucide="x"></i></button>
+            </div>
+            <div class="modal-body" id="missing-imports-body" style="overflow-y: auto; flex: 1; padding: 1rem 1.5rem;"></div>
         </div>
     </div>
 
