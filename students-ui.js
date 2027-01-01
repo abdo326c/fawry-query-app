@@ -499,262 +499,26 @@ class StudentsUiMixin {
             });
         }
 
-        const btnAddStudent = document.getElementById('btn-add-student');
-        if (btnAddStudent) {
-            btnAddStudent.addEventListener('click', () => this.openStudentModal());
-        }
-
-        const btnSaveStudent = document.getElementById('btn-save-student');
-        if (btnSaveStudent) {
-            btnSaveStudent.addEventListener('click', async () => {
-                const rawSid = document.getElementById('stu-modal-id')?.value.trim();
-                const fullName = document.getElementById('stu-modal-name')?.value.trim();
-                if (!rawSid || !fullName) {
-                    Toast.show('Student ID and Full Name are required.', 'warning');
-                    return;
-                }
-
-                const normSid = this.normalizeStudentId(rawSid);
-                const opened = this._studentModalOpened;
-                const fullPayload = {
-                    student_id: normSid,
-                    full_name: fullName,
-                    arabic_name: document.getElementById('stu-modal-arabic-name')?.value.trim() || null,
-                    national_id: document.getElementById('stu-modal-national-id')?.value.trim() || null,
-                    email: document.getElementById('stu-modal-email')?.value.trim() || null,
-                    personal_email: document.getElementById('stu-modal-personal-email')?.value.trim() || null,
-                    mobile: document.getElementById('stu-modal-mobile')?.value.trim() || null,
-                    guardian_name: document.getElementById('stu-modal-guardian-name')?.value.trim() || null,
-                    guardian_mobile: document.getElementById('stu-modal-guardian-mobile')?.value.trim() || null,
-                    college: document.getElementById('stu-modal-college')?.value.trim() || null,
-                    program: document.getElementById('stu-modal-program')?.value.trim() || null,
-                    level: document.getElementById('stu-modal-level')?.value || null,
-                    source: 'Manual'
-                };
-                // Editing: send only the fields changed in this form. The rest stay as
-                // stored, so a newer edit made meanwhile (e.g. in Finance A/R) survives.
-                let payload = fullPayload;
-                if (opened && String(opened.student_id) === String(normSid)) {
-                    payload = { student_id: normSid, source: fullPayload.source };
-                    for (const [inputId, column] of STUDENT_MODAL_FIELDS) {
-                        const now = document.getElementById(inputId)?.value.trim() || '';
-                        if (now !== (opened.values[inputId] || '')) payload[column] = fullPayload[column];
-                    }
-                    if (Object.keys(payload).length <= 2) {
-                        Toast.show('No changes to save.', 'info');
-                        document.getElementById('modal-student')?.classList.add('hidden');
-                        return;
-                    }
-                }
-
-                try {
-                    btnSaveStudent.disabled = true;
-                    const existing = (this.allStudentsData || []).find(s => String(s.student_id) === String(normSid)) || (opened ? opened.record : null);
-                    if (existing && existing.source && existing.source !== 'Manual' && !existing.source.includes('Manual')) {
-                        payload.source = `${existing.source}, Manual`;
-                    }
-
-                    const { error } = await supabase.from('student_master').upsert([payload], { onConflict: 'student_id' });
-                    if (error) throw error;
-
-                    await this.invalidateStudentMasterLocalCache();
-                    await this.logAudit(existing ? 'UPDATE' : 'CREATE', 'student_master', normSid, existing || null, payload);
-                    Toast.show(existing ? `Updated student ${normSid}` : `Added student ${normSid}`, 'success');
-                    document.getElementById('modal-student')?.classList.add('hidden');
-
-                    await this.loadStudents({ forceReload: true });
-                    if (this.currentProfileSid && String(this.normalizeStudentId(this.currentProfileSid)) === String(normSid)) {
-                        this.loadStudentProfile(normSid);
-                    }
-                } catch (err) {
-                    Toast.show('Error saving student: ' + err.message, 'error');
-                } finally {
-                    btnSaveStudent.disabled = false;
-                }
-            });
-        }
+        this.initStudentEditor();
 
         document.getElementById('btn-export-students')?.addEventListener('click', () => {
             this.exportStudentsList();
         });
 
-        const tbodyGlobal = document.getElementById('students-table-body');
-        if (tbodyGlobal) {
-            tbodyGlobal.addEventListener('click', async (e) => {
-                const copySidBtn = e.target.closest('.copyable-student-id');
-                if (copySidBtn) {
-                    e.stopPropagation();
-                    const sidVal = copySidBtn.getAttribute('data-copy-sid');
-                    if (sidVal) {
-                        try {
-                            await navigator.clipboard.writeText(sidVal);
-                            Toast.show(`Student ID "${sidVal}" copied!`, 'success');
-                        } catch (_err) {
-                            Toast.show('Failed to copy Student ID.', 'error');
-                        }
-                    }
-                    return;
-                }
+        this.initStudentTable();
 
-                const target = e.target.closest('.copyable-email');
-                if (target) {
-                    e.stopPropagation();
-                    const email = target.getAttribute('data-email');
-                    if (email) {
-                        try {
-                            await navigator.clipboard.writeText(email);
-                            Toast.show('Email copied to clipboard!', 'success');
-                        } catch (_err) {
-                            Toast.show('Failed to copy email.', 'error');
-                        }
-                    }
-                    return;
-                }
+        this.initStudentSearch();
 
-                const row = e.target.closest('.student-row');
-                if (row) {
-                    const sid = row.getAttribute('data-sid');
-                    if (sid) this.loadStudentProfile(sid);
-                }
-            });
-        }
+        this.initStudentProfileButtons();
 
-        const btnSearch = document.getElementById('btn-search-students');
-        const searchInput = document.getElementById('student-search-input');
-        const collegeSelect = document.getElementById('student-filter-college');
-        const sourceSelect = document.getElementById('student-filter-source');
-        const btnClear = document.getElementById('btn-clear-student-filters');
-
-        let searchDebounce = null;
-        if (searchInput) {
-            attachMultiPasteHandler(searchInput, () => {
-                clearTimeout(searchDebounce);
-                this.studentsCurrentPage = 1;
-                this.loadStudents();
-            });
-            searchInput.addEventListener('input', () => {
-                clearTimeout(searchDebounce);
-                searchDebounce = setTimeout(() => {
-                    this.studentsCurrentPage = 1;
-                    // Typing only filters the list; it never opens a profile on its own.
-                    this.loadStudents();
-                }, 220);
-            });
-            searchInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    clearTimeout(searchDebounce);
-                    this.studentsCurrentPage = 1;
-                    // Enter = "show me this student": open the profile if exactly one matches.
-                    this.loadStudents({ openSingleMatch: true });
-                }
-            });
-        }
-        if (btnSearch) {
-            btnSearch.addEventListener('click', () => {
-                this.studentsCurrentPage = 1;
-                this.loadStudents({ openSingleMatch: true });
-            });
-        }
-        if (collegeSelect) {
-            collegeSelect.addEventListener('change', () => {
-                this.studentsCurrentPage = 1;
-                this.loadStudents();
-            });
-        }
-        if (sourceSelect) {
-            sourceSelect.addEventListener('change', () => {
-                this.studentsCurrentPage = 1;
-                this.loadStudents();
-            });
-        }
-        if (btnClear) {
-            btnClear.addEventListener('click', () => {
-                if (searchInput) searchInput.value = '';
-                if (collegeSelect) collegeSelect.value = '';
-                if (sourceSelect) sourceSelect.value = '';
-                document.getElementById('inline-student-profile')?.classList.add('hidden');
-                document.getElementById('student-directory-view')?.classList.remove('hidden');
-                this.currentProfileSid = null;
-                this.studentsCurrentPage = 1;
-                this.loadStudents();
-            });
-        }
-
-        document.getElementById('btn-close-student-profile')?.addEventListener('click', () => {
-            document.getElementById('inline-student-profile')?.classList.add('hidden');
-            document.getElementById('student-directory-view')?.classList.remove('hidden');
-            this.currentProfileSid = null;
-        });
-
-        document.getElementById('btn-edit-profile-student')?.addEventListener('click', async () => {
-            if (!this.currentProfileSid) return;
-            // Open the form on the record as stored now (Finance A/R edits the same row).
-            const fresh = await this.fetchStudentMasterRow(this.currentProfileSid);
-            const st = fresh || this.currentProfileStudent || (this.allStudentsData || []).find(s => String(s.student_id) === String(this.currentProfileSid));
-            this.openStudentModal(st || { student_id: this.currentProfileSid });
-        });
-
-        document.getElementById('btn-export-student-statement')?.addEventListener('click', () => {
-            this.exportStudentStatement();
-        });
-
-        document.getElementById('btn-open-ar-statement')?.addEventListener('click', () => {
-            if (!this.currentProfileSid) return;
-            this.switchToArApp?.(`/statement?sid=${encodeURIComponent(this.currentProfileSid)}`);
-        });
-
-        const dropzone = document.getElementById('student-upload-zone');
-        const fileInput = document.getElementById('student-file-input');
-        if (dropzone && fileInput) {
-            dropzone.addEventListener('click', () => fileInput.click());
-            dropzone.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                dropzone.style.borderColor = 'var(--primary-color)';
-            });
-            dropzone.addEventListener('dragleave', () => dropzone.style.borderColor = 'var(--border-color)');
-            dropzone.addEventListener('drop', (e) => {
-                e.preventDefault();
-                dropzone.style.borderColor = 'var(--border-color)';
-                if (e.dataTransfer.files.length) {
-                    this.handleStudentImport(Array.from(e.dataTransfer.files));
-                }
-            });
-            fileInput.addEventListener('change', (e) => {
-                if (e.target.files.length) {
-                    const files = Array.from(e.target.files);
-                    e.target.value = ''; // allow re-selecting the same file(s)
-                    this.handleStudentImport(files);
-                }
-            });
-        }
+        this.initStudentImportDrop();
         
-        // Auto-Matcher Targeted Import Setup
-        const amDropzone = document.getElementById('automatcher-import-zone');
-        const amFileInput = document.getElementById('automatcher-file-input');
-        if (amDropzone && amFileInput) {
-            amDropzone.addEventListener('click', () => amFileInput.click());
-            amDropzone.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                amDropzone.style.borderColor = 'var(--primary-color)';
-            });
-            amDropzone.addEventListener('dragleave', () => amDropzone.style.borderColor = 'var(--border-color)');
-            amDropzone.addEventListener('drop', (e) => {
-                e.preventDefault();
-                amDropzone.style.borderColor = 'var(--border-color)';
-                if (e.dataTransfer.files.length) {
-                    this.handleTargetedMatcherImport(e.dataTransfer.files[0]);
-                }
-            });
-            amFileInput.addEventListener('change', (e) => {
-                if (e.target.files.length) {
-                    const f = e.target.files[0];
-                    e.target.value = '';
-                    this.handleTargetedMatcherImport(f);
-                }
-            });
-        }
+        this.initAutomatcherImport();
         
+        this.initAutomatcherControls();
+    }
+
+    initAutomatcherControls() {
         // Auto-Matcher Export Button
         const btnExportAm = document.getElementById('btn-export-automatch');
         if (btnExportAm) {
@@ -882,6 +646,270 @@ class StudentsUiMixin {
                 const cb = document.getElementById('automatch-enable-name');
                 if (cb) cb.checked = true;
                 document.getElementById('modal-name-match-warn')?.classList.add('hidden');
+            });
+        }
+    }
+
+    initAutomatcherImport() {
+        // Auto-Matcher Targeted Import Setup
+        const amDropzone = document.getElementById('automatcher-import-zone');
+        const amFileInput = document.getElementById('automatcher-file-input');
+        if (amDropzone && amFileInput) {
+            amDropzone.addEventListener('click', () => amFileInput.click());
+            amDropzone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                amDropzone.style.borderColor = 'var(--primary-color)';
+            });
+            amDropzone.addEventListener('dragleave', () => amDropzone.style.borderColor = 'var(--border-color)');
+            amDropzone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                amDropzone.style.borderColor = 'var(--border-color)';
+                if (e.dataTransfer.files.length) {
+                    this.handleTargetedMatcherImport(e.dataTransfer.files[0]);
+                }
+            });
+            amFileInput.addEventListener('change', (e) => {
+                if (e.target.files.length) {
+                    const f = e.target.files[0];
+                    e.target.value = '';
+                    this.handleTargetedMatcherImport(f);
+                }
+            });
+        }
+    }
+
+    initStudentImportDrop() {
+        const dropzone = document.getElementById('student-upload-zone');
+        const fileInput = document.getElementById('student-file-input');
+        if (dropzone && fileInput) {
+            dropzone.addEventListener('click', () => fileInput.click());
+            dropzone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropzone.style.borderColor = 'var(--primary-color)';
+            });
+            dropzone.addEventListener('dragleave', () => dropzone.style.borderColor = 'var(--border-color)');
+            dropzone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropzone.style.borderColor = 'var(--border-color)';
+                if (e.dataTransfer.files.length) {
+                    this.handleStudentImport(Array.from(e.dataTransfer.files));
+                }
+            });
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files.length) {
+                    const files = Array.from(e.target.files);
+                    e.target.value = ''; // allow re-selecting the same file(s)
+                    this.handleStudentImport(files);
+                }
+            });
+        }
+    }
+
+    initStudentProfileButtons() {
+        document.getElementById('btn-close-student-profile')?.addEventListener('click', () => {
+            document.getElementById('inline-student-profile')?.classList.add('hidden');
+            document.getElementById('student-directory-view')?.classList.remove('hidden');
+            this.currentProfileSid = null;
+        });
+
+        document.getElementById('btn-edit-profile-student')?.addEventListener('click', async () => {
+            if (!this.currentProfileSid) return;
+            // Open the form on the record as stored now (Finance A/R edits the same row).
+            const fresh = await this.fetchStudentMasterRow(this.currentProfileSid);
+            const st = fresh || this.currentProfileStudent || (this.allStudentsData || []).find(s => String(s.student_id) === String(this.currentProfileSid));
+            this.openStudentModal(st || { student_id: this.currentProfileSid });
+        });
+
+        document.getElementById('btn-export-student-statement')?.addEventListener('click', () => {
+            this.exportStudentStatement();
+        });
+
+        document.getElementById('btn-open-ar-statement')?.addEventListener('click', () => {
+            if (!this.currentProfileSid) return;
+            this.switchToArApp?.(`/statement?sid=${encodeURIComponent(this.currentProfileSid)}`);
+        });
+    }
+
+    initStudentSearch() {
+        const btnSearch = document.getElementById('btn-search-students');
+        const searchInput = document.getElementById('student-search-input');
+        const collegeSelect = document.getElementById('student-filter-college');
+        const sourceSelect = document.getElementById('student-filter-source');
+        const btnClear = document.getElementById('btn-clear-student-filters');
+
+        let searchDebounce = null;
+        if (searchInput) {
+            attachMultiPasteHandler(searchInput, () => {
+                clearTimeout(searchDebounce);
+                this.studentsCurrentPage = 1;
+                this.loadStudents();
+            });
+            searchInput.addEventListener('input', () => {
+                clearTimeout(searchDebounce);
+                searchDebounce = setTimeout(() => {
+                    this.studentsCurrentPage = 1;
+                    // Typing only filters the list; it never opens a profile on its own.
+                    this.loadStudents();
+                }, 220);
+            });
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    clearTimeout(searchDebounce);
+                    this.studentsCurrentPage = 1;
+                    // Enter = "show me this student": open the profile if exactly one matches.
+                    this.loadStudents({ openSingleMatch: true });
+                }
+            });
+        }
+        if (btnSearch) {
+            btnSearch.addEventListener('click', () => {
+                this.studentsCurrentPage = 1;
+                this.loadStudents({ openSingleMatch: true });
+            });
+        }
+        if (collegeSelect) {
+            collegeSelect.addEventListener('change', () => {
+                this.studentsCurrentPage = 1;
+                this.loadStudents();
+            });
+        }
+        if (sourceSelect) {
+            sourceSelect.addEventListener('change', () => {
+                this.studentsCurrentPage = 1;
+                this.loadStudents();
+            });
+        }
+        if (btnClear) {
+            btnClear.addEventListener('click', () => {
+                if (searchInput) searchInput.value = '';
+                if (collegeSelect) collegeSelect.value = '';
+                if (sourceSelect) sourceSelect.value = '';
+                document.getElementById('inline-student-profile')?.classList.add('hidden');
+                document.getElementById('student-directory-view')?.classList.remove('hidden');
+                this.currentProfileSid = null;
+                this.studentsCurrentPage = 1;
+                this.loadStudents();
+            });
+        }
+    }
+
+    initStudentTable() {
+        const tbodyGlobal = document.getElementById('students-table-body');
+        if (tbodyGlobal) {
+            tbodyGlobal.addEventListener('click', async (e) => {
+                const copySidBtn = e.target.closest('.copyable-student-id');
+                if (copySidBtn) {
+                    e.stopPropagation();
+                    const sidVal = copySidBtn.getAttribute('data-copy-sid');
+                    if (sidVal) {
+                        try {
+                            await navigator.clipboard.writeText(sidVal);
+                            Toast.show(`Student ID "${sidVal}" copied!`, 'success');
+                        } catch (_err) {
+                            Toast.show('Failed to copy Student ID.', 'error');
+                        }
+                    }
+                    return;
+                }
+
+                const target = e.target.closest('.copyable-email');
+                if (target) {
+                    e.stopPropagation();
+                    const email = target.getAttribute('data-email');
+                    if (email) {
+                        try {
+                            await navigator.clipboard.writeText(email);
+                            Toast.show('Email copied to clipboard!', 'success');
+                        } catch (_err) {
+                            Toast.show('Failed to copy email.', 'error');
+                        }
+                    }
+                    return;
+                }
+
+                const row = e.target.closest('.student-row');
+                if (row) {
+                    const sid = row.getAttribute('data-sid');
+                    if (sid) this.loadStudentProfile(sid);
+                }
+            });
+        }
+    }
+
+    initStudentEditor() {
+        const btnAddStudent = document.getElementById('btn-add-student');
+        if (btnAddStudent) {
+            btnAddStudent.addEventListener('click', () => this.openStudentModal());
+        }
+
+        const btnSaveStudent = document.getElementById('btn-save-student');
+        if (btnSaveStudent) {
+            btnSaveStudent.addEventListener('click', async () => {
+                const rawSid = document.getElementById('stu-modal-id')?.value.trim();
+                const fullName = document.getElementById('stu-modal-name')?.value.trim();
+                if (!rawSid || !fullName) {
+                    Toast.show('Student ID and Full Name are required.', 'warning');
+                    return;
+                }
+
+                const normSid = this.normalizeStudentId(rawSid);
+                const opened = this._studentModalOpened;
+                const fullPayload = {
+                    student_id: normSid,
+                    full_name: fullName,
+                    arabic_name: document.getElementById('stu-modal-arabic-name')?.value.trim() || null,
+                    national_id: document.getElementById('stu-modal-national-id')?.value.trim() || null,
+                    email: document.getElementById('stu-modal-email')?.value.trim() || null,
+                    personal_email: document.getElementById('stu-modal-personal-email')?.value.trim() || null,
+                    mobile: document.getElementById('stu-modal-mobile')?.value.trim() || null,
+                    guardian_name: document.getElementById('stu-modal-guardian-name')?.value.trim() || null,
+                    guardian_mobile: document.getElementById('stu-modal-guardian-mobile')?.value.trim() || null,
+                    college: document.getElementById('stu-modal-college')?.value.trim() || null,
+                    program: document.getElementById('stu-modal-program')?.value.trim() || null,
+                    level: document.getElementById('stu-modal-level')?.value || null,
+                    source: 'Manual'
+                };
+                // Editing: send only the fields changed in this form. The rest stay as
+                // stored, so a newer edit made meanwhile (e.g. in Finance A/R) survives.
+                let payload = fullPayload;
+                if (opened && String(opened.student_id) === String(normSid)) {
+                    payload = { student_id: normSid, source: fullPayload.source };
+                    for (const [inputId, column] of STUDENT_MODAL_FIELDS) {
+                        const now = document.getElementById(inputId)?.value.trim() || '';
+                        if (now !== (opened.values[inputId] || '')) payload[column] = fullPayload[column];
+                    }
+                    if (Object.keys(payload).length <= 2) {
+                        Toast.show('No changes to save.', 'info');
+                        document.getElementById('modal-student')?.classList.add('hidden');
+                        return;
+                    }
+                }
+
+                try {
+                    btnSaveStudent.disabled = true;
+                    const existing = (this.allStudentsData || []).find(s => String(s.student_id) === String(normSid)) || (opened ? opened.record : null);
+                    if (existing && existing.source && existing.source !== 'Manual' && !existing.source.includes('Manual')) {
+                        payload.source = `${existing.source}, Manual`;
+                    }
+
+                    const { error } = await supabase.from('student_master').upsert([payload], { onConflict: 'student_id' });
+                    if (error) throw error;
+
+                    await this.invalidateStudentMasterLocalCache();
+                    await this.logAudit(existing ? 'UPDATE' : 'CREATE', 'student_master', normSid, existing || null, payload);
+                    Toast.show(existing ? `Updated student ${normSid}` : `Added student ${normSid}`, 'success');
+                    document.getElementById('modal-student')?.classList.add('hidden');
+
+                    await this.loadStudents({ forceReload: true });
+                    if (this.currentProfileSid && String(this.normalizeStudentId(this.currentProfileSid)) === String(normSid)) {
+                        this.loadStudentProfile(normSid);
+                    }
+                } catch (err) {
+                    Toast.show('Error saving student: ' + err.message, 'error');
+                } finally {
+                    btnSaveStudent.disabled = false;
+                }
             });
         }
     }
@@ -1030,167 +1058,7 @@ class StudentsUiMixin {
             const recordsMap = new Map();
             const paddedLegacyIds = new Set();
 
-            for (const file of files) {
-                const data = await file.arrayBuffer();
-                const workbook = XLSX.read(data, { type: 'array' });
-                let parsedAnySheet = false;
-
-                for (const sheetName of workbook.SheetNames) {
-                    const sheet = workbook.Sheets[sheetName];
-                    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
-                    if (!rows || rows.length === 0) continue;
-
-                    // Scan the first 10 rows to find the header row containing 'Student ID', 'PEOPLE_ID1', or 'People ID'
-                    let headerRowIdx = -1;
-                    for (let i = 0; i < Math.min(10, rows.length); i++) {
-                        const rowCells = (rows[i] || []).map(c => c != null ? String(c).trim() : '');
-                        if (rowCells.includes('Student ID') || rowCells.includes('PEOPLE_ID1') || rowCells.includes('People ID')) {
-                            headerRowIdx = i;
-                            break;
-                        }
-                    }
-                    if (headerRowIdx === -1) continue;
-                    parsedAnySheet = true;
-
-                    const headers = rows[headerRowIdx];
-                    const dataRows = rows.slice(headerRowIdx + 1);
-
-                    const headerMap = {};
-                    headers.forEach((h, i) => { if (h != null && String(h).trim() !== '') headerMap[String(h).trim()] = i; });
-
-                    status.innerHTML = `<i data-lucide="loader" class="spin"></i> Preparing and normalizing student records (${escapeHTML(file.name)})...`;
-
-                    let lastRawSid = '';
-                    let lastStudentId = '';
-
-                    for (const row of dataRows) {
-                        if (!row || row.length === 0) continue;
-
-                        let level = null;
-                        let rawSid, student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, source;
-
-                        if ('PEOPLE_ID1' in headerMap || 'People ID' in headerMap) {
-                            const pidCol = 'PEOPLE_ID1' in headerMap ? 'PEOPLE_ID1' : 'People ID';
-                            const cellSid = row[headerMap[pidCol]] != null ? String(row[headerMap[pidCol]]).trim() : '';
-                            if (cellSid) {
-                                rawSid = cellSid;
-                                student_id = this.normalizeStudentId(rawSid);
-                                lastRawSid = rawSid;
-                                lastStudentId = student_id;
-                            } else {
-                                // Continuation row (e.g. Father / Mother guardian entry for the preceding applicant)
-                                rawSid = lastRawSid;
-                                student_id = lastStudentId;
-                            }
-                            if (rawSid && rawSid !== student_id) paddedLegacyIds.add(rawSid);
-
-                            const first = cleanText(row[headerMap['FIRST_NAME1'] ?? headerMap['First Name']]);
-                            const middle = cleanText(row[headerMap['MIDDLE_NAME1'] ?? headerMap['Middle Name']]);
-                            const last = cleanText(row[headerMap['LAST_NAME1'] ?? headerMap['Last Name']]);
-                            const rawFull = cleanText(row[headerMap['Full name']]);
-                            const combinedParts = [first, middle, last].filter(Boolean).join(' ');
-                            if (rawFull && last && !rawFull.toLowerCase().includes(last.toLowerCase())) {
-                                full_name = `${rawFull} ${last}`.replace(/\s+/g, ' ').trim();
-                            } else {
-                                full_name = combinedParts || rawFull || first || null;
-                            }
-
-                            arabic_name = cleanText(row[headerMap['ARABICNAME'] ?? headerMap['Arabic Name']]);
-                            national_id = cleanNationalId(row[headerMap['GOVERNMENT_ID1'] ?? headerMap['Government Id']], rawSid, student_id)
-                                || cleanNationalId(row[headerMap['PASSPORT_NUMBER1'] ?? headerMap['Passport Number']], rawSid, student_id);
-                            const rawUniEmail = cleanText(row[headerMap['Email1'] ?? headerMap['University Email']]);
-                            const rawPersonalEmail = cleanText(row[headerMap['personalEmail'] ?? headerMap['Personal Email']]);
-                            ({ email, personal_email } = classifyStudentEmails(rawUniEmail, rawPersonalEmail));
-                            mobile = cleanPhone(row[headerMap['PhoneNumber1'] ?? headerMap['Phone Number']]);
-                            const rel = cleanText(row[headerMap['Guardian_Relation'] ?? headerMap['Parent Relation']]);
-                            const rawGName = cleanText(row[headerMap['Guardian_NAME'] ?? headerMap['Parent Name']]);
-                            const rawGMob = cleanPhone(row[headerMap['Guardian_Mobile'] ?? headerMap['Parent Mobile']]);
-
-                            // Prioritize Father / Mother guardian info over 'Other' (which often just repeats the student's own name with no mobile)
-                            const existingRec = student_id ? recordsMap.get(student_id) : null;
-                            const isPrimaryParent = rel && /^(father|mother)$/i.test(rel);
-                            if (existingRec && existingRec.guardian_mobile && !rawGMob) {
-                                guardian_name = existingRec.guardian_name;
-                                guardian_mobile = existingRec.guardian_mobile;
-                            } else if (existingRec && existingRec.guardian_name && !isPrimaryParent && existingRec._isPrimaryParent) {
-                                guardian_name = existingRec.guardian_name;
-                                guardian_mobile = existingRec.guardian_mobile || rawGMob;
-                            } else {
-                                guardian_name = rawGName;
-                                guardian_mobile = rawGMob;
-                            }
-
-                            const progParts = [
-                                cleanText(row[headerMap['PROGRAM1'] ?? headerMap['Program']]),
-                                cleanText(row[headerMap['DEGREE1'] ?? headerMap['Degree']]),
-                                cleanText(row[headerMap['CURRICULUM1'] ?? headerMap['Curriculum']])
-                            ].filter(Boolean);
-                            program = [...new Set(progParts)].join(' / ') || null;
-                            college = cleanText(row[headerMap['University1'] ?? headerMap['University']]) || programCollege(program);
-                            source = 'ApplicantReport';
-
-                            if (student_id) {
-                                const incoming = {
-                                    student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source
-                                };
-                                const merged = this.mergeStudentRecord(existingRec, incoming);
-                                if (isPrimaryParent && (rawGName || rawGMob)) merged._isPrimaryParent = true;
-                                else if (existingRec?._isPrimaryParent) merged._isPrimaryParent = true;
-                                recordsMap.set(student_id, merged);
-                            }
-                            continue;
-                        } else if ('Student ID' in headerMap && 'Full Name' in headerMap) {
-                            // Exported / Master Combined format (has student_master columns)
-                            rawSid = String(row[headerMap['Student ID']] || '').trim();
-                            student_id = this.normalizeStudentId(rawSid);
-                            if (rawSid && rawSid !== student_id) paddedLegacyIds.add(rawSid);
-
-                            full_name = cleanText(row[headerMap['Full Name']]);
-                            arabic_name = cleanText(row[headerMap['Arabic Name']]);
-                            national_id = cleanNationalId(row[headerMap['National ID']], rawSid, student_id);
-                            const rawUniEmail = cleanText(row[headerMap['NU Email'] ?? headerMap['University Email'] ?? headerMap['Email']]);
-                            const rawPersonalEmail = cleanText(row[headerMap['Personal Email'] ?? headerMap['Secondary Email'] ?? headerMap['personalEmail']]);
-                            ({ email, personal_email } = classifyStudentEmails(rawUniEmail, rawPersonalEmail));
-                            mobile = cleanPhone(row[headerMap['Mobile']]);
-                            guardian_name = cleanText(row[headerMap['Guardian Name']]);
-                            guardian_mobile = cleanPhone(row[headerMap['Guardian Mobile']]);
-                            college = cleanText(row[headerMap['College']]);
-                            program = cleanText(row[headerMap['Program']]);
-                            level = normalizeLevel(row[headerMap['Level']]);
-                            source = cleanText(row[headerMap['Source']]) || 'Merged';
-                        } else if ('Student ID' in headerMap) {
-                            rawSid = String(row[headerMap['Student ID']] || '').trim();
-                            student_id = this.normalizeStudentId(rawSid);
-                            if (rawSid && rawSid !== student_id) paddedLegacyIds.add(rawSid);
-
-                            full_name = cleanText(row[headerMap['Student Name']]);
-                            arabic_name = null;
-                            national_id = cleanNationalId(row[headerMap['National ID']], rawSid, student_id);
-                            const rawEmail = cleanText(row[headerMap['Email'] ?? headerMap['University Email']]);
-                            const rawPersonalEmail = cleanText(row[headerMap['Personal Email'] ?? headerMap['personalEmail']]);
-                            ({ email, personal_email } = classifyStudentEmails(rawEmail, rawPersonalEmail));
-                            mobile = cleanPhone(row[headerMap['Mobile Phone Number']]) || cleanPhone(row[headerMap['Home Phone Number']]);
-                            guardian_name = null;
-                            guardian_mobile = null;
-                            college = cleanText(row[headerMap['College']]);
-                            program = cleanText(row[headerMap['Program']]);
-                            level = normalizeLevel(row[headerMap['Level']]);
-                            source = 'StudentDetails';
-                        }
-
-                        if (student_id) {
-                            const incoming = {
-                                student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source
-                            };
-                            recordsMap.set(student_id, this.mergeStudentRecord(recordsMap.get(student_id), incoming));
-                        }
-                    }
-                }
-
-                if (!parsedAnySheet) {
-                    throw new Error(`Unrecognized Excel format in "${file.name}". Expected 'Student ID', 'People ID', or 'PEOPLE_ID1' column.`);
-                }
-            }
+            await this.readStudentImportFiles({ files, status, cleanText, cleanPhone, cleanNationalId, recordsMap, paddedLegacyIds });
 
             const records = Array.from(recordsMap.values()).map(r => {
                 const copy = { ...r };
@@ -1198,33 +1066,7 @@ class StudentsUiMixin {
                 return copy;
             });
 
-            // Fetch existing student_master rows (both normalized IDs and any 0-padded legacy IDs) so we merge instead of wiping fields
-            status.innerHTML = `<i data-lucide="loader" class="spin"></i> Merging with existing database records...`;
-            const lookupIds = [...new Set([...records.map(r => r.student_id), ...paddedLegacyIds])];
-            const existingMap = new Map();
-            const rawExistingByNormId = new Map();
-            const legacyIdsToDelete = [];
-
-            const lookupChunks = [];
-            for (let i = 0; i < lookupIds.length; i += 250) {
-                lookupChunks.push(lookupIds.slice(i, i + 250));
-            }
-            const existingChunkResults = await runConcurrent(lookupChunks.map(chunk => async () => {
-                const { data: existingRows, error: exErr } = await supabase.from('student_master').select('*').in('student_id', chunk);
-                if (exErr) throw exErr;
-                return existingRows || [];
-            }), 3);
-            for (const existingRows of existingChunkResults) {
-                for (const ex of existingRows) {
-                    const normId = this.normalizeStudentId(ex.student_id);
-                    if (ex.student_id !== normId) {
-                        legacyIdsToDelete.push(ex.student_id);
-                    } else if (!rawExistingByNormId.has(normId)) {
-                        rawExistingByNormId.set(normId, ex);
-                    }
-                    existingMap.set(normId, this.mergeStudentRecord(existingMap.get(normId), { ...ex, student_id: normId }));
-                }
-            }
+            const { existingMap, rawExistingByNormId, legacyIdsToDelete } = await this.loadExistingStudentsForImport(status, paddedLegacyIds, records);
 
             const mergedRecords = records.map(r => {
                 // Old names in the file become the clean ones here, and the level follows the program.
@@ -1310,6 +1152,201 @@ class StudentsUiMixin {
                     records_inserted: 0,
                     details: { type: 'student_master', error: err.message }
                 });
+            }
+        }
+    }
+
+    async loadExistingStudentsForImport(status, paddedLegacyIds, records) {
+        // Fetch existing student_master rows (both normalized IDs and any 0-padded legacy IDs) so we merge instead of wiping fields
+        status.innerHTML = `<i data-lucide="loader" class="spin"></i> Merging with existing database records...`;
+        const lookupIds = [...new Set([...records.map(r => r.student_id), ...paddedLegacyIds])];
+        const existingMap = new Map();
+        const rawExistingByNormId = new Map();
+        const legacyIdsToDelete = [];
+
+        const lookupChunks = [];
+        for (let i = 0; i < lookupIds.length; i += 250) {
+            lookupChunks.push(lookupIds.slice(i, i + 250));
+        }
+        const existingChunkResults = await runConcurrent(lookupChunks.map(chunk => async () => {
+            const { data: existingRows, error: exErr } = await supabase.from('student_master').select('*').in('student_id', chunk);
+            if (exErr) throw exErr;
+            return existingRows || [];
+        }), 3);
+        for (const existingRows of existingChunkResults) {
+            for (const ex of existingRows) {
+                const normId = this.normalizeStudentId(ex.student_id);
+                if (ex.student_id !== normId) {
+                    legacyIdsToDelete.push(ex.student_id);
+                } else if (!rawExistingByNormId.has(normId)) {
+                    rawExistingByNormId.set(normId, ex);
+                }
+                existingMap.set(normId, this.mergeStudentRecord(existingMap.get(normId), { ...ex, student_id: normId }));
+            }
+        }
+        return { existingMap, rawExistingByNormId, legacyIdsToDelete };
+    }
+
+    async readStudentImportFiles({ files, status, cleanText, cleanPhone, cleanNationalId, recordsMap, paddedLegacyIds }) {
+        for (const file of files) {
+            const data = await file.arrayBuffer();
+            const workbook = XLSX.read(data, { type: 'array' });
+            let parsedAnySheet = false;
+
+            for (const sheetName of workbook.SheetNames) {
+                const sheet = workbook.Sheets[sheetName];
+                const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+                if (!rows || rows.length === 0) continue;
+
+                // Scan the first 10 rows to find the header row containing 'Student ID', 'PEOPLE_ID1', or 'People ID'
+                let headerRowIdx = -1;
+                for (let i = 0; i < Math.min(10, rows.length); i++) {
+                    const rowCells = (rows[i] || []).map(c => c != null ? String(c).trim() : '');
+                    if (rowCells.includes('Student ID') || rowCells.includes('PEOPLE_ID1') || rowCells.includes('People ID')) {
+                        headerRowIdx = i;
+                        break;
+                    }
+                }
+                if (headerRowIdx === -1) continue;
+                parsedAnySheet = true;
+
+                const headers = rows[headerRowIdx];
+                const dataRows = rows.slice(headerRowIdx + 1);
+
+                const headerMap = {};
+                headers.forEach((h, i) => { if (h != null && String(h).trim() !== '') headerMap[String(h).trim()] = i; });
+
+                status.innerHTML = `<i data-lucide="loader" class="spin"></i> Preparing and normalizing student records (${escapeHTML(file.name)})...`;
+
+                let lastRawSid = '';
+                let lastStudentId = '';
+
+                for (const row of dataRows) {
+                    if (!row || row.length === 0) continue;
+
+                    let level = null;
+                    let rawSid, student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, source;
+
+                    if ('PEOPLE_ID1' in headerMap || 'People ID' in headerMap) {
+                        const pidCol = 'PEOPLE_ID1' in headerMap ? 'PEOPLE_ID1' : 'People ID';
+                        const cellSid = row[headerMap[pidCol]] != null ? String(row[headerMap[pidCol]]).trim() : '';
+                        if (cellSid) {
+                            rawSid = cellSid;
+                            student_id = this.normalizeStudentId(rawSid);
+                            lastRawSid = rawSid;
+                            lastStudentId = student_id;
+                        } else {
+                            // Continuation row (e.g. Father / Mother guardian entry for the preceding applicant)
+                            rawSid = lastRawSid;
+                            student_id = lastStudentId;
+                        }
+                        if (rawSid && rawSid !== student_id) paddedLegacyIds.add(rawSid);
+
+                        const first = cleanText(row[headerMap['FIRST_NAME1'] ?? headerMap['First Name']]);
+                        const middle = cleanText(row[headerMap['MIDDLE_NAME1'] ?? headerMap['Middle Name']]);
+                        const last = cleanText(row[headerMap['LAST_NAME1'] ?? headerMap['Last Name']]);
+                        const rawFull = cleanText(row[headerMap['Full name']]);
+                        const combinedParts = [first, middle, last].filter(Boolean).join(' ');
+                        if (rawFull && last && !rawFull.toLowerCase().includes(last.toLowerCase())) {
+                            full_name = `${rawFull} ${last}`.replace(/\s+/g, ' ').trim();
+                        } else {
+                            full_name = combinedParts || rawFull || first || null;
+                        }
+
+                        arabic_name = cleanText(row[headerMap['ARABICNAME'] ?? headerMap['Arabic Name']]);
+                        national_id = cleanNationalId(row[headerMap['GOVERNMENT_ID1'] ?? headerMap['Government Id']], rawSid, student_id)
+                            || cleanNationalId(row[headerMap['PASSPORT_NUMBER1'] ?? headerMap['Passport Number']], rawSid, student_id);
+                        const rawUniEmail = cleanText(row[headerMap['Email1'] ?? headerMap['University Email']]);
+                        const rawPersonalEmail = cleanText(row[headerMap['personalEmail'] ?? headerMap['Personal Email']]);
+                        ({ email, personal_email } = classifyStudentEmails(rawUniEmail, rawPersonalEmail));
+                        mobile = cleanPhone(row[headerMap['PhoneNumber1'] ?? headerMap['Phone Number']]);
+                        const rel = cleanText(row[headerMap['Guardian_Relation'] ?? headerMap['Parent Relation']]);
+                        const rawGName = cleanText(row[headerMap['Guardian_NAME'] ?? headerMap['Parent Name']]);
+                        const rawGMob = cleanPhone(row[headerMap['Guardian_Mobile'] ?? headerMap['Parent Mobile']]);
+
+                        // Prioritize Father / Mother guardian info over 'Other' (which often just repeats the student's own name with no mobile)
+                        const existingRec = student_id ? recordsMap.get(student_id) : null;
+                        const isPrimaryParent = rel && /^(father|mother)$/i.test(rel);
+                        if (existingRec && existingRec.guardian_mobile && !rawGMob) {
+                            guardian_name = existingRec.guardian_name;
+                            guardian_mobile = existingRec.guardian_mobile;
+                        } else if (existingRec && existingRec.guardian_name && !isPrimaryParent && existingRec._isPrimaryParent) {
+                            guardian_name = existingRec.guardian_name;
+                            guardian_mobile = existingRec.guardian_mobile || rawGMob;
+                        } else {
+                            guardian_name = rawGName;
+                            guardian_mobile = rawGMob;
+                        }
+
+                        const progParts = [
+                            cleanText(row[headerMap['PROGRAM1'] ?? headerMap['Program']]),
+                            cleanText(row[headerMap['DEGREE1'] ?? headerMap['Degree']]),
+                            cleanText(row[headerMap['CURRICULUM1'] ?? headerMap['Curriculum']])
+                        ].filter(Boolean);
+                        program = [...new Set(progParts)].join(' / ') || null;
+                        college = cleanText(row[headerMap['University1'] ?? headerMap['University']]) || programCollege(program);
+                        source = 'ApplicantReport';
+
+                        if (student_id) {
+                            const incoming = {
+                                student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source
+                            };
+                            const merged = this.mergeStudentRecord(existingRec, incoming);
+                            if (isPrimaryParent && (rawGName || rawGMob)) merged._isPrimaryParent = true;
+                            else if (existingRec?._isPrimaryParent) merged._isPrimaryParent = true;
+                            recordsMap.set(student_id, merged);
+                        }
+                        continue;
+                    } else if ('Student ID' in headerMap && 'Full Name' in headerMap) {
+                        // Exported / Master Combined format (has student_master columns)
+                        rawSid = String(row[headerMap['Student ID']] || '').trim();
+                        student_id = this.normalizeStudentId(rawSid);
+                        if (rawSid && rawSid !== student_id) paddedLegacyIds.add(rawSid);
+
+                        full_name = cleanText(row[headerMap['Full Name']]);
+                        arabic_name = cleanText(row[headerMap['Arabic Name']]);
+                        national_id = cleanNationalId(row[headerMap['National ID']], rawSid, student_id);
+                        const rawUniEmail = cleanText(row[headerMap['NU Email'] ?? headerMap['University Email'] ?? headerMap['Email']]);
+                        const rawPersonalEmail = cleanText(row[headerMap['Personal Email'] ?? headerMap['Secondary Email'] ?? headerMap['personalEmail']]);
+                        ({ email, personal_email } = classifyStudentEmails(rawUniEmail, rawPersonalEmail));
+                        mobile = cleanPhone(row[headerMap['Mobile']]);
+                        guardian_name = cleanText(row[headerMap['Guardian Name']]);
+                        guardian_mobile = cleanPhone(row[headerMap['Guardian Mobile']]);
+                        college = cleanText(row[headerMap['College']]);
+                        program = cleanText(row[headerMap['Program']]);
+                        level = normalizeLevel(row[headerMap['Level']]);
+                        source = cleanText(row[headerMap['Source']]) || 'Merged';
+                    } else if ('Student ID' in headerMap) {
+                        rawSid = String(row[headerMap['Student ID']] || '').trim();
+                        student_id = this.normalizeStudentId(rawSid);
+                        if (rawSid && rawSid !== student_id) paddedLegacyIds.add(rawSid);
+
+                        full_name = cleanText(row[headerMap['Student Name']]);
+                        arabic_name = null;
+                        national_id = cleanNationalId(row[headerMap['National ID']], rawSid, student_id);
+                        const rawEmail = cleanText(row[headerMap['Email'] ?? headerMap['University Email']]);
+                        const rawPersonalEmail = cleanText(row[headerMap['Personal Email'] ?? headerMap['personalEmail']]);
+                        ({ email, personal_email } = classifyStudentEmails(rawEmail, rawPersonalEmail));
+                        mobile = cleanPhone(row[headerMap['Mobile Phone Number']]) || cleanPhone(row[headerMap['Home Phone Number']]);
+                        guardian_name = null;
+                        guardian_mobile = null;
+                        college = cleanText(row[headerMap['College']]);
+                        program = cleanText(row[headerMap['Program']]);
+                        level = normalizeLevel(row[headerMap['Level']]);
+                        source = 'StudentDetails';
+                    }
+
+                    if (student_id) {
+                        const incoming = {
+                            student_id, full_name, arabic_name, national_id, email, personal_email, mobile, guardian_name, guardian_mobile, college, program, level, source
+                        };
+                        recordsMap.set(student_id, this.mergeStudentRecord(recordsMap.get(student_id), incoming));
+                    }
+                }
+            }
+
+            if (!parsedAnySheet) {
+                throw new Error(`Unrecognized Excel format in "${file.name}". Expected 'Student ID', 'People ID', or 'PEOPLE_ID1' column.`);
             }
         }
     }
@@ -1855,131 +1892,181 @@ class StudentsUiMixin {
             document.getElementById('student-summary-body').innerHTML = '';
             document.getElementById('student-ledger-body').innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 1.5rem; color: var(--text-muted);">Loading payment history...</td></tr>';
 
-            const normSid = this.normalizeStudentId(sid);
-            const paddedErpSid = /^\d+$/.test(normSid) && normSid.length < 9 ? normSid.padStart(9, '0') : null;
-            const sidVariants = Array.from(new Set([
-                String(sid).trim(),
-                normSid,
-                paddedErpSid
-            ].filter(Boolean)));
+            const { paddedErpSid, sidVariants, st, txs } = await this.loadStudentProfileData(sid);
 
-            const profileTxCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, fawry_fees, net_amount, total_amount, check_column, mapping, second_mapping, bank, merchant_name, id_status, is_settled, settlement_batch, erp_batch_number';
+            this.renderStudentProfileHeader({ sid, paddedErpSid, st, txs });
 
-            // Fetch student profile record (from cache or DB) + Fawry transactions + Foreign transactions in parallel
-            const cachedSt = (this.allStudentsData || []).find(s => sidVariants.includes(String(s.student_id)));
-            const foreignPromise = (async () => {
+            if (!txs || txs.length === 0) {
+                document.getElementById('student-ledger-body').innerHTML = `
+                    <tr>
+                        <td colspan="7" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-muted);">
+                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.45rem;">
+                                <i data-lucide="inbox" style="width: 32px; height: 32px; opacity: 0.45;"></i>
+                                <div style="font-weight: 600; color: var(--text-secondary);">No payments recorded for Student ID ${escapeHTML(sid)}</div>
+                                <div style="font-size: 0.8rem;">Payments matching ${escapeHTML(sidVariants.join(' or '))} will appear here automatically.</div>
+                            </div>
+                        </td>
+                    </tr>`;
+                document.getElementById('student-summary-body').innerHTML = `
+                    <tr>
+                        <td colspan="3" style="text-align: center; padding: 2rem 1rem; color: var(--text-muted); font-size: 0.85rem;">
+                            No payment categories yet
+                        </td>
+                    </tr>`;
+                if (window.lucide) lucide.createIcons({ root: document.getElementById('student-ledger-body') });
+                return;
+            }
+
+            this.renderStudentLedger(txs);
+
+            this.renderStudentCategorySummary(txs);
+
+        } catch (err) {
+            Toast.show('Error loading profile: ' + err.message, 'error');
+            document.getElementById('inline-student-profile')?.classList.add('hidden');
+            document.getElementById('student-directory-view')?.classList.remove('hidden');
+        }
+    }
+
+    renderStudentCategorySummary(txs) {
+        // Calculate Summary Grouped by Mapping (sorted highest amount first)
+        const summary = {};
+        let total = 0;
+        txs.forEach(t => {
+            const mapKey = t.mapping || 'Unmapped';
+            const amt = parseFloat(t.item_price || 0) || 0;
+            if (!summary[mapKey]) summary[mapKey] = { count: 0, amount: 0 };
+            summary[mapKey].count += 1;
+            summary[mapKey].amount += amt;
+            total += amt;
+        });
+
+        const sortedCategories = Object.keys(summary).sort((a, b) => summary[b].amount - summary[a].amount);
+        const summaryHtml = sortedCategories.map(k => {
+            const pct = total > 0 ? Math.min(100, Math.round((summary[k].amount / total) * 100)) : 0;
+            return `
+                <tr>
+                    <td>
+                        <div style="font-weight: 600; color: var(--text-main);">${escapeHTML(k)}</div>
+                        <div style="width: 100%; height: 4px; background: rgba(255,255,255,0.06); border-radius: 999px; margin-top: 4px; overflow: hidden;">
+                            <div style="width: ${pct}%; height: 100%; background: var(--primary); border-radius: 999px;"></div>
+                        </div>
+                    </td>
+                    <td style="text-align: center; font-weight: 600;">${summary[k].count}</td>
+                    <td style="text-align: right; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">
+                        ${formatMoney(summary[k].amount)}
+                        <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 400;">${pct}%</div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+            
+        document.getElementById('student-summary-body').innerHTML = summaryHtml + `
+                <tr style="background-color: var(--bg-secondary);">
+                    <td><strong>Grand Total</strong></td>
+                    <td style="text-align: center;"><strong>${txs.length}</strong></td>
+                    <td style="text-align: right; font-size: 1rem; font-weight: 800; color: #10b981; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">${formatMoney(total)} EGP</td>
+                </tr>
+            `;
+    }
+
+    renderStudentLedger(txs) {
+        const ledgerBody = document.getElementById('student-ledger-body');
+        ledgerBody.innerHTML = txs.map((t, idx) => {
+            const bankName = t.bank || t.bank_Style || '-';
+            const refNum = t.reference_number || '-';
+            return `
+                <tr>
+                    <td style="white-space: nowrap; font-family: monospace; font-size: 0.83rem;">${escapeHTML(toDateOnly(t.payment_date) || '-')}</td>
+                    <td style="white-space: nowrap;">
+                        <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                            <a href="#" class="student-ledger-ref-link" data-idx="${idx}" style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">
+                                ${escapeHTML(refNum)}
+                            </a>
+                            ${t.reference_number ? `
+                            <button type="button" class="btn-icon student-ledger-copy-ref" data-ref="${escapeHTML(t.reference_number)}" title="Copy Reference Number" style="padding: 2px; width: 20px; height: 20px; opacity: 0.65;">
+                                <i data-lucide="copy" style="width: 11px; height: 11px;"></i>
+                            </button>` : ''}
+                            ${t._isArchived ? `<span class="badge" style="background: rgba(148, 163, 184, 0.16); color: var(--text-muted); font-size: 0.68rem;">Archived</span>` : ''}
+                        </div>
+                    </td>
+                    <td style="max-width: 240px; white-space: normal; font-size: 0.84rem;">${escapeHTML(t.item_name || '-')}</td>
+                    <td><span class="badge" style="background: rgba(56, 189, 248, 0.12); color: var(--primary); font-size: 0.74rem;">${escapeHTML(t.mapping || 'Unmapped')}</span></td>
+                    <td style="font-size: 0.82rem; color: var(--text-secondary);">${escapeHTML(t.second_mapping || '-')}</td>
+                    <td style="font-size: 0.82rem;">${escapeHTML(bankName)}</td>
+                    <td style="text-align: right; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">${isSameDaySettlementBank(t) ? `USD ${formatMoney(t.raw_usd ?? t.amount ?? 0)} <span style="font-size: 0.72rem; color: ${t.fx_missing ? 'var(--danger)' : 'var(--text-muted)'};">${t.fx_missing ? '(no FX rate synced — not in EGP total)' : `(≈ EGP ${formatMoney(t.item_price || 0)})`}</span>` : formatMoney(t.item_price || 0)}</td>
+                </tr>
+            `;
+        }).join('');
+
+        ledgerBody.querySelectorAll('.student-ledger-ref-link').forEach(link => {
+            link.addEventListener('click', (e) => {
+                e.preventDefault();
+                const idx = parseInt(link.getAttribute('data-idx'), 10);
+                const tx = this.currentProfileTransactions[idx];
+                if (tx && typeof this.openTransactionDetailsModal === 'function') {
+                    this.openTransactionDetailsModal(tx);
+                }
+            });
+        });
+
+        ledgerBody.querySelectorAll('.student-ledger-copy-ref').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                const ref = btn.getAttribute('data-ref');
+                if (!ref) return;
                 try {
-                    const fxClient = supabase.from('foreign_transactions');
-                    if (fxClient && typeof fxClient.select === 'function') {
-                        const res = await fxClient.select('*').in('student_id', sidVariants);
-                        if (!res?.error && Array.isArray(res?.data)) return res.data;
-                    }
-                } catch (_e) { /* offline / unmigrated fallback */ }
-                return [];
-            })();
-            const archivedPromise = (async () => {
-                try {
-                    const archClient = supabase.from('transactions_archive');
-                    if (archClient && typeof archClient.select === 'function') {
-                        return await fetchAll('transactions_archive', profileTxCols, q => q.in('student_id', sidVariants), 'id');
-                    }
-                } catch (_e) { /* unmigrated fallback */ }
-                return [];
-            })();
-            // Always read the student's row fresh: Finance A/R edits the same
-            // student_master row, and the directory cache may be older.
-            const [freshSt, fetchedTxs, fetchedArchived, fetchedForeign] = await Promise.all([
-                supabase.from('student_master').select('*').in('student_id', sidVariants).limit(1)
-                    .then(res => (!res?.error && res?.data && res.data[0]) || null)
-                    .catch(() => null),
-                fetchAll('transactions', profileTxCols, q => q.in('student_id', sidVariants), 'id'),
-                archivedPromise,
-                foreignPromise
-            ]);
-
-            const st = freshSt || cachedSt || null;
-            if (freshSt) this.rememberStudentMasterRow(freshSt);
-            const activeIds = new Set((fetchedTxs || []).map(r => r?.id).filter(v => v !== null && v !== undefined));
-            const archivedTxs = (fetchedArchived || [])
-                .filter(r => r && (r.id === null || r.id === undefined || !activeIds.has(r.id)))
-                .map(r => ({ ...r, _isArchived: true }));
-
-            // Merge cloud & local Foreign Transactions matching this Student ID
-            const fxByRef = new Map();
-            (this.foreignTransactions || [])
-                .map((r, i) => this.normalizeForeignTransactionRow(r, i))
-                .filter(r => sidVariants.includes(String(r.student_id || '').trim()))
-                .forEach(r => fxByRef.set(r.reference_number, r));
-            (fetchedForeign || [])
-                .map((r, i) => this.normalizeForeignTransactionRow(r, i))
-                .filter(r => sidVariants.includes(String(r.student_id || '').trim()))
-                .forEach(r => fxByRef.set(r.reference_number, r));
-            const studentForeignTxs = [...fxByRef.values()].map(r => {
-                const pDate = toDateOnly(r.value_date || r.payment_date || r.transaction_date);
-                const usdAmt = Number(r.amount ?? r.item_price) || 0;
-                const fx = convertUsdToEgp(usdAmt, pDate, this.fxStore);
-                return {
-                    ...r,
-                    payment_date: pDate,
-                    item_name: r.description || r.item_name || 'Cash Deposit',
-                    // No synced USD→EGP rate: do NOT count the USD figure as EGP in the totals.
-                    item_price: fx.rate > 0 ? fx.egpAmount : 0,
-                    fx_missing: !(fx.rate > 0),
-                    raw_usd: usdAmt,
-                    currency: r.currency || 'USD',
-                    is_settled: true
-                };
+                    await navigator.clipboard.writeText(ref);
+                    Toast.show(`Reference "${ref}" copied!`, 'success');
+                } catch (_err) {
+                    Toast.show('Failed to copy reference', 'error');
+                }
             });
+        });
+        if (window.lucide) lucide.createIcons({ root: ledgerBody });
+    }
 
-            this.currentProfileStudent = st;
-            const txs = [...(fetchedTxs || []), ...archivedTxs, ...studentForeignTxs].sort((a, b) => {
-                const da = toDateOnly(a.payment_date) || '';
-                const db = toDateOnly(b.payment_date) || '';
-                if (da !== db) return db.localeCompare(da);
-                return (b.id || 0) - (a.id || 0);
-            });
-            this.currentProfileTransactions = txs;
+    renderStudentProfileHeader({ sid, paddedErpSid, st, txs }) {
+        let totalPaid = 0;
+        txs.forEach(t => {
+            totalPaid += parseFloat(t.item_price || 0) || 0;
+        });
+        const latestDate = txs.length > 0 ? (toDateOnly(txs[0].payment_date) || '-') : 'No payments';
 
-            let totalPaid = 0;
-            txs.forEach(t => {
-                totalPaid += parseFloat(t.item_price || 0) || 0;
-            });
-            const latestDate = txs.length > 0 ? (toDateOnly(txs[0].payment_date) || '-') : 'No payments';
+        const headerEl = document.getElementById('student-profile-header');
+        if (headerEl) {
+            const name = st?.full_name || 'Student Record';
+            const arabicName = st?.arabic_name || '';
+            const college = st?.college || '';
+            const program = recognizeProgram(st?.program).program || '';
+            const levelName = { UG: 'UG — Undergraduate', PG: 'PG — Postgraduate' }[st ? getStudentProgramLevel(st) : this.getStudentLevelBySid(sid)] || '-';
+            const { nuEmail: email, personalEmail } = getStudentDisplayEmails(st);
+            const mobile = st?.mobile || '';
+            const natId = st?.national_id || '';
+            const guardianName = st?.guardian_name || '';
+            const guardianMobile = st?.guardian_mobile || '';
+            const src = st?.source || 'Master';
 
-            const headerEl = document.getElementById('student-profile-header');
-            if (headerEl) {
-                const name = st?.full_name || 'Student Record';
-                const arabicName = st?.arabic_name || '';
-                const college = st?.college || '';
-                const program = recognizeProgram(st?.program).program || '';
-                const levelName = { UG: 'UG — Undergraduate', PG: 'PG — Postgraduate' }[st ? getStudentProgramLevel(st) : this.getStudentLevelBySid(sid)] || '-';
-                const { nuEmail: email, personalEmail } = getStudentDisplayEmails(st);
-                const mobile = st?.mobile || '';
-                const natId = st?.national_id || '';
-                const guardianName = st?.guardian_name || '';
-                const guardianMobile = st?.guardian_mobile || '';
-                const src = st?.source || 'Master';
+            const initials = name
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map(w => w[0].toUpperCase())
+                .join('') || 'ST';
 
-                const initials = name
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map(w => w[0].toUpperCase())
-                    .join('') || 'ST';
-
-                const renderCopyableField = (val, label) => {
-                    if (!val || val === '-') {
-                        return `<span style="color: var(--text-muted); font-style: italic; font-size: 0.82rem;">Not provided</span>`;
-                    }
-                    return `
+            const renderCopyableField = (val, label) => {
+                if (!val || val === '-') {
+                    return `<span style="color: var(--text-muted); font-style: italic; font-size: 0.82rem;">Not provided</span>`;
+                }
+                return `
                         <button type="button" class="student-copy-chip" data-profile-copy="${escapeHTML(val)}" data-profile-copy-label="${escapeHTML(label)}" title="Click to copy ${escapeHTML(label)}">
                             <span style="font-weight: 600;">${escapeHTML(val)}</span>
                             <i data-lucide="copy" style="width: 12px; height: 12px; opacity: 0.75;"></i>
                         </button>
                     `;
-                };
+            };
 
-                headerEl.innerHTML = `
+            headerEl.innerHTML = `
                     <div class="student-dossier-banner">
                         <div class="student-identity-main">
                             <div class="student-avatar-monogram">${escapeHTML(initials)}</div>
@@ -2098,169 +2185,140 @@ class StudentsUiMixin {
                     <div id="student-ar-360-banner" class="student-ar-360-slot"></div>
                 `;
 
-                // Wire up all copyable chips & main Student ID pill inside the dossier header
-                headerEl.querySelectorAll('[data-profile-copy]').forEach(btn => {
-                    btn.addEventListener('click', async () => {
-                        const val = btn.getAttribute('data-profile-copy');
-                        const label = btn.getAttribute('data-profile-copy-label') || 'Value';
-                        if (!val) return;
-                        try {
-                            await navigator.clipboard.writeText(val);
-                            Toast.show(`${label} "${val}" copied to clipboard!`, 'success');
-                            if (btn.id === 'btn-copy-profile-sid') {
-                                btn.classList.add('copied');
-                                const actionEl = document.getElementById('btn-copy-profile-sid-label');
-                                if (actionEl) actionEl.innerHTML = '✓ Copied!';
-                                setTimeout(() => {
-                                    btn.classList.remove('copied');
-                                    if (actionEl) {
-                                        actionEl.innerHTML = '<i data-lucide="copy" style="width: 13px; height: 13px;"></i> Copy ID';
-                                        if (window.lucide) lucide.createIcons({ root: actionEl });
-                                    }
-                                }, 1600);
-                            }
-                        } catch (_err) {
-                            Toast.show(`Failed to copy ${label}`, 'error');
-                        }
-                    });
-                });
+            this.bindStudentProfileHeader(sid, headerEl);
 
-                // Wire up "View in Transactions" shortcut
-                document.getElementById('btn-profile-view-in-tx')?.addEventListener('click', () => {
-                    const txNav = document.querySelector('.nav-link[data-tab="transactions"]');
-                    const searchEl = document.getElementById('search-input');
-                    if (searchEl) searchEl.value = String(sid).trim();
-                    if (txNav) txNav.click();
-                    this.currentPage = 1;
-                    this.renderFilterChips('transactions');
-                    this.loadTransactions();
-                });
+            if (window.lucide) lucide.createIcons({ root: headerEl });
 
-                if (window.lucide) lucide.createIcons({ root: headerEl });
-
-                this.mountStudentAr360('student-ar-360-banner', sid);
-            }
-
-            if (!txs || txs.length === 0) {
-                document.getElementById('student-ledger-body').innerHTML = `
-                    <tr>
-                        <td colspan="7" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-muted);">
-                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.45rem;">
-                                <i data-lucide="inbox" style="width: 32px; height: 32px; opacity: 0.45;"></i>
-                                <div style="font-weight: 600; color: var(--text-secondary);">No payments recorded for Student ID ${escapeHTML(sid)}</div>
-                                <div style="font-size: 0.8rem;">Payments matching ${escapeHTML(sidVariants.join(' or '))} will appear here automatically.</div>
-                            </div>
-                        </td>
-                    </tr>`;
-                document.getElementById('student-summary-body').innerHTML = `
-                    <tr>
-                        <td colspan="3" style="text-align: center; padding: 2rem 1rem; color: var(--text-muted); font-size: 0.85rem;">
-                            No payment categories yet
-                        </td>
-                    </tr>`;
-                if (window.lucide) lucide.createIcons({ root: document.getElementById('student-ledger-body') });
-                return;
-            }
-
-            const ledgerBody = document.getElementById('student-ledger-body');
-            ledgerBody.innerHTML = txs.map((t, idx) => {
-                const bankName = t.bank || t.bank_Style || '-';
-                const refNum = t.reference_number || '-';
-                return `
-                <tr>
-                    <td style="white-space: nowrap; font-family: monospace; font-size: 0.83rem;">${escapeHTML(toDateOnly(t.payment_date) || '-')}</td>
-                    <td style="white-space: nowrap;">
-                        <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
-                            <a href="#" class="student-ledger-ref-link" data-idx="${idx}" style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">
-                                ${escapeHTML(refNum)}
-                            </a>
-                            ${t.reference_number ? `
-                            <button type="button" class="btn-icon student-ledger-copy-ref" data-ref="${escapeHTML(t.reference_number)}" title="Copy Reference Number" style="padding: 2px; width: 20px; height: 20px; opacity: 0.65;">
-                                <i data-lucide="copy" style="width: 11px; height: 11px;"></i>
-                            </button>` : ''}
-                            ${t._isArchived ? `<span class="badge" style="background: rgba(148, 163, 184, 0.16); color: var(--text-muted); font-size: 0.68rem;">Archived</span>` : ''}
-                        </div>
-                    </td>
-                    <td style="max-width: 240px; white-space: normal; font-size: 0.84rem;">${escapeHTML(t.item_name || '-')}</td>
-                    <td><span class="badge" style="background: rgba(56, 189, 248, 0.12); color: var(--primary); font-size: 0.74rem;">${escapeHTML(t.mapping || 'Unmapped')}</span></td>
-                    <td style="font-size: 0.82rem; color: var(--text-secondary);">${escapeHTML(t.second_mapping || '-')}</td>
-                    <td style="font-size: 0.82rem;">${escapeHTML(bankName)}</td>
-                    <td style="text-align: right; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">${isSameDaySettlementBank(t) ? `USD ${formatMoney(t.raw_usd ?? t.amount ?? 0)} <span style="font-size: 0.72rem; color: ${t.fx_missing ? 'var(--danger)' : 'var(--text-muted)'};">${t.fx_missing ? '(no FX rate synced — not in EGP total)' : `(≈ EGP ${formatMoney(t.item_price || 0)})`}</span>` : formatMoney(t.item_price || 0)}</td>
-                </tr>
-            `;
-            }).join('');
-
-            ledgerBody.querySelectorAll('.student-ledger-ref-link').forEach(link => {
-                link.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    const idx = parseInt(link.getAttribute('data-idx'), 10);
-                    const tx = this.currentProfileTransactions[idx];
-                    if (tx && typeof this.openTransactionDetailsModal === 'function') {
-                        this.openTransactionDetailsModal(tx);
-                    }
-                });
-            });
-
-            ledgerBody.querySelectorAll('.student-ledger-copy-ref').forEach(btn => {
-                btn.addEventListener('click', async (e) => {
-                    e.stopPropagation();
-                    const ref = btn.getAttribute('data-ref');
-                    if (!ref) return;
-                    try {
-                        await navigator.clipboard.writeText(ref);
-                        Toast.show(`Reference "${ref}" copied!`, 'success');
-                    } catch (_err) {
-                        Toast.show('Failed to copy reference', 'error');
-                    }
-                });
-            });
-            if (window.lucide) lucide.createIcons({ root: ledgerBody });
-
-            // Calculate Summary Grouped by Mapping (sorted highest amount first)
-            const summary = {};
-            let total = 0;
-            txs.forEach(t => {
-                const mapKey = t.mapping || 'Unmapped';
-                const amt = parseFloat(t.item_price || 0) || 0;
-                if (!summary[mapKey]) summary[mapKey] = { count: 0, amount: 0 };
-                summary[mapKey].count += 1;
-                summary[mapKey].amount += amt;
-                total += amt;
-            });
-
-            const sortedCategories = Object.keys(summary).sort((a, b) => summary[b].amount - summary[a].amount);
-            const summaryHtml = sortedCategories.map(k => {
-                const pct = total > 0 ? Math.min(100, Math.round((summary[k].amount / total) * 100)) : 0;
-                return `
-                <tr>
-                    <td>
-                        <div style="font-weight: 600; color: var(--text-main);">${escapeHTML(k)}</div>
-                        <div style="width: 100%; height: 4px; background: rgba(255,255,255,0.06); border-radius: 999px; margin-top: 4px; overflow: hidden;">
-                            <div style="width: ${pct}%; height: 100%; background: var(--primary); border-radius: 999px;"></div>
-                        </div>
-                    </td>
-                    <td style="text-align: center; font-weight: 600;">${summary[k].count}</td>
-                    <td style="text-align: right; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">
-                        ${formatMoney(summary[k].amount)}
-                        <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 400;">${pct}%</div>
-                    </td>
-                </tr>
-            `;
-            }).join('');
-            
-            document.getElementById('student-summary-body').innerHTML = summaryHtml + `
-                <tr style="background-color: var(--bg-secondary);">
-                    <td><strong>Grand Total</strong></td>
-                    <td style="text-align: center;"><strong>${txs.length}</strong></td>
-                    <td style="text-align: right; font-size: 1rem; font-weight: 800; color: #10b981; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">${formatMoney(total)} EGP</td>
-                </tr>
-            `;
-
-        } catch (err) {
-            Toast.show('Error loading profile: ' + err.message, 'error');
-            document.getElementById('inline-student-profile')?.classList.add('hidden');
-            document.getElementById('student-directory-view')?.classList.remove('hidden');
+            this.mountStudentAr360('student-ar-360-banner', sid);
         }
+    }
+
+    bindStudentProfileHeader(sid, headerEl) {
+        // Wire up all copyable chips & main Student ID pill inside the dossier header
+        headerEl.querySelectorAll('[data-profile-copy]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const val = btn.getAttribute('data-profile-copy');
+                const label = btn.getAttribute('data-profile-copy-label') || 'Value';
+                if (!val) return;
+                try {
+                    await navigator.clipboard.writeText(val);
+                    Toast.show(`${label} "${val}" copied to clipboard!`, 'success');
+                    if (btn.id === 'btn-copy-profile-sid') {
+                        btn.classList.add('copied');
+                        const actionEl = document.getElementById('btn-copy-profile-sid-label');
+                        if (actionEl) actionEl.innerHTML = '✓ Copied!';
+                        setTimeout(() => {
+                            btn.classList.remove('copied');
+                            if (actionEl) {
+                                actionEl.innerHTML = '<i data-lucide="copy" style="width: 13px; height: 13px;"></i> Copy ID';
+                                if (window.lucide) lucide.createIcons({ root: actionEl });
+                            }
+                        }, 1600);
+                    }
+                } catch (_err) {
+                    Toast.show(`Failed to copy ${label}`, 'error');
+                }
+            });
+        });
+
+        // Wire up "View in Transactions" shortcut
+        document.getElementById('btn-profile-view-in-tx')?.addEventListener('click', () => {
+            const txNav = document.querySelector('.nav-link[data-tab="transactions"]');
+            const searchEl = document.getElementById('search-input');
+            if (searchEl) searchEl.value = String(sid).trim();
+            if (txNav) txNav.click();
+            this.currentPage = 1;
+            this.renderFilterChips('transactions');
+            this.loadTransactions();
+        });
+    }
+
+    async loadStudentProfileData(sid) {
+        const normSid = this.normalizeStudentId(sid);
+        const paddedErpSid = /^\d+$/.test(normSid) && normSid.length < 9 ? normSid.padStart(9, '0') : null;
+        const sidVariants = Array.from(new Set([
+            String(sid).trim(),
+            normSid,
+            paddedErpSid
+        ].filter(Boolean)));
+
+        const profileTxCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, fawry_fees, net_amount, total_amount, check_column, mapping, second_mapping, bank, merchant_name, id_status, is_settled, settlement_batch, erp_batch_number';
+
+        // Fetch student profile record (from cache or DB) + Fawry transactions + Foreign transactions in parallel
+        const cachedSt = (this.allStudentsData || []).find(s => sidVariants.includes(String(s.student_id)));
+        const foreignPromise = (async () => {
+            try {
+                const fxClient = supabase.from('foreign_transactions');
+                if (fxClient && typeof fxClient.select === 'function') {
+                    const res = await fxClient.select('*').in('student_id', sidVariants);
+                    if (!res?.error && Array.isArray(res?.data)) return res.data;
+                }
+            } catch (_e) { /* offline / unmigrated fallback */ }
+            return [];
+        })();
+        const archivedPromise = (async () => {
+            try {
+                const archClient = supabase.from('transactions_archive');
+                if (archClient && typeof archClient.select === 'function') {
+                    return await fetchAll('transactions_archive', profileTxCols, q => q.in('student_id', sidVariants), 'id');
+                }
+            } catch (_e) { /* unmigrated fallback */ }
+            return [];
+        })();
+        // Always read the student's row fresh: Finance A/R edits the same
+        // student_master row, and the directory cache may be older.
+        const [freshSt, fetchedTxs, fetchedArchived, fetchedForeign] = await Promise.all([
+            supabase.from('student_master').select('*').in('student_id', sidVariants).limit(1)
+                .then(res => (!res?.error && res?.data && res.data[0]) || null)
+                .catch(() => null),
+            fetchAll('transactions', profileTxCols, q => q.in('student_id', sidVariants), 'id'),
+            archivedPromise,
+            foreignPromise
+        ]);
+
+        const st = freshSt || cachedSt || null;
+        if (freshSt) this.rememberStudentMasterRow(freshSt);
+        const activeIds = new Set((fetchedTxs || []).map(r => r?.id).filter(v => v !== null && v !== undefined));
+        const archivedTxs = (fetchedArchived || [])
+            .filter(r => r && (r.id === null || r.id === undefined || !activeIds.has(r.id)))
+            .map(r => ({ ...r, _isArchived: true }));
+
+        // Merge cloud & local Foreign Transactions matching this Student ID
+        const fxByRef = new Map();
+        (this.foreignTransactions || [])
+            .map((r, i) => this.normalizeForeignTransactionRow(r, i))
+            .filter(r => sidVariants.includes(String(r.student_id || '').trim()))
+            .forEach(r => fxByRef.set(r.reference_number, r));
+        (fetchedForeign || [])
+            .map((r, i) => this.normalizeForeignTransactionRow(r, i))
+            .filter(r => sidVariants.includes(String(r.student_id || '').trim()))
+            .forEach(r => fxByRef.set(r.reference_number, r));
+        const studentForeignTxs = [...fxByRef.values()].map(r => {
+            const pDate = toDateOnly(r.value_date || r.payment_date || r.transaction_date);
+            const usdAmt = Number(r.amount ?? r.item_price) || 0;
+            const fx = convertUsdToEgp(usdAmt, pDate, this.fxStore);
+            return {
+                ...r,
+                payment_date: pDate,
+                item_name: r.description || r.item_name || 'Cash Deposit',
+                // No synced USD→EGP rate: do NOT count the USD figure as EGP in the totals.
+                item_price: fx.rate > 0 ? fx.egpAmount : 0,
+                fx_missing: !(fx.rate > 0),
+                raw_usd: usdAmt,
+                currency: r.currency || 'USD',
+                is_settled: true
+            };
+        });
+
+        this.currentProfileStudent = st;
+        const txs = [...(fetchedTxs || []), ...archivedTxs, ...studentForeignTxs].sort((a, b) => {
+            const da = toDateOnly(a.payment_date) || '';
+            const db = toDateOnly(b.payment_date) || '';
+            if (da !== db) return db.localeCompare(da);
+            return (b.id || 0) - (a.id || 0);
+        });
+        this.currentProfileTransactions = txs;
+        return { paddedErpSid, sidVariants, st, txs };
     }
 
     exportStudentStatement() {

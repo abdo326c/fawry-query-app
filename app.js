@@ -250,64 +250,7 @@ class App {
             }
         } catch (_resetErr) { /* ignore URL parse issues */ }
 
-        // Exchange incoming SSO handoff ticket from Finance A/R if present in URL hash
-        let ssoSession = null;
-        try {
-            const rawHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
-            if (!isPasswordReset && rawHash.includes('sso=')) {
-                const clean = rawHash.replace(/^#/, '');
-                const qIdx = clean.indexOf('?');
-                let ticket = null;
-                let rebuiltHash = '';
-                if (qIdx !== -1) {
-                    const tab = clean.slice(0, qIdx);
-                    const params = new URLSearchParams(clean.slice(qIdx + 1));
-                    ticket = params.get('sso');
-                    params.delete('sso');
-                    const rem = params.toString();
-                    rebuiltHash = `#${tab}${rem ? `?${rem}` : ''}`;
-                } else {
-                    const params = new URLSearchParams(clean);
-                    ticket = params.get('sso');
-                    params.delete('sso');
-                    const rem = params.toString();
-                    rebuiltHash = rem ? `#${rem}` : '';
-                }
-                if (window.history?.replaceState) {
-                    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${rebuiltHash}`);
-                }
-                if (ticket) {
-                    // A handoff link must not silently replace someone else's session (a link sent
-                    // by another person would sign this browser in as them): ask first.
-                    let proceed = true;
-                    const current = (await supabase.auth.getSession())?.data?.session || null;
-                    const currentEmail = String(current?.user?.email || '').trim().toLowerCase();
-                    if (currentEmail) {
-                        const peek = await supabase.auth.peekSsoTicket(ticket);
-                        const ticketEmail = String(peek.data?.email || '').trim().toLowerCase();
-                        if (!ticketEmail) {
-                            proceed = false;
-                            ssoSession = current;
-                        } else if (ticketEmail !== currentEmail) {
-                            proceed = await window.customConfirm(
-                                `You are signed in as ${currentEmail}. This link signs you in as ${ticketEmail} instead. Switch accounts?`,
-                                'Switch account',
-                                `Stay as ${currentEmail}`
-                            );
-                            if (!proceed) ssoSession = current;
-                        }
-                    }
-                    if (proceed) {
-                        const exch = await supabase.auth.exchangeSsoTicket(ticket);
-                        if (!exch.error && exch.data?.session) {
-                            ssoSession = exch.data.session;
-                        } else if (exch.error) {
-                            Toast.show(exch.error.message || 'Single sign-on handoff expired. Please sign in.', 'warning');
-                        }
-                    }
-                }
-            }
-        } catch (_ssoErr) { /* fall through to normal getSession */ }
+        const ssoSession = await this.resolveIncomingSso(isPasswordReset);
 
         // Handle Session State (a reset link shows the reset form, whoever is signed in here)
         const session = isPasswordReset
@@ -386,6 +329,84 @@ class App {
             }
         });
 
+        this.initPasswordRecovery();
+
+        // Logout
+        document.getElementById('btn-logout').addEventListener('click', async () => {
+            document.getElementById('change-password-popover')?.classList.add('hidden');
+            this.exportTemplates = [];
+            this.exportTemplateDefaults = {};
+            this._exportTemplatesLoaded = false;
+            this.updateExportButtonHints();
+            await supabase.auth.signOut();
+            Toast.show('Signed out', 'info');
+        });
+
+        // Seamless SSO Switch to Finance A/R
+        document.getElementById('btn-switch-to-ar')?.addEventListener('click', () => {
+            this.switchToArApp('/dashboard');
+        });
+
+        this.initChangePassword();
+    }
+
+    initChangePassword() {
+        // Self-service Change Password popover
+        const btnChangePw = document.getElementById('btn-change-password');
+        const cpPopover = document.getElementById('change-password-popover');
+        const cpForm = document.getElementById('change-password-form');
+        const clearCpInputs = () => {
+            ['cp-current-password', 'cp-new-password', 'cp-confirm-password'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+        };
+        if (btnChangePw && cpPopover) {
+            btnChangePw.addEventListener('click', () => {
+                const willShow = cpPopover.classList.contains('hidden');
+                clearCpInputs();
+                cpPopover.classList.toggle('hidden', !willShow);
+                if (willShow) document.getElementById('cp-current-password')?.focus();
+            });
+        }
+        document.getElementById('btn-cancel-change-password')?.addEventListener('click', () => {
+            clearCpInputs();
+            cpPopover?.classList.add('hidden');
+        });
+        if (cpForm) {
+            cpForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const currentPassword = String(document.getElementById('cp-current-password')?.value || '');
+                const newPassword = String(document.getElementById('cp-new-password')?.value || '');
+                const confirmPassword = String(document.getElementById('cp-confirm-password')?.value || '');
+
+                if (newPassword.length < 8) {
+                    Toast.show('New password must be at least 8 characters.', 'warning');
+                    return;
+                }
+                if (newPassword !== confirmPassword) {
+                    Toast.show('New password and confirmation do not match.', 'warning');
+                    return;
+                }
+
+                const submitBtn = document.getElementById('btn-submit-change-password');
+                if (submitBtn) submitBtn.disabled = true;
+                try {
+                    const { error } = await supabase.auth.changePassword({ currentPassword, newPassword });
+                    if (error) throw error;
+                    clearCpInputs();
+                    cpPopover?.classList.add('hidden');
+                    Toast.show('Your password has been updated.', 'success');
+                } catch (err) {
+                    Toast.show('Password update failed: ' + err.message, 'error');
+                } finally {
+                    if (submitBtn) submitBtn.disabled = false;
+                }
+            });
+        }
+    }
+
+    initPasswordRecovery() {
         // Forgot / Reset Password flows
         document.getElementById('btn-show-forgot-password')?.addEventListener('click', () => {
             const loginEmail = String(document.getElementById('auth-email')?.value || '').trim();
@@ -492,76 +513,68 @@ class App {
                 }
             }
         });
+    }
 
-        // Logout
-        document.getElementById('btn-logout').addEventListener('click', async () => {
-            document.getElementById('change-password-popover')?.classList.add('hidden');
-            this.exportTemplates = [];
-            this.exportTemplateDefaults = {};
-            this._exportTemplatesLoaded = false;
-            this.updateExportButtonHints();
-            await supabase.auth.signOut();
-            Toast.show('Signed out', 'info');
-        });
-
-        // Seamless SSO Switch to Finance A/R
-        document.getElementById('btn-switch-to-ar')?.addEventListener('click', () => {
-            this.switchToArApp('/dashboard');
-        });
-
-        // Self-service Change Password popover
-        const btnChangePw = document.getElementById('btn-change-password');
-        const cpPopover = document.getElementById('change-password-popover');
-        const cpForm = document.getElementById('change-password-form');
-        const clearCpInputs = () => {
-            ['cp-current-password', 'cp-new-password', 'cp-confirm-password'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.value = '';
-            });
-        };
-        if (btnChangePw && cpPopover) {
-            btnChangePw.addEventListener('click', () => {
-                const willShow = cpPopover.classList.contains('hidden');
-                clearCpInputs();
-                cpPopover.classList.toggle('hidden', !willShow);
-                if (willShow) document.getElementById('cp-current-password')?.focus();
-            });
-        }
-        document.getElementById('btn-cancel-change-password')?.addEventListener('click', () => {
-            clearCpInputs();
-            cpPopover?.classList.add('hidden');
-        });
-        if (cpForm) {
-            cpForm.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                const currentPassword = String(document.getElementById('cp-current-password')?.value || '');
-                const newPassword = String(document.getElementById('cp-new-password')?.value || '');
-                const confirmPassword = String(document.getElementById('cp-confirm-password')?.value || '');
-
-                if (newPassword.length < 8) {
-                    Toast.show('New password must be at least 8 characters.', 'warning');
-                    return;
+    async resolveIncomingSso(isPasswordReset) {
+        // Exchange incoming SSO handoff ticket from Finance A/R if present in URL hash
+        let ssoSession = null;
+        try {
+            const rawHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
+            if (!isPasswordReset && rawHash.includes('sso=')) {
+                const clean = rawHash.replace(/^#/, '');
+                const qIdx = clean.indexOf('?');
+                let ticket = null;
+                let rebuiltHash = '';
+                if (qIdx !== -1) {
+                    const tab = clean.slice(0, qIdx);
+                    const params = new URLSearchParams(clean.slice(qIdx + 1));
+                    ticket = params.get('sso');
+                    params.delete('sso');
+                    const rem = params.toString();
+                    rebuiltHash = `#${tab}${rem ? `?${rem}` : ''}`;
+                } else {
+                    const params = new URLSearchParams(clean);
+                    ticket = params.get('sso');
+                    params.delete('sso');
+                    const rem = params.toString();
+                    rebuiltHash = rem ? `#${rem}` : '';
                 }
-                if (newPassword !== confirmPassword) {
-                    Toast.show('New password and confirmation do not match.', 'warning');
-                    return;
+                if (window.history?.replaceState) {
+                    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${rebuiltHash}`);
                 }
-
-                const submitBtn = document.getElementById('btn-submit-change-password');
-                if (submitBtn) submitBtn.disabled = true;
-                try {
-                    const { error } = await supabase.auth.changePassword({ currentPassword, newPassword });
-                    if (error) throw error;
-                    clearCpInputs();
-                    cpPopover?.classList.add('hidden');
-                    Toast.show('Your password has been updated.', 'success');
-                } catch (err) {
-                    Toast.show('Password update failed: ' + err.message, 'error');
-                } finally {
-                    if (submitBtn) submitBtn.disabled = false;
+                if (ticket) {
+                    // A handoff link must not silently replace someone else's session (a link sent
+                    // by another person would sign this browser in as them): ask first.
+                    let proceed = true;
+                    const current = (await supabase.auth.getSession())?.data?.session || null;
+                    const currentEmail = String(current?.user?.email || '').trim().toLowerCase();
+                    if (currentEmail) {
+                        const peek = await supabase.auth.peekSsoTicket(ticket);
+                        const ticketEmail = String(peek.data?.email || '').trim().toLowerCase();
+                        if (!ticketEmail) {
+                            proceed = false;
+                            ssoSession = current;
+                        } else if (ticketEmail !== currentEmail) {
+                            proceed = await window.customConfirm(
+                                `You are signed in as ${currentEmail}. This link signs you in as ${ticketEmail} instead. Switch accounts?`,
+                                'Switch account',
+                                `Stay as ${currentEmail}`
+                            );
+                            if (!proceed) ssoSession = current;
+                        }
+                    }
+                    if (proceed) {
+                        const exch = await supabase.auth.exchangeSsoTicket(ticket);
+                        if (!exch.error && exch.data?.session) {
+                            ssoSession = exch.data.session;
+                        } else if (exch.error) {
+                            Toast.show(exch.error.message || 'Single sign-on handoff expired. Please sign in.', 'warning');
+                        }
+                    }
                 }
-            });
-        }
+            }
+        } catch (_ssoErr) { /* fall through to normal getSession */ }
+        return ssoSession;
     }
 
     getRoleLevel(role) {
@@ -1137,83 +1150,9 @@ class App {
     }
 
     initNavigation() {
-        const btnMobileMenu = document.getElementById('btn-mobile-menu');
-        const btnCloseSidebar = document.getElementById('btn-close-sidebar');
-        const sidebar = document.querySelector('.sidebar');
-        const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+        const closeSidebar = this.initSidebarDrawer();
 
-        const openSidebar = () => {
-            sidebar?.classList.add('open');
-            sidebarBackdrop?.classList.add('active');
-        };
-
-        const closeSidebar = () => {
-            sidebar?.classList.remove('open');
-            sidebarBackdrop?.classList.remove('active');
-        };
-
-        if (btnMobileMenu) {
-            btnMobileMenu.addEventListener('click', openSidebar);
-        }
-        
-        if (btnCloseSidebar) {
-            btnCloseSidebar.addEventListener('click', closeSidebar);
-        }
-
-        if (sidebarBackdrop) {
-            sidebarBackdrop.addEventListener('click', closeSidebar);
-        }
-
-        const btnShowImport = document.getElementById('btn-show-import');
-        if (btnShowImport) {
-            btnShowImport.addEventListener('click', () => {
-                document.getElementById('modal-import')?.classList.remove('hidden');
-                document.getElementById('import-progress')?.classList.add('hidden');
-                const actionBar = document.getElementById('import-action-bar');
-                if (actionBar) actionBar.style.display = 'none';
-                const s1 = document.getElementById('import-step-1');
-                const s2 = document.getElementById('import-step-2');
-                const s3 = document.getElementById('import-step-3');
-                if (s1 && s2 && s3) {
-                    [s1, s2, s3].forEach(s => s.classList.remove('active', 'done'));
-                    s1.classList.add('active');
-                }
-            });
-        }
-
-        // The import window can be closed by Done, ×, Escape or a backdrop click — all routed
-        // through the shared closeModal() (ui-chrome.js). Refuse while an import is running, and
-        // always run the post-import refresh after an import finished, however it is closed.
-        registerModalGuard('modal-import', {
-            canClose: () => {
-                if (this.isImporting) {
-                    Toast.show('Import in progress — please wait until it finishes.', 'warning');
-                    return false;
-                }
-                return true;
-            },
-            onClose: () => {
-                document.getElementById('import-progress')?.classList.add('hidden');
-                if (!this._importNeedsRefresh) return;
-                this._importNeedsRefresh = false;
-                this.invalidateTabs('dashboard', 'transactions', 'history', 'erp-export');
-                document.querySelector('.nav-link[data-tab="transactions"]')?.click();
-                this.loadTransactions();
-                this.updateSidebarBadges();
-            }
-        });
-
-        document.getElementById('btn-import-done')?.addEventListener('click', () => {
-            closeModalById('modal-import');
-        });
-        
-        const btnShowHistory = document.getElementById('btn-show-history');
-        if (btnShowHistory) {
-            btnShowHistory.addEventListener('click', () => {
-                document.getElementById('modal-history').classList.remove('hidden');
-                this.loadHistory();
-            });
-        }
+        this.initImportWindowButtons();
         
         const links = document.querySelectorAll('.nav-link');
         links.forEach(link => {
@@ -1306,6 +1245,89 @@ class App {
             this.syncRouteToUrl({ push: false });
             this.copyTextWithToast(window.location.href, 'View Link', btn);
         });
+    }
+
+    initImportWindowButtons() {
+        const btnShowImport = document.getElementById('btn-show-import');
+        if (btnShowImport) {
+            btnShowImport.addEventListener('click', () => {
+                document.getElementById('modal-import')?.classList.remove('hidden');
+                document.getElementById('import-progress')?.classList.add('hidden');
+                const actionBar = document.getElementById('import-action-bar');
+                if (actionBar) actionBar.style.display = 'none';
+                const s1 = document.getElementById('import-step-1');
+                const s2 = document.getElementById('import-step-2');
+                const s3 = document.getElementById('import-step-3');
+                if (s1 && s2 && s3) {
+                    [s1, s2, s3].forEach(s => s.classList.remove('active', 'done'));
+                    s1.classList.add('active');
+                }
+            });
+        }
+
+        // The import window can be closed by Done, ×, Escape or a backdrop click — all routed
+        // through the shared closeModal() (ui-chrome.js). Refuse while an import is running, and
+        // always run the post-import refresh after an import finished, however it is closed.
+        registerModalGuard('modal-import', {
+            canClose: () => {
+                if (this.isImporting) {
+                    Toast.show('Import in progress — please wait until it finishes.', 'warning');
+                    return false;
+                }
+                return true;
+            },
+            onClose: () => {
+                document.getElementById('import-progress')?.classList.add('hidden');
+                if (!this._importNeedsRefresh) return;
+                this._importNeedsRefresh = false;
+                this.invalidateTabs('dashboard', 'transactions', 'history', 'erp-export');
+                document.querySelector('.nav-link[data-tab="transactions"]')?.click();
+                this.loadTransactions();
+                this.updateSidebarBadges();
+            }
+        });
+
+        document.getElementById('btn-import-done')?.addEventListener('click', () => {
+            closeModalById('modal-import');
+        });
+        
+        const btnShowHistory = document.getElementById('btn-show-history');
+        if (btnShowHistory) {
+            btnShowHistory.addEventListener('click', () => {
+                document.getElementById('modal-history').classList.remove('hidden');
+                this.loadHistory();
+            });
+        }
+    }
+
+    initSidebarDrawer() {
+        const btnMobileMenu = document.getElementById('btn-mobile-menu');
+        const btnCloseSidebar = document.getElementById('btn-close-sidebar');
+        const sidebar = document.querySelector('.sidebar');
+        const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+
+        const openSidebar = () => {
+            sidebar?.classList.add('open');
+            sidebarBackdrop?.classList.add('active');
+        };
+
+        const closeSidebar = () => {
+            sidebar?.classList.remove('open');
+            sidebarBackdrop?.classList.remove('active');
+        };
+
+        if (btnMobileMenu) {
+            btnMobileMenu.addEventListener('click', openSidebar);
+        }
+        
+        if (btnCloseSidebar) {
+            btnCloseSidebar.addEventListener('click', closeSidebar);
+        }
+
+        if (sidebarBackdrop) {
+            sidebarBackdrop.addEventListener('click', closeSidebar);
+        }
+        return closeSidebar;
     }
 
     parseHashRoute(hashStr = (typeof window !== 'undefined' ? window.location.hash : '')) {
@@ -1885,6 +1907,52 @@ class App {
             });
         });
 
+        this.initAutomatcherFilterInputs();
+
+        this.initTransactionSearchInputs();
+
+        this.setupHeaderFilters();
+        this.initTransactionFilterPresets();
+    }
+
+    initTransactionSearchInputs() {
+        const searchInput = document.getElementById('search-input');
+        let searchTimeout;
+        searchInput?.addEventListener('paste', (e) => {
+            const pasted = e.clipboardData?.getData('text');
+            if (pasted && /[\r\n\t]/.test(pasted)) {
+                e.preventDefault();
+                const normalized = pasted
+                    .split(/[\r\n\t,;]+/)
+                    .map(s => s.trim())
+                    .filter(Boolean)
+                    .join(', ');
+                searchInput.value = normalized;
+                clearTimeout(searchTimeout);
+                this.currentPage = 1;
+                this.loadTransactions();
+            }
+        });
+        searchInput?.addEventListener('input', () => {
+            clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(() => {
+                this.currentPage = 1;
+                this.loadTransactions();
+            }, 400);
+        });
+
+        // Make date filters auto-update on change like the search input
+        document.getElementById('filter-date-from')?.addEventListener('change', () => {
+            this.currentPage = 1;
+            this.loadTransactions();
+        });
+        document.getElementById('filter-date-to')?.addEventListener('change', () => {
+            this.currentPage = 1;
+            this.loadTransactions();
+        });
+    }
+
+    initAutomatcherFilterInputs() {
         document.getElementById('btn-clear-automatcher')?.addEventListener('click', () => {
             const hadDateOrTarget = Boolean(
                 document.getElementById('automatcher-date-from')?.value ||
@@ -1933,44 +2001,6 @@ class App {
 
         document.getElementById('automatcher-date-from')?.addEventListener('change', () => this.runAutoMatcher());
         document.getElementById('automatcher-date-to')?.addEventListener('change', () => this.runAutoMatcher());
-
-        const searchInput = document.getElementById('search-input');
-        let searchTimeout;
-        searchInput?.addEventListener('paste', (e) => {
-            const pasted = e.clipboardData?.getData('text');
-            if (pasted && /[\r\n\t]/.test(pasted)) {
-                e.preventDefault();
-                const normalized = pasted
-                    .split(/[\r\n\t,;]+/)
-                    .map(s => s.trim())
-                    .filter(Boolean)
-                    .join(', ');
-                searchInput.value = normalized;
-                clearTimeout(searchTimeout);
-                this.currentPage = 1;
-                this.loadTransactions();
-            }
-        });
-        searchInput?.addEventListener('input', () => {
-            clearTimeout(searchTimeout);
-            searchTimeout = setTimeout(() => {
-                this.currentPage = 1;
-                this.loadTransactions();
-            }, 400);
-        });
-
-        // Make date filters auto-update on change like the search input
-        document.getElementById('filter-date-from')?.addEventListener('change', () => {
-            this.currentPage = 1;
-            this.loadTransactions();
-        });
-        document.getElementById('filter-date-to')?.addEventListener('change', () => {
-            this.currentPage = 1;
-            this.loadTransactions();
-        });
-
-        this.setupHeaderFilters();
-        this.initTransactionFilterPresets();
     }
 
     initTransactionFilterPresets() {
@@ -2844,6 +2874,21 @@ class App {
             return;
         }
 
+        this.renderTransactionPageStats(data, elPageAmt, elHealth);
+
+        this.currentPageTransactions = data;
+
+        this.renderTransactionRows(tbody, data);
+
+        this.bindTransactionRowActions(tbody);
+
+        this.updateTxBulkSelectionUI();
+        renderIcons(tbody);
+
+        this.prefetchNextTransactionsPage({ filterKey, sortCol, sortAsc, txCols, error, totalPages });
+    }
+
+    renderTransactionPageStats(data, elPageAmt, elHealth) {
         const pageAmount = data.reduce((sum, r) => sum + (parseFloat(r.item_price || 0) || 0), 0);
         const pageValidCount = data.filter(r => getEffectiveIdStatus(r) === 'Valid').length;
         const pageExemptCount = data.filter(r => getEffectiveIdStatus(r) === 'Exempt').length;
@@ -2865,9 +2910,78 @@ class App {
             }
             elHealth.innerHTML = parts.join(' &bull; ');
         }
+    }
 
-        this.currentPageTransactions = data;
+    prefetchNextTransactionsPage({ filterKey, sortCol, sortAsc, txCols, error, totalPages }) {
+        // Silently prefetch the next page so clicking Next opens immediately (zero count scan)
+        if (!error && this.currentPage < totalPages && typeof document !== 'undefined' && !document.hidden) {
+            const nextPage = this.currentPage + 1;
+            const nextKey = JSON.stringify([filterKey, sortCol, sortAsc, nextPage, this.pageSize]);
+            const nextFrom = (nextPage - 1) * this.pageSize;
+            const nextTo = nextFrom + this.pageSize - 1;
+            this._txPrefetchTimer = setTimeout(async () => {
+                if (this.currentPage !== nextPage - 1 || this.getTransactionsFilterKey() !== filterKey) return;
+                try {
+                    const pq = this.applyTransactionFiltersToQuery(
+                        supabase.from('transactions').select(txCols)
+                    );
+                    const { data: nextRows, error: nextErr } = await pq
+                        .order(sortCol, { ascending: sortAsc })
+                        .order('id', { ascending: sortAsc })
+                        .range(nextFrom, nextTo);
+                    if (!nextErr && Array.isArray(nextRows)) {
+                        this._txPrefetchCache = { key: nextKey, ts: Date.now(), data: nextRows };
+                    }
+                } catch (_e) { /* silent prefetch */ }
+            }, 150);
+        }
+    }
 
+    bindTransactionRowActions(tbody) {
+        if (!tbody.dataset.delegatedBound) {
+            tbody.dataset.delegatedBound = '1';
+            tbody.addEventListener('click', (e) => {
+                const copyBtn = e.target.closest('[data-copy-text]');
+                if (copyBtn) {
+                    e.stopPropagation();
+                    this.copyTextWithToast(copyBtn.getAttribute('data-copy-text'), copyBtn.getAttribute('data-copy-label') || 'Value', copyBtn);
+                    return;
+                }
+                const fixBtn = e.target.closest('[data-quick-fix-ref]');
+                if (fixBtn) {
+                    e.stopPropagation();
+                    this.openQuickFixForRef(fixBtn.getAttribute('data-quick-fix-ref'));
+                    return;
+                }
+                const mapBtn = e.target.closest('[data-quick-map-item]');
+                if (mapBtn) {
+                    e.stopPropagation();
+                    this.openQuickMapForItem(mapBtn.getAttribute('data-quick-map-item'));
+                    return;
+                }
+                if (e.target.closest('button, a, input')) return;
+                const row = e.target.closest('tr[data-tx-row-idx]');
+                if (row) {
+                    const idx = parseInt(row.getAttribute('data-tx-row-idx'), 10);
+                    const tx = (this.currentPageTransactions || [])[idx];
+                    if (tx) this.openTransactionDetailsModal(tx, { list: this.currentPageTransactions, index: idx });
+                }
+            });
+            tbody.addEventListener('change', (e) => {
+                const cb = e.target.closest('.tx-row-checkbox');
+                if (!cb) return;
+                const idx = parseInt(cb.getAttribute('data-tx-row-idx'), 10);
+                const tx = (this.currentPageTransactions || [])[idx];
+                if (!tx || tx.id == null) return;
+                const key = String(tx.id);
+                if (cb.checked) this.selectedTransactionsMap.set(key, tx);
+                else this.selectedTransactionsMap.delete(key);
+                this.updateTxBulkSelectionUI();
+            });
+        }
+    }
+
+    renderTransactionRows(tbody, data) {
         tbody.innerHTML = data.map((t, idx) => {
             const { statusClass, statusText, shortStatus } = formatIdStatusMeta(t, { defaultStatus: '' });
             const statusTooltip = statusClass === 'exempt'
@@ -2912,74 +3026,6 @@ class App {
                 </tr>
             `;
         }).join('');
-
-        if (!tbody.dataset.delegatedBound) {
-            tbody.dataset.delegatedBound = '1';
-            tbody.addEventListener('click', (e) => {
-                const copyBtn = e.target.closest('[data-copy-text]');
-                if (copyBtn) {
-                    e.stopPropagation();
-                    this.copyTextWithToast(copyBtn.getAttribute('data-copy-text'), copyBtn.getAttribute('data-copy-label') || 'Value', copyBtn);
-                    return;
-                }
-                const fixBtn = e.target.closest('[data-quick-fix-ref]');
-                if (fixBtn) {
-                    e.stopPropagation();
-                    this.openQuickFixForRef(fixBtn.getAttribute('data-quick-fix-ref'));
-                    return;
-                }
-                const mapBtn = e.target.closest('[data-quick-map-item]');
-                if (mapBtn) {
-                    e.stopPropagation();
-                    this.openQuickMapForItem(mapBtn.getAttribute('data-quick-map-item'));
-                    return;
-                }
-                if (e.target.closest('button, a, input')) return;
-                const row = e.target.closest('tr[data-tx-row-idx]');
-                if (row) {
-                    const idx = parseInt(row.getAttribute('data-tx-row-idx'), 10);
-                    const tx = (this.currentPageTransactions || [])[idx];
-                    if (tx) this.openTransactionDetailsModal(tx, { list: this.currentPageTransactions, index: idx });
-                }
-            });
-            tbody.addEventListener('change', (e) => {
-                const cb = e.target.closest('.tx-row-checkbox');
-                if (!cb) return;
-                const idx = parseInt(cb.getAttribute('data-tx-row-idx'), 10);
-                const tx = (this.currentPageTransactions || [])[idx];
-                if (!tx || tx.id == null) return;
-                const key = String(tx.id);
-                if (cb.checked) this.selectedTransactionsMap.set(key, tx);
-                else this.selectedTransactionsMap.delete(key);
-                this.updateTxBulkSelectionUI();
-            });
-        }
-
-        this.updateTxBulkSelectionUI();
-        renderIcons(tbody);
-
-        // Silently prefetch the next page so clicking Next opens immediately (zero count scan)
-        if (!error && this.currentPage < totalPages && typeof document !== 'undefined' && !document.hidden) {
-            const nextPage = this.currentPage + 1;
-            const nextKey = JSON.stringify([filterKey, sortCol, sortAsc, nextPage, this.pageSize]);
-            const nextFrom = (nextPage - 1) * this.pageSize;
-            const nextTo = nextFrom + this.pageSize - 1;
-            this._txPrefetchTimer = setTimeout(async () => {
-                if (this.currentPage !== nextPage - 1 || this.getTransactionsFilterKey() !== filterKey) return;
-                try {
-                    const pq = this.applyTransactionFiltersToQuery(
-                        supabase.from('transactions').select(txCols)
-                    );
-                    const { data: nextRows, error: nextErr } = await pq
-                        .order(sortCol, { ascending: sortAsc })
-                        .order('id', { ascending: sortAsc })
-                        .range(nextFrom, nextTo);
-                    if (!nextErr && Array.isArray(nextRows)) {
-                        this._txPrefetchCache = { key: nextKey, ts: Date.now(), data: nextRows };
-                    }
-                } catch (_e) { /* silent prefetch */ }
-            }, 150);
-        }
     }
 
     async openQuickMapForItem(rawItemName) {
@@ -3123,6 +3169,91 @@ class App {
             }
         }
 
+        const origItem = this.renderTransactionDetails(body, tx, siblingItems);
+
+        modal.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons({ root: body });
+
+        await this.bindTransactionDetailActions(modal, tx, origItem);
+    }
+
+    async bindTransactionDetailActions(modal, tx, origItem) {
+        document.getElementById('btn-tx-detail-close')?.addEventListener('click', () => {
+            modal.classList.add('hidden');
+        });
+
+        document.getElementById('btn-tx-detail-copy-ref')?.addEventListener('click', () => {
+            if (navigator.clipboard && tx.reference_number) {
+                navigator.clipboard.writeText(String(tx.reference_number));
+                Toast.show(`Copied Reference "${tx.reference_number}"`, 'success');
+            }
+        });
+
+        document.getElementById('btn-tx-detail-copy-followup')?.addEventListener('click', () => {
+            const msg = buildFollowUpMessage(tx, { type: 'fawry' });
+            this.copyTextWithToast(msg, 'Follow-up message');
+        });
+
+        document.getElementById('btn-tx-detail-fix')?.addEventListener('click', () => {
+            modal.classList.add('hidden');
+            this.openQuickFixForRef(tx.reference_number);
+        });
+
+        document.getElementById('btn-tx-detail-map')?.addEventListener('click', () => {
+            modal.classList.add('hidden');
+            this.openQuickMapForItem(origItem);
+        });
+
+        // Live Student Master lookup
+        const lookupEl = document.getElementById('tx-detail-student-lookup');
+        if (lookupEl) {
+            if (!tx.student_id || tx.student_id === 'Empty') {
+                lookupEl.textContent = 'No Student ID on transaction';
+            } else {
+                const cachedSt = this.lookupStudentBySid(tx.student_id);
+                if (cachedSt) {
+                    const colProg = [cachedSt.college, cachedSt.program].filter(Boolean).join(' • ');
+                    const lvlBadge = this.renderStudentLevelBadge(getStudentProgramLevel(cachedSt));
+                    lookupEl.innerHTML = `<span style="color: var(--success);">Student: <strong>${escapeHTML(cachedSt.full_name || cachedSt.arabic_name || 'N/A')}</strong>${lvlBadge}${colProg ? ` (${escapeHTML(colProg)})` : ''}</span>`;
+                } else {
+                    try {
+                        const { data: st } = await supabase
+                            .from('student_master')
+                            .select('full_name, college, program, level')
+                            .eq('student_id', String(tx.student_id).trim())
+                            .maybeSingle();
+                        if (st) {
+                            const colProg = [st.college, st.program].filter(Boolean).join(' • ');
+                            const lvlBadge = this.renderStudentLevelBadge(getStudentProgramLevel(st));
+                            lookupEl.innerHTML = `<span style="color: var(--success);">Student: <strong>${escapeHTML(st.full_name || 'N/A')}</strong>${lvlBadge}${colProg ? ` (${escapeHTML(colProg)})` : ''}</span>`;
+                        } else {
+                            lookupEl.textContent = 'Student ID not found in Student Master';
+                        }
+                    } catch (_e) {
+                        lookupEl.textContent = '';
+                    }
+                }
+            }
+        }
+
+        if (document.getElementById('tx-detail-ar-360')) {
+            this.mountStudentAr360('tx-detail-ar-360', tx.student_id, { compact: true });
+        }
+        const postingEl = document.getElementById('tx-detail-ar-posting');
+        if (postingEl) {
+            const ref = String(tx.reference_number || '').trim();
+            void this.fetchArPostingStatus([ref]).then(() => {
+                const live = document.getElementById('tx-detail-ar-posting');
+                if (!live || live.dataset.arPostRef !== ref) return;
+                live.innerHTML = this.renderArPostingChipHtml(this.getCachedArPosting(ref), tx, { long: true });
+                live.querySelector('[data-ar-open]')?.addEventListener('click', (ev) => {
+                    this.switchToArApp(ev.currentTarget.getAttribute('data-ar-open'));
+                });
+            });
+        }
+    }
+
+    renderTransactionDetails(body, tx, siblingItems) {
         const origItem = normalizeItemName(originalItemName(tx)) || normalizeItemName(tx.item_name) || '-';
         const { statusClass, statusText } = formatIdStatusMeta(tx, { defaultStatus: 'Unknown' });
         const multiItemSummaryHtml = siblingItems.length > 1
@@ -3201,83 +3332,7 @@ class App {
                 <button type="button" class="btn btn-outline" id="btn-tx-detail-close">Close</button>
             </div>
         `;
-
-        modal.classList.remove('hidden');
-        if (window.lucide) lucide.createIcons({ root: body });
-
-        document.getElementById('btn-tx-detail-close')?.addEventListener('click', () => {
-            modal.classList.add('hidden');
-        });
-
-        document.getElementById('btn-tx-detail-copy-ref')?.addEventListener('click', () => {
-            if (navigator.clipboard && tx.reference_number) {
-                navigator.clipboard.writeText(String(tx.reference_number));
-                Toast.show(`Copied Reference "${tx.reference_number}"`, 'success');
-            }
-        });
-
-        document.getElementById('btn-tx-detail-copy-followup')?.addEventListener('click', () => {
-            const msg = buildFollowUpMessage(tx, { type: 'fawry' });
-            this.copyTextWithToast(msg, 'Follow-up message');
-        });
-
-        document.getElementById('btn-tx-detail-fix')?.addEventListener('click', () => {
-            modal.classList.add('hidden');
-            this.openQuickFixForRef(tx.reference_number);
-        });
-
-        document.getElementById('btn-tx-detail-map')?.addEventListener('click', () => {
-            modal.classList.add('hidden');
-            this.openQuickMapForItem(origItem);
-        });
-
-        // Live Student Master lookup
-        const lookupEl = document.getElementById('tx-detail-student-lookup');
-        if (lookupEl) {
-            if (!tx.student_id || tx.student_id === 'Empty') {
-                lookupEl.textContent = 'No Student ID on transaction';
-            } else {
-                const cachedSt = this.lookupStudentBySid(tx.student_id);
-                if (cachedSt) {
-                    const colProg = [cachedSt.college, cachedSt.program].filter(Boolean).join(' • ');
-                    const lvlBadge = this.renderStudentLevelBadge(getStudentProgramLevel(cachedSt));
-                    lookupEl.innerHTML = `<span style="color: var(--success);">Student: <strong>${escapeHTML(cachedSt.full_name || cachedSt.arabic_name || 'N/A')}</strong>${lvlBadge}${colProg ? ` (${escapeHTML(colProg)})` : ''}</span>`;
-                } else {
-                    try {
-                        const { data: st } = await supabase
-                            .from('student_master')
-                            .select('full_name, college, program, level')
-                            .eq('student_id', String(tx.student_id).trim())
-                            .maybeSingle();
-                        if (st) {
-                            const colProg = [st.college, st.program].filter(Boolean).join(' • ');
-                            const lvlBadge = this.renderStudentLevelBadge(getStudentProgramLevel(st));
-                            lookupEl.innerHTML = `<span style="color: var(--success);">Student: <strong>${escapeHTML(st.full_name || 'N/A')}</strong>${lvlBadge}${colProg ? ` (${escapeHTML(colProg)})` : ''}</span>`;
-                        } else {
-                            lookupEl.textContent = 'Student ID not found in Student Master';
-                        }
-                    } catch (_e) {
-                        lookupEl.textContent = '';
-                    }
-                }
-            }
-        }
-
-        if (document.getElementById('tx-detail-ar-360')) {
-            this.mountStudentAr360('tx-detail-ar-360', tx.student_id, { compact: true });
-        }
-        const postingEl = document.getElementById('tx-detail-ar-posting');
-        if (postingEl) {
-            const ref = String(tx.reference_number || '').trim();
-            void this.fetchArPostingStatus([ref]).then(() => {
-                const live = document.getElementById('tx-detail-ar-posting');
-                if (!live || live.dataset.arPostRef !== ref) return;
-                live.innerHTML = this.renderArPostingChipHtml(this.getCachedArPosting(ref), tx, { long: true });
-                live.querySelector('[data-ar-open]')?.addEventListener('click', (ev) => {
-                    this.switchToArApp(ev.currentTarget.getAttribute('data-ar-open'));
-                });
-            });
-        }
+        return origItem;
     }
 
     renderFilterChips(table) {
@@ -3449,33 +3504,7 @@ class App {
             overlay.classList.remove('active');
         };
 
-        document.getElementById('btn-open-global-search')?.addEventListener('click', openSearch);
-        document.getElementById('btn-mobile-search')?.addEventListener('click', openSearch);
-        document.getElementById('btn-close-global-search')?.addEventListener('click', closeSearch);
-
-        window.addEventListener('keydown', (e) => {
-            if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
-                e.preventDefault();
-                if (overlay.classList.contains('active')) {
-                    closeSearch();
-                } else {
-                    openSearch();
-                }
-            }
-        });
-        // Escape closes only the search palette, never a modal behind it: handle it in the
-        // capture phase (before the shared modal Escape handler) and mark the event consumed.
-        window.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape' || !overlay.classList.contains('active')) return;
-            e.preventDefault();
-            e.stopPropagation();
-            e.__spdbEscapeHandled = true;
-            closeSearch();
-        }, true);
-
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) closeSearch();
-        });
+        this.initGlobalSearchShortcuts(overlay, openSearch, closeSearch);
 
         let activeResultIdx = -1;
         const updateActiveResult = (nextIdx) => {
@@ -3565,34 +3594,7 @@ class App {
                         })()
                         : null;
 
-                    const [txRes, archRes, foreignRes, studentRes] = await Promise.all([
-                        supabase.from('transactions')
-                            .select('id, reference_number, student_id, item_name, item_price, payment_date')
-                            .or(txOrFilter)
-                            .order('payment_date', { ascending: false })
-                            .limit(5),
-                        // Always asked: a count taken at sign-in goes stale once anyone archives.
-                        supabase.from('transactions_archive')
-                            .select('id, reference_number, student_id, item_name, item_price, payment_date')
-                            .or(txOrFilter)
-                            .order('payment_date', { ascending: false })
-                            .limit(5)
-                            .then(res => res)
-                            .catch(() => ({ data: [] })),
-                        supabase.from('foreign_transactions')
-                            .select('reference_number, student_id, description, amount, currency, value_date')
-                            .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,description.ilike.%${cleanQ}%,matched_student_name.ilike.%${cleanQ}%`)
-                            .order('value_date', { ascending: false })
-                            .limit(5)
-                            .then(res => res)
-                            .catch(() => ({ data: [] })),
-                        localStudents !== null
-                            ? Promise.resolve({ data: localStudents, error: null })
-                            : supabase.from('student_master')
-                                .select('student_id, full_name, college, program, email, personal_email')
-                                .or(`student_id.ilike.%${cleanQ}%,full_name.ilike.%${cleanQ}%`)
-                                .limit(5)
-                    ]);
+                    const { txRes, archRes, foreignRes, studentRes } = await this.fetchGlobalSearchResults(cleanQ, txOrFilter, localStudents);
 
                     if (seq !== searchSeq) return; // a newer query superseded this one
                     if (txRes?.error || studentRes?.error) {
@@ -3636,85 +3638,7 @@ class App {
                         return;
                     }
 
-                    let html = '';
-                    if (txs.length > 0) {
-                        html += txs.map(tx => `
-                            <div class="search-result-item" data-type="${tx._isArchived ? 'archived-tx' : 'tx'}" data-ref="${escapeHTML(tx.reference_number)}">
-                                <span class="result-type">${tx._isArchived ? 'ARCHIVED TX' : 'TX'}</span>
-                                <div class="result-text">
-                                    <strong>${escapeHTML(tx.reference_number)}</strong>
-                                    <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">
-                                        ID: ${escapeHTML(tx.student_id || '-')} &bull; ${escapeHTML(tx.item_name || '-')} &bull; EGP ${formatMoney(tx.item_price)} &bull; ${escapeHTML(toDateOnly(tx.payment_date))}
-                                    </span>
-                                </div>
-                            </div>
-                        `).join('');
-                    }
-
-                    if (foreignHits.length > 0) {
-                        html += foreignHits.map(fx => `
-                            <div class="search-result-item" data-type="foreign" data-ref="${escapeHTML(fx.reference_number)}">
-                                <span class="result-type" style="color: #f59e0b;">FOREIGN</span>
-                                <div class="result-text">
-                                    <strong>${escapeHTML(fx.reference_number)}</strong>
-                                    <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">
-                                        ID: ${escapeHTML(fx.student_id || '-')} &bull; ${escapeHTML(fx.description || '-')} &bull; ${escapeHTML(fx.currency || 'USD')} ${formatMoney(fx.amount)} &bull; ${escapeHTML(toDateOnly(fx.value_date))}
-                                    </span>
-                                </div>
-                            </div>
-                        `).join('');
-                    }
-
-                    if (students.length > 0) {
-                        html += students.map(st => `
-                            <div class="search-result-item" data-type="student" data-sid="${escapeHTML(st.student_id)}">
-                                <span class="result-type" style="color: var(--success, #10b981);">STUDENT</span>
-                                <div class="result-text">
-                                    <strong>${escapeHTML(st.student_id)}</strong>
-                                    <span style="margin-left: 0.5rem;">${escapeHTML(st.full_name || 'N/A')}</span>
-                                    ${st.college ? `<span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">(${escapeHTML(st.college)})</span>` : ''}
-                                </div>
-                            </div>
-                        `).join('');
-                    }
-
-                    resultsContainer.innerHTML = html;
-                    animateStaggerList(resultsContainer, '.search-result-item');
-
-                    resultsContainer.querySelectorAll('.search-result-item').forEach(item => {
-                        item.addEventListener('click', () => {
-                            const type = item.getAttribute('data-type');
-                            closeSearch();
-                            if (type === 'archived-tx') {
-                                const ref = item.getAttribute('data-ref');
-                                this.openTransactionDetailsModal(ref);
-                            } else if (type === 'tx') {
-                                const ref = item.getAttribute('data-ref');
-                                const txNav = document.querySelector('.nav-link[data-tab="transactions"]') || document.querySelector('.nav-item[data-view="transactions"]');
-                                if (txNav) txNav.click();
-                                const searchInp = document.getElementById('search-input');
-                                if (searchInp) searchInp.value = ref;
-                                this.currentPage = 1;
-                                this.loadTransactions();
-                            } else if (type === 'foreign') {
-                                const ref = item.getAttribute('data-ref');
-                                const fxNav = document.querySelector('.nav-link[data-tab="foreign-transactions"]');
-                                if (fxNav) fxNav.click();
-                                const searchInp = document.getElementById('foreign-search-input');
-                                if (searchInp) searchInp.value = ref;
-                                this.foreignPage = 1;
-                                this.applyForeignFilters();
-                            } else if (type === 'student') {
-                                const sid = item.getAttribute('data-sid');
-                                const searchInp = document.getElementById('student-search-input');
-                                if (searchInp) searchInp.value = sid;
-                                const smNav = document.querySelector('.nav-link[data-tab="student-master"]') || document.querySelector('.nav-item[data-view="student-master"]');
-                                if (smNav) smNav.click();
-                                this.loadStudents();
-                                this.loadStudentProfile(sid);
-                            }
-                        });
-                    });
+                    this.renderGlobalSearchResults({ resultsContainer, closeSearch, txs, foreignHits, students });
 
                 } catch (err) {
                     if (seq !== searchSeq) return;
@@ -3727,6 +3651,150 @@ class App {
                 }
             }, 450);
         });
+    }
+
+    initGlobalSearchShortcuts(overlay, openSearch, closeSearch) {
+        document.getElementById('btn-open-global-search')?.addEventListener('click', openSearch);
+        document.getElementById('btn-mobile-search')?.addEventListener('click', openSearch);
+        document.getElementById('btn-close-global-search')?.addEventListener('click', closeSearch);
+
+        window.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+                e.preventDefault();
+                if (overlay.classList.contains('active')) {
+                    closeSearch();
+                } else {
+                    openSearch();
+                }
+            }
+        });
+        // Escape closes only the search palette, never a modal behind it: handle it in the
+        // capture phase (before the shared modal Escape handler) and mark the event consumed.
+        window.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || !overlay.classList.contains('active')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.__spdbEscapeHandled = true;
+            closeSearch();
+        }, true);
+
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) closeSearch();
+        });
+    }
+
+    renderGlobalSearchResults({ resultsContainer, closeSearch, txs, foreignHits, students }) {
+        let html = '';
+        if (txs.length > 0) {
+            html += txs.map(tx => `
+                            <div class="search-result-item" data-type="${tx._isArchived ? 'archived-tx' : 'tx'}" data-ref="${escapeHTML(tx.reference_number)}">
+                                <span class="result-type">${tx._isArchived ? 'ARCHIVED TX' : 'TX'}</span>
+                                <div class="result-text">
+                                    <strong>${escapeHTML(tx.reference_number)}</strong>
+                                    <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">
+                                        ID: ${escapeHTML(tx.student_id || '-')} &bull; ${escapeHTML(tx.item_name || '-')} &bull; EGP ${formatMoney(tx.item_price)} &bull; ${escapeHTML(toDateOnly(tx.payment_date))}
+                                    </span>
+                                </div>
+                            </div>
+                        `).join('');
+        }
+
+        if (foreignHits.length > 0) {
+            html += foreignHits.map(fx => `
+                            <div class="search-result-item" data-type="foreign" data-ref="${escapeHTML(fx.reference_number)}">
+                                <span class="result-type" style="color: #f59e0b;">FOREIGN</span>
+                                <div class="result-text">
+                                    <strong>${escapeHTML(fx.reference_number)}</strong>
+                                    <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">
+                                        ID: ${escapeHTML(fx.student_id || '-')} &bull; ${escapeHTML(fx.description || '-')} &bull; ${escapeHTML(fx.currency || 'USD')} ${formatMoney(fx.amount)} &bull; ${escapeHTML(toDateOnly(fx.value_date))}
+                                    </span>
+                                </div>
+                            </div>
+                        `).join('');
+        }
+
+        if (students.length > 0) {
+            html += students.map(st => `
+                            <div class="search-result-item" data-type="student" data-sid="${escapeHTML(st.student_id)}">
+                                <span class="result-type" style="color: var(--success, #10b981);">STUDENT</span>
+                                <div class="result-text">
+                                    <strong>${escapeHTML(st.student_id)}</strong>
+                                    <span style="margin-left: 0.5rem;">${escapeHTML(st.full_name || 'N/A')}</span>
+                                    ${st.college ? `<span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">(${escapeHTML(st.college)})</span>` : ''}
+                                </div>
+                            </div>
+                        `).join('');
+        }
+
+        resultsContainer.innerHTML = html;
+        animateStaggerList(resultsContainer, '.search-result-item');
+
+        resultsContainer.querySelectorAll('.search-result-item').forEach(item => {
+            item.addEventListener('click', () => {
+                const type = item.getAttribute('data-type');
+                closeSearch();
+                if (type === 'archived-tx') {
+                    const ref = item.getAttribute('data-ref');
+                    this.openTransactionDetailsModal(ref);
+                } else if (type === 'tx') {
+                    const ref = item.getAttribute('data-ref');
+                    const txNav = document.querySelector('.nav-link[data-tab="transactions"]') || document.querySelector('.nav-item[data-view="transactions"]');
+                    if (txNav) txNav.click();
+                    const searchInp = document.getElementById('search-input');
+                    if (searchInp) searchInp.value = ref;
+                    this.currentPage = 1;
+                    this.loadTransactions();
+                } else if (type === 'foreign') {
+                    const ref = item.getAttribute('data-ref');
+                    const fxNav = document.querySelector('.nav-link[data-tab="foreign-transactions"]');
+                    if (fxNav) fxNav.click();
+                    const searchInp = document.getElementById('foreign-search-input');
+                    if (searchInp) searchInp.value = ref;
+                    this.foreignPage = 1;
+                    this.applyForeignFilters();
+                } else if (type === 'student') {
+                    const sid = item.getAttribute('data-sid');
+                    const searchInp = document.getElementById('student-search-input');
+                    if (searchInp) searchInp.value = sid;
+                    const smNav = document.querySelector('.nav-link[data-tab="student-master"]') || document.querySelector('.nav-item[data-view="student-master"]');
+                    if (smNav) smNav.click();
+                    this.loadStudents();
+                    this.loadStudentProfile(sid);
+                }
+            });
+        });
+    }
+
+    async fetchGlobalSearchResults(cleanQ, txOrFilter, localStudents) {
+        const [txRes, archRes, foreignRes, studentRes] = await Promise.all([
+            supabase.from('transactions')
+                .select('id, reference_number, student_id, item_name, item_price, payment_date')
+                .or(txOrFilter)
+                .order('payment_date', { ascending: false })
+                .limit(5),
+            // Always asked: a count taken at sign-in goes stale once anyone archives.
+            supabase.from('transactions_archive')
+                .select('id, reference_number, student_id, item_name, item_price, payment_date')
+                .or(txOrFilter)
+                .order('payment_date', { ascending: false })
+                .limit(5)
+                .then(res => res)
+                .catch(() => ({ data: [] })),
+            supabase.from('foreign_transactions')
+                .select('reference_number, student_id, description, amount, currency, value_date')
+                .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,description.ilike.%${cleanQ}%,matched_student_name.ilike.%${cleanQ}%`)
+                .order('value_date', { ascending: false })
+                .limit(5)
+                .then(res => res)
+                .catch(() => ({ data: [] })),
+            localStudents !== null
+                ? Promise.resolve({ data: localStudents, error: null })
+                : supabase.from('student_master')
+                    .select('student_id, full_name, college, program, email, personal_email')
+                    .or(`student_id.ilike.%${cleanQ}%,full_name.ilike.%${cleanQ}%`)
+                    .limit(5)
+        ]);
+        return { txRes, archRes, foreignRes, studentRes };
     }
 
     // ==========================================

@@ -27,6 +27,7 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 - **Removed the unused second copy of every screen** (`react.html` and most of `src/`). The app itself never loaded it. React still draws the Banque Misr import windows.
 - **Removed old files**: the Supabase schema and migrations (`legacy/`), the Supabase notebook and two one-time scripts. They remain in the git history.
 - **Added a code map for AI assistants** to `GEMINI.md` (`CLAUDE.md` loads the same file), and corrected the README and release steps.
+- **Split the long functions** into short, named steps, starting with the dashboard, whose calculations now live in `dashboard-pivot.js`. What the app does is unchanged.
 
 ### Bug fixes
 - **Password reset links** from email work again.

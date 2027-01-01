@@ -690,28 +690,7 @@ class ErpExportMixin {
         if (!tbody) return;
 
         const rows = this.erpData || [];
-        const summaryCard = document.getElementById('erp-summary-card');
-        if (summaryCard) {
-            summaryCard.style.display = '';
-            const validCnt = rows.filter(r => isErpExportable(r)).length;
-            const invalidCnt = rows.length - validCnt;
-            const recordedCnt = rows.filter(r => r.erp_batch_number).length;
-            const readyCnt = rows.filter(r => isErpExportable(r) && !r.erp_batch_number).length;
-
-            const elTotal = document.getElementById('erp-stat-total');
-            const elAmount = document.getElementById('erp-stat-amount');
-            const elReady = document.getElementById('erp-stat-ready');
-            const elValid = document.getElementById('erp-stat-valid');
-            const elInvalid = document.getElementById('erp-stat-invalid');
-            const elRecorded = document.getElementById('erp-stat-recorded');
-
-            if (elTotal) elTotal.textContent = rows.length.toLocaleString();
-            if (elAmount) elAmount.textContent = this.formatErpCurrencySummary(rows);
-            if (elReady) elReady.textContent = readyCnt.toLocaleString();
-            if (elValid) elValid.textContent = validCnt.toLocaleString();
-            if (elInvalid) elInvalid.textContent = invalidCnt.toLocaleString();
-            if (elRecorded) elRecorded.textContent = recordedCnt.toLocaleString();
-        }
+        this.renderErpSummary(rows);
 
         this.updateErpRecordButtonLabel();
 
@@ -728,85 +707,59 @@ class ErpExportMixin {
         const startIdx = (this.erpPage - 1) * pageSize;
         const previewData = rows.slice(startIdx, startIdx + pageSize);
         
-        previewData.forEach((row, index) => {
-            const paddedAccount = this.erpAccount(row);
-            const effStatus = row.id_status ? getEffectiveIdStatus(row) : 'Valid';
-            const isValid = effStatus === 'Valid' || effStatus === 'Exempt';
-            const isExempt = effStatus === 'Exempt';
-            const descriptionTail = `/${row.item_name || ''}/${row.mapping || ''}/${row.second_mapping || ''}/${row.student_id || ''}`;
-            const tr = document.createElement('tr');
-            if (!isValid) {
-                tr.style.background = 'rgba(239, 68, 68, 0.04)';
-            }
+        this.renderErpPreviewRows(tbody, startIdx, previewData);
 
-            const accountCellHtml = isValid
-                ? `<div>
-                        <span style="font-family: monospace; font-weight: 600;">${escapeHTML(paddedAccount || '-')}</span>${paddedAccount ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(paddedAccount)}" data-copy-label="Account" title="Copy Account">${inlineIcon('copy', 12)}</button>` : ''}
-                        ${isExempt ? `<div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Exempt (Dip &amp; Workshop)</div>` : ''}
-                   </div>`
-                : `<div>
-                        <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-family: monospace; font-weight: 700;">${escapeHTML(paddedAccount || 'Missing ID')}</span>
-                        <div style="font-size: 0.72rem; color: var(--danger); margin-top: 2px;">${escapeHTML(row.id_status)}</div>
-                   </div>`;
+        this.bindErpPreviewRows(tbody, previewData);
 
-            let erpStatusHtml = '';
-            const canManageErp = this.hasRole('accountant');
-            const isForeignRow = isSameDaySettlementBank(row);
-            const payDate = toDateOnly(row.value_date || row.payment_date || row.transaction_date) || '';
-            const periodMonth = toPeriodMonth(payDate);
-            const isPeriodClosed = this.isDateInClosedPeriod(payDate);
-            if (row.erp_batch_number) {
-                erpStatusHtml = `
-                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
-                        <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; font-size: 0.72rem;" title="${row.erp_voucher ? 'Voucher: ' + escapeHTML(row.erp_voucher) : 'Posted to ERP'}">
-                            Batch: ${escapeHTML(row.erp_batch_number)}${row.erp_voucher ? ` (${escapeHTML(row.erp_voucher)})` : ''}
-                        </span>
-                        ${canManageErp ? (isPeriodClosed
-                            ? `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: var(--danger); font-size: 0.7rem;" title="Accounting period ${escapeHTML(periodMonth)} is closed. Ask an Admin to unlock it before unlinking."><i data-lucide="lock" style="width: 11px; height: 11px; vertical-align: -1px;"></i> Closed</span>`
-                            : `<button type="button" class="btn-icon erp-unlink-batch-btn" data-id="${escapeHTML(row.id ?? '')}" data-ref="${escapeHTML(row.reference_number || '')}" data-source="${isForeignRow ? 'foreign' : 'fawry'}" data-batch="${escapeHTML(row.erp_batch_number)}" data-date="${escapeHTML(payDate)}" title="Clear ERP Batch Reference" style="width: 22px; height: 22px; padding: 0; color: var(--text-muted);">
-                            <i data-lucide="x" style="width: 13px; height: 13px;"></i>
-                        </button>`) : ''}
-                    </div>`;
-            } else if (!isValid) {
-                erpStatusHtml = canManageErp ? `
-                    <button type="button" class="btn btn-outline btn-sm erp-fix-row-btn" data-idx="${index}" style="padding: 0.2rem 0.55rem; font-size: 0.74rem; height: 26px; color: var(--warning, #f59e0b); border-color: rgba(245, 158, 11, 0.4);">
-                        <i data-lucide="wrench" style="width: 12px; height: 12px;"></i> Fix ID
-                    </button>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-size: 0.72rem;">Needs Fix</span>`;
+        if (window.lucide) lucide.createIcons({ root: tbody });
+
+        this.renderErpPager({ tbody, rows, pageSize, totalPages, startIdx });
+    }
+
+    renderErpPager({ tbody, rows, pageSize, totalPages, startIdx }) {
+        const container = tbody.closest('.table-container');
+        if (container) {
+            let pager = document.getElementById('erp-pagination');
+            if (rows.length <= pageSize) {
+                if (pager) pager.remove();
             } else {
-                erpStatusHtml = `<span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #10b981; font-size: 0.72rem;">Ready</span>`;
-            }
-
-            const stlDate = isForeignRow ? payDate : (calculateSettlementDate(payDate) || '');
-            const stlDay = this.erpDayShort(stlDate);
-            const dateCellHtml = `
-                <div style="line-height: 1.25;">
-                    <div style="font-weight: 500;">${escapeHTML(payDate)}</div>
-                    ${isForeignRow
-                        ? `<div style="font-size: 0.7rem; color: #10b981; margin-top: 2px;" title="Foreign bank deposit settles on the same Value Date (no next-day shift)">Same Date${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>`
-                        : (stlDate ? `<div style="font-size: 0.7rem; color: #38bdf8; margin-top: 2px;" title="Auto-calculated Fawry bank settlement date (Sun-Wed +1d, Thu/Fri/Sat -> Sun)">Settles: ${escapeHTML(stlDate)}${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>` : '')
+                if (!pager) {
+                    pager = document.createElement('div');
+                    pager.id = 'erp-pagination';
+                    pager.className = 'pagination';
+                    container.appendChild(pager);
+                }
+                pager.innerHTML = `
+                    <span class="text-muted">Showing ${startIdx + 1}-${Math.min(startIdx + pageSize, rows.length)} of ${rows.length.toLocaleString()} lines</span>
+                    <div class="pagination-controls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <button class="btn btn-icon" id="btn-erp-prev" ${this.erpPage <= 1 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button>
+                        <span>Page ${this.erpPage} of ${totalPages}</span>
+                        <button class="btn btn-icon" id="btn-erp-next" ${this.erpPage >= totalPages ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button>
+                        ${this.pageJump.renderHtml('erp', totalPages)}
+                    </div>
+                `;
+                pager.querySelector('#btn-erp-prev')?.addEventListener('click', () => {
+                    if (this.erpPage > 1) {
+                        this.erpPage--;
+                        this.renderErpPreview();
                     }
-                </div>`;
+                });
+                pager.querySelector('#btn-erp-next')?.addEventListener('click', () => {
+                    if (this.erpPage < totalPages) {
+                        this.erpPage++;
+                        this.renderErpPreview();
+                    }
+                });
+                this.pageJump.bind('erp', totalPages, (target) => {
+                    this.erpPage = target;
+                    this.renderErpPreview();
+                }, pager);
+                if (window.lucide) lucide.createIcons({ root: pager });
+            }
+        }
+    }
 
-            const rowCur = String(row.currency || 'EGP').toUpperCase();
-            const creditDisplay = `${rowCur !== 'EGP' ? escapeHTML(rowCur) + ' ' : ''}${escapeHTML(formatMoney(this.erpAmount(row)))}`;
-
-            tr.innerHTML = `
-                <td style="white-space: nowrap;">${dateCellHtml}</td>
-                <td>${accountCellHtml}</td>
-                <td>
-                    <a href="#" class="erp-ref-inspect-link" data-idx="${index}" style="font-family: monospace; font-weight: 600; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">${escapeHTML(row.reference_number || '')}</a>${row.reference_number ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(row.reference_number)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}<span style="color: var(--text-secondary);">${escapeHTML(descriptionTail)}</span>
-                </td>
-                <td style="text-align: right; font-weight: 600; white-space: nowrap;">${creditDisplay}</td>
-                <td style="white-space: nowrap;">
-                    <span>${escapeHTML(row.bank || '')}</span>
-                    ${row.is_settled ? `<span class="badge badge-success" style="font-size: 0.68rem; margin-left: 4px; padding: 0.1rem 0.45rem;">Settled</span>` : ''}
-                </td>
-                <td style="white-space: nowrap;">${erpStatusHtml}</td>
-                <td style="text-align: right; color: var(--text-muted);">${startIdx + index + 1}</td>
-            `;
-            tbody.appendChild(tr);
-        });
-
+    bindErpPreviewRows(tbody, previewData) {
         tbody.querySelectorAll('.erp-ref-inspect-link').forEach(link => {
             link.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -890,48 +843,111 @@ class ErpExportMixin {
                 }
             });
         });
+    }
 
-        if (window.lucide) lucide.createIcons({ root: tbody });
-
-        const container = tbody.closest('.table-container');
-        if (container) {
-            let pager = document.getElementById('erp-pagination');
-            if (rows.length <= pageSize) {
-                if (pager) pager.remove();
-            } else {
-                if (!pager) {
-                    pager = document.createElement('div');
-                    pager.id = 'erp-pagination';
-                    pager.className = 'pagination';
-                    container.appendChild(pager);
-                }
-                pager.innerHTML = `
-                    <span class="text-muted">Showing ${startIdx + 1}-${Math.min(startIdx + pageSize, rows.length)} of ${rows.length.toLocaleString()} lines</span>
-                    <div class="pagination-controls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                        <button class="btn btn-icon" id="btn-erp-prev" ${this.erpPage <= 1 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button>
-                        <span>Page ${this.erpPage} of ${totalPages}</span>
-                        <button class="btn btn-icon" id="btn-erp-next" ${this.erpPage >= totalPages ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button>
-                        ${this.pageJump.renderHtml('erp', totalPages)}
-                    </div>
-                `;
-                pager.querySelector('#btn-erp-prev')?.addEventListener('click', () => {
-                    if (this.erpPage > 1) {
-                        this.erpPage--;
-                        this.renderErpPreview();
-                    }
-                });
-                pager.querySelector('#btn-erp-next')?.addEventListener('click', () => {
-                    if (this.erpPage < totalPages) {
-                        this.erpPage++;
-                        this.renderErpPreview();
-                    }
-                });
-                this.pageJump.bind('erp', totalPages, (target) => {
-                    this.erpPage = target;
-                    this.renderErpPreview();
-                }, pager);
-                if (window.lucide) lucide.createIcons({ root: pager });
+    renderErpPreviewRows(tbody, startIdx, previewData) {
+        previewData.forEach((row, index) => {
+            const paddedAccount = this.erpAccount(row);
+            const effStatus = row.id_status ? getEffectiveIdStatus(row) : 'Valid';
+            const isValid = effStatus === 'Valid' || effStatus === 'Exempt';
+            const isExempt = effStatus === 'Exempt';
+            const descriptionTail = `/${row.item_name || ''}/${row.mapping || ''}/${row.second_mapping || ''}/${row.student_id || ''}`;
+            const tr = document.createElement('tr');
+            if (!isValid) {
+                tr.style.background = 'rgba(239, 68, 68, 0.04)';
             }
+
+            const accountCellHtml = isValid
+                ? `<div>
+                        <span style="font-family: monospace; font-weight: 600;">${escapeHTML(paddedAccount || '-')}</span>${paddedAccount ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(paddedAccount)}" data-copy-label="Account" title="Copy Account">${inlineIcon('copy', 12)}</button>` : ''}
+                        ${isExempt ? `<div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Exempt (Dip &amp; Workshop)</div>` : ''}
+                   </div>`
+                : `<div>
+                        <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-family: monospace; font-weight: 700;">${escapeHTML(paddedAccount || 'Missing ID')}</span>
+                        <div style="font-size: 0.72rem; color: var(--danger); margin-top: 2px;">${escapeHTML(row.id_status)}</div>
+                   </div>`;
+
+            let erpStatusHtml = '';
+            const canManageErp = this.hasRole('accountant');
+            const isForeignRow = isSameDaySettlementBank(row);
+            const payDate = toDateOnly(row.value_date || row.payment_date || row.transaction_date) || '';
+            const periodMonth = toPeriodMonth(payDate);
+            const isPeriodClosed = this.isDateInClosedPeriod(payDate);
+            if (row.erp_batch_number) {
+                erpStatusHtml = `
+                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                        <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; font-size: 0.72rem;" title="${row.erp_voucher ? 'Voucher: ' + escapeHTML(row.erp_voucher) : 'Posted to ERP'}">
+                            Batch: ${escapeHTML(row.erp_batch_number)}${row.erp_voucher ? ` (${escapeHTML(row.erp_voucher)})` : ''}
+                        </span>
+                        ${canManageErp ? (isPeriodClosed
+                            ? `<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: var(--danger); font-size: 0.7rem;" title="Accounting period ${escapeHTML(periodMonth)} is closed. Ask an Admin to unlock it before unlinking."><i data-lucide="lock" style="width: 11px; height: 11px; vertical-align: -1px;"></i> Closed</span>`
+                            : `<button type="button" class="btn-icon erp-unlink-batch-btn" data-id="${escapeHTML(row.id ?? '')}" data-ref="${escapeHTML(row.reference_number || '')}" data-source="${isForeignRow ? 'foreign' : 'fawry'}" data-batch="${escapeHTML(row.erp_batch_number)}" data-date="${escapeHTML(payDate)}" title="Clear ERP Batch Reference" style="width: 22px; height: 22px; padding: 0; color: var(--text-muted);">
+                            <i data-lucide="x" style="width: 13px; height: 13px;"></i>
+                        </button>`) : ''}
+                    </div>`;
+            } else if (!isValid) {
+                erpStatusHtml = canManageErp ? `
+                    <button type="button" class="btn btn-outline btn-sm erp-fix-row-btn" data-idx="${index}" style="padding: 0.2rem 0.55rem; font-size: 0.74rem; height: 26px; color: var(--warning, #f59e0b); border-color: rgba(245, 158, 11, 0.4);">
+                        <i data-lucide="wrench" style="width: 12px; height: 12px;"></i> Fix ID
+                    </button>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-size: 0.72rem;">Needs Fix</span>`;
+            } else {
+                erpStatusHtml = `<span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #10b981; font-size: 0.72rem;">Ready</span>`;
+            }
+
+            const stlDate = isForeignRow ? payDate : (calculateSettlementDate(payDate) || '');
+            const stlDay = this.erpDayShort(stlDate);
+            const dateCellHtml = `
+                <div style="line-height: 1.25;">
+                    <div style="font-weight: 500;">${escapeHTML(payDate)}</div>
+                    ${isForeignRow
+                        ? `<div style="font-size: 0.7rem; color: #10b981; margin-top: 2px;" title="Foreign bank deposit settles on the same Value Date (no next-day shift)">Same Date${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>`
+                        : (stlDate ? `<div style="font-size: 0.7rem; color: #38bdf8; margin-top: 2px;" title="Auto-calculated Fawry bank settlement date (Sun-Wed +1d, Thu/Fri/Sat -> Sun)">Settles: ${escapeHTML(stlDate)}${stlDay ? ` (${escapeHTML(stlDay)})` : ''}</div>` : '')
+                    }
+                </div>`;
+
+            const rowCur = String(row.currency || 'EGP').toUpperCase();
+            const creditDisplay = `${rowCur !== 'EGP' ? escapeHTML(rowCur) + ' ' : ''}${escapeHTML(formatMoney(this.erpAmount(row)))}`;
+
+            tr.innerHTML = `
+                <td style="white-space: nowrap;">${dateCellHtml}</td>
+                <td>${accountCellHtml}</td>
+                <td>
+                    <a href="#" class="erp-ref-inspect-link" data-idx="${index}" style="font-family: monospace; font-weight: 600; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">${escapeHTML(row.reference_number || '')}</a>${row.reference_number ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(row.reference_number)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}<span style="color: var(--text-secondary);">${escapeHTML(descriptionTail)}</span>
+                </td>
+                <td style="text-align: right; font-weight: 600; white-space: nowrap;">${creditDisplay}</td>
+                <td style="white-space: nowrap;">
+                    <span>${escapeHTML(row.bank || '')}</span>
+                    ${row.is_settled ? `<span class="badge badge-success" style="font-size: 0.68rem; margin-left: 4px; padding: 0.1rem 0.45rem;">Settled</span>` : ''}
+                </td>
+                <td style="white-space: nowrap;">${erpStatusHtml}</td>
+                <td style="text-align: right; color: var(--text-muted);">${startIdx + index + 1}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    renderErpSummary(rows) {
+        const summaryCard = document.getElementById('erp-summary-card');
+        if (summaryCard) {
+            summaryCard.style.display = '';
+            const validCnt = rows.filter(r => isErpExportable(r)).length;
+            const invalidCnt = rows.length - validCnt;
+            const recordedCnt = rows.filter(r => r.erp_batch_number).length;
+            const readyCnt = rows.filter(r => isErpExportable(r) && !r.erp_batch_number).length;
+
+            const elTotal = document.getElementById('erp-stat-total');
+            const elAmount = document.getElementById('erp-stat-amount');
+            const elReady = document.getElementById('erp-stat-ready');
+            const elValid = document.getElementById('erp-stat-valid');
+            const elInvalid = document.getElementById('erp-stat-invalid');
+            const elRecorded = document.getElementById('erp-stat-recorded');
+
+            if (elTotal) elTotal.textContent = rows.length.toLocaleString();
+            if (elAmount) elAmount.textContent = this.formatErpCurrencySummary(rows);
+            if (elReady) elReady.textContent = readyCnt.toLocaleString();
+            if (elValid) elValid.textContent = validCnt.toLocaleString();
+            if (elInvalid) elInvalid.textContent = invalidCnt.toLocaleString();
+            if (elRecorded) elRecorded.textContent = recordedCnt.toLocaleString();
         }
     }
 

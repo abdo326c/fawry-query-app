@@ -14,14 +14,14 @@ Gemini loads this file directly; Claude loads it through `CLAUDE.md`. Edit only 
 ## How to work here
 1. **Find before reading.** Pick the file from "Where to look", search for the method or the on-screen text, then read only that range. `app.js`, `rules.js`, `index.html`, `styles.css` and `tests/ui.test.js` are 2,000 lines or more: never load them whole.
 2. **Follow the whole path before editing.** Search every caller of what you will change, on the browser and server side. Fix the cause, not only the screen where it shows.
-3. **Keep the change small.** Reuse existing helpers, and leave unrelated code and formatting alone.
+3. **Keep the change small.** Reuse existing helpers, and leave unrelated code and formatting alone. Give a new step its own named method instead of growing a long one.
 4. **Prove it.** For a bug, add a test that fails before the fix and passes after. While working, run only the matching test: `npx.cmd vitest run tests/<file>`. Run everything before a release.
 5. **Report honestly.** Say what was tested, what was not, and what is still uncommitted. Do not guess: if the code does not confirm something, say so.
 6. **Commit or push only when the user asks.**
 
 ## How the app fits together
 - **Browser:** `index.html` holds every screen and modal. `app.js` is one `App` class; each feature file adds methods to it through a mixin (`applyXxxMixin(App)` at the end of `app.js`), so `this.loadErpExport()` may live in another file. To find a method, search the root `*.js` files for `methodName(` with your search tool (in PowerShell: `Select-String -Path *.js -Pattern "methodName\("`).
-- **Server:** `supabase.js` (only the name is old) sends browser calls to `api/query.js` (tables) and `api/rpc.js` (named actions, one `case` each). Shared server code is in `api/_lib/`. The live schema is `turso/schema.sql`.
+- **Server:** `supabase.js` (only the name is old) sends browser calls to `api/query.js` (tables) and `api/rpc.js` (named actions: each `case` calls its own `rpcXxx` function). Shared server code is in `api/_lib/`. The live schema is `turso/schema.sql`.
 - **React** is used only for the two Banque Misr import windows, `src/components/bm/`.
 - `dist/` and `vendor/` are generated. Never edit or search them.
 
@@ -32,7 +32,7 @@ Gemini loads this file directly; Claude loads it through `CLAUDE.md`. Edit only 
 | Sign-in, navigation, global search, Transactions list and filters | `app.js` |
 | Bulk ID assignment, import history, Fawry duplicates | `tx-bulk-history-ui.js` |
 | Fawry order and link imports | `csv-processor.js`, `handleFiles` in `app.js` |
-| Dashboard totals, morning checklist | `dashboard.js`, `get_dashboard_*` in `api/rpc.js` |
+| Dashboard totals, morning checklist | `dashboard-pivot.js` (calculations), `dashboard.js` (loading, display), `get_dashboard_*` in `api/rpc.js` |
 | USD rates | `fx-rates.js`, `scripts/update_fx_rate.js` |
 | Banque Misr: list, fixes, Auto-Match | `foreign-ui.js`, `bm-suggestions.js` |
 | Banque Misr: statement parsing | `foreign-transactions.js` |

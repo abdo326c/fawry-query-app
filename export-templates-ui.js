@@ -133,97 +133,7 @@ class ExportTemplatesUiMixin {
         })();
         let draftSelected = new Set(sanitizeTemplateColumns(scope, selectedTpl?.columns));
 
-        const overlay = document.createElement('div');
-        overlay.id = 'modal-export-templates';
-        overlay.className = 'modal export-templates-modal';
-        overlay.setAttribute('role', 'dialog');
-        overlay.setAttribute('aria-modal', 'true');
-        overlay.setAttribute('aria-labelledby', 'et-modal-title');
-        overlay.innerHTML = `
-            <div class="modal-content export-templates-content">
-                <div class="modal-header">
-                    <div class="et-header-title">
-                        <div class="et-header-icon">
-                            <i data-lucide="sliders-horizontal"></i>
-                        </div>
-                        <div>
-                            <h2 id="et-modal-title">Export Templates — ${escapeHTML(cfg.label)}</h2>
-                            <p class="et-subtitle">Drag handles or use arrows to order columns. Your default runs on 1-click Export.</p>
-                        </div>
-                    </div>
-                    <button type="button" class="btn-close" id="et-btn-close" aria-label="Close"><i data-lucide="x"></i></button>
-                </div>
-
-                <div class="modal-body et-body">
-                    <div class="et-section">
-                        <label class="et-section-label" for="et-template-select">Saved Template</label>
-                        <div class="et-toolbar-row">
-                            <select id="et-template-select" class="input-select"></select>
-                            <button type="button" class="btn btn-outline" id="et-btn-set-default" title="Make this template your 1-click default">
-                                <i data-lucide="star"></i> Set Default
-                            </button>
-                            <button type="button" class="btn btn-outline et-btn-danger" id="et-btn-delete" data-hold-confirm="850" title="Press and hold to delete selected template">
-                                <i data-lucide="trash-2"></i> Delete
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="et-section et-format-section">
-                        <span class="et-section-label">File Format</span>
-                        <div class="segmented-tabs et-format-tabs" role="radiogroup" aria-label="Export file format">
-                            <button type="button" class="btn" data-et-format="xlsx">
-                                <i data-lucide="file-spreadsheet"></i> Excel (.xlsx)
-                            </button>
-                            <button type="button" class="btn" data-et-format="csv">
-                                <i data-lucide="file-text"></i> CSV (.csv · lighter)
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="et-section">
-                        <div class="et-columns-header">
-                            <div class="et-columns-title">
-                                <span class="et-section-label">Columns &amp; Order</span>
-                                <span id="et-col-count" class="et-col-count-pill"></span>
-                            </div>
-                            <div class="et-col-quick-btns">
-                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-all">Standard All</button>
-                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-compact">Compact</button>
-                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-none">Clear</button>
-                            </div>
-                        </div>
-                        <div class="et-columns-list" id="et-columns-list"></div>
-                    </div>
-
-                    <div class="et-save-box">
-                        <span class="et-section-label">Save Template</span>
-                        <div class="et-save-input-row">
-                            <input type="text" id="et-name-input" class="input-text" maxlength="80" placeholder="Template name (e.g. My Daily Sheet)">
-                            <button type="button" class="btn btn-outline" id="et-btn-save-update">
-                                <i data-lucide="save"></i> Update
-                            </button>
-                            <button type="button" class="btn btn-secondary" id="et-btn-save-new">
-                                <i data-lucide="plus"></i> Save New
-                            </button>
-                        </div>
-                        <div class="et-save-options">
-                            ${isAdmin ? `<label class="checkbox-label et-inline-check"><input type="checkbox" id="et-share-check" class="ui-switch"> Share with all staff</label>` : ''}
-                            <label class="checkbox-label et-inline-check"><input type="checkbox" id="et-default-check" class="ui-switch" checked> Set as 1-click default</label>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="modal-footer et-footer">
-                    <span class="et-footer-hint" id="et-footer-hint"></span>
-                    <div class="et-footer-actions">
-                        <button type="button" class="btn btn-outline" id="et-btn-cancel">Cancel</button>
-                        <button type="button" class="btn btn-primary" id="et-btn-export-now">
-                            <i data-lucide="download"></i> Export Excel Now
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
+        const overlay = this.createExportTemplateOverlay(cfg, isAdmin);
         document.body.appendChild(overlay);
         renderIcons(overlay);
 
@@ -554,6 +464,101 @@ class ExportTemplatesUiMixin {
         });
 
         loadTemplateIntoDraft(selectedTpl);
+    }
+
+    createExportTemplateOverlay(cfg, isAdmin) {
+        const overlay = document.createElement('div');
+        overlay.id = 'modal-export-templates';
+        overlay.className = 'modal export-templates-modal';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-labelledby', 'et-modal-title');
+        overlay.innerHTML = `
+            <div class="modal-content export-templates-content">
+                <div class="modal-header">
+                    <div class="et-header-title">
+                        <div class="et-header-icon">
+                            <i data-lucide="sliders-horizontal"></i>
+                        </div>
+                        <div>
+                            <h2 id="et-modal-title">Export Templates — ${escapeHTML(cfg.label)}</h2>
+                            <p class="et-subtitle">Drag handles or use arrows to order columns. Your default runs on 1-click Export.</p>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" id="et-btn-close" aria-label="Close"><i data-lucide="x"></i></button>
+                </div>
+
+                <div class="modal-body et-body">
+                    <div class="et-section">
+                        <label class="et-section-label" for="et-template-select">Saved Template</label>
+                        <div class="et-toolbar-row">
+                            <select id="et-template-select" class="input-select"></select>
+                            <button type="button" class="btn btn-outline" id="et-btn-set-default" title="Make this template your 1-click default">
+                                <i data-lucide="star"></i> Set Default
+                            </button>
+                            <button type="button" class="btn btn-outline et-btn-danger" id="et-btn-delete" data-hold-confirm="850" title="Press and hold to delete selected template">
+                                <i data-lucide="trash-2"></i> Delete
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="et-section et-format-section">
+                        <span class="et-section-label">File Format</span>
+                        <div class="segmented-tabs et-format-tabs" role="radiogroup" aria-label="Export file format">
+                            <button type="button" class="btn" data-et-format="xlsx">
+                                <i data-lucide="file-spreadsheet"></i> Excel (.xlsx)
+                            </button>
+                            <button type="button" class="btn" data-et-format="csv">
+                                <i data-lucide="file-text"></i> CSV (.csv · lighter)
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="et-section">
+                        <div class="et-columns-header">
+                            <div class="et-columns-title">
+                                <span class="et-section-label">Columns &amp; Order</span>
+                                <span id="et-col-count" class="et-col-count-pill"></span>
+                            </div>
+                            <div class="et-col-quick-btns">
+                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-all">Standard All</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-compact">Compact</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="et-btn-cols-none">Clear</button>
+                            </div>
+                        </div>
+                        <div class="et-columns-list" id="et-columns-list"></div>
+                    </div>
+
+                    <div class="et-save-box">
+                        <span class="et-section-label">Save Template</span>
+                        <div class="et-save-input-row">
+                            <input type="text" id="et-name-input" class="input-text" maxlength="80" placeholder="Template name (e.g. My Daily Sheet)">
+                            <button type="button" class="btn btn-outline" id="et-btn-save-update">
+                                <i data-lucide="save"></i> Update
+                            </button>
+                            <button type="button" class="btn btn-secondary" id="et-btn-save-new">
+                                <i data-lucide="plus"></i> Save New
+                            </button>
+                        </div>
+                        <div class="et-save-options">
+                            ${isAdmin ? `<label class="checkbox-label et-inline-check"><input type="checkbox" id="et-share-check" class="ui-switch"> Share with all staff</label>` : ''}
+                            <label class="checkbox-label et-inline-check"><input type="checkbox" id="et-default-check" class="ui-switch" checked> Set as 1-click default</label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer et-footer">
+                    <span class="et-footer-hint" id="et-footer-hint"></span>
+                    <div class="et-footer-actions">
+                        <button type="button" class="btn btn-outline" id="et-btn-cancel">Cancel</button>
+                        <button type="button" class="btn btn-primary" id="et-btn-export-now">
+                            <i data-lucide="download"></i> Export Excel Now
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+        return overlay;
     }
 }
 

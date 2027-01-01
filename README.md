@@ -40,6 +40,7 @@ The front end is built with Vite and served by Vercel. Data lives in a Turso (li
 | `error-reports.js`, `error-scrub.js` | Browser error reports with personal data removed (stored in `client_errors`) |
 | `fx-rates.js` | Historical and daily USD→EGP exchange rate store and sync helpers |
 | `dashboard.js` | Dashboard pivot, KPI summary, FX rate controls, and collection report Excel export |
+| `dashboard-pivot.js` | Dashboard calculations: pivot, KPI counts, insights and report sheet (no page access) |
 | `auto-matcher.js` | Student ID auto-matching engine UI and proposal review |
 | `erp-export.js` | Dynamics 365 (ERP) journal preview, Excel export, and batch/voucher recording |
 | `admin-audit.js` | Users & Roles RBAC admin panel, Audit Log viewer/undo, Double-Payment detector, and Database Hygiene modal |

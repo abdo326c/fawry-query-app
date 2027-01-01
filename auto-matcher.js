@@ -116,30 +116,7 @@ class AutoMatcherMixin {
         if (window.lucide) lucide.createIcons({ root: btn });
 
         try {
-            const dateFrom = document.getElementById('automatcher-date-from')?.value;
-            const dateTo = document.getElementById('automatcher-date-to')?.value;
-
-            // Fetch base invalidTx filtered by date range and optional targeted ref list
-            // (Search and header filters are applied client-side in renderAutoMatcherPage so selections persist)
-            let queryFn = (q) => {
-                q = q.neq('id_status', 'Valid').neq('id_status', 'Exempt');
-                if (dateFrom) q = q.gte('payment_date', dateFrom);
-                if (dateTo) q = q.lte('payment_date', dateTo);
-                if (this.targetedMatchRefs && this.targetedMatchRefs.length > 0 && this.targetedMatchRefs.length <= 500) {
-                    q = q.in('reference_number', this.targetedMatchRefs);
-                }
-                return q;
-            };
-
-            if (this.targetedMatchRefs && this.targetedMatchRefs.length > 500) {
-                console.warn("Large targeted filter, fetching all and filtering locally.");
-            }
-
-            const matcherCols = 'id, reference_number, payment_date, student_id, original_student_id, customer_mobile, customer_email, customer_national_id, item_name, item_price, mapping, second_mapping, bank, id_status, is_settled, erp_batch_number';
-            const [rawInvalidTx, loadedStudents] = await Promise.all([
-                fetchAll('transactions', matcherCols, queryFn),
-                this.ensureFullStudentMaster()
-            ]);
+            const { rawInvalidTx, loadedStudents } = await this.loadAutoMatchInputs();
             if (isStale()) return;
             setButtonProgress(btn, 0.42);
             let invalidTx = rawInvalidTx;
@@ -192,33 +169,7 @@ class AutoMatcherMixin {
 
             const students = loadedStudents || [];
 
-            // Build lookups
-            const linksMap = {};
-            links.forEach(l => {
-                linksMap[l.payment_reference_number] = l;
-            });
-
-            const fixesMap = new Map();
-            (this.allFixesData || []).forEach(f => {
-                if (f && f.reference_number) {
-                    fixesMap.set(String(f.reference_number).trim(), f);
-                }
-            });
-
-            // Detect Fawry kiosk / shared terminal mobile numbers (phones appearing across 3+ distinct student names/IDs)
-            const mobileIdentityBuckets = new Map();
-            for (const tx of filteredTx) {
-                const pk = normalizePhoneKey(tx.customer_mobile);
-                if (!pk) continue;
-                const sig = String(tx.student_id || tx.original_student_id || tx.reference_number || '').trim().toLowerCase();
-                if (!sig) continue;
-                if (!mobileIdentityBuckets.has(pk)) mobileIdentityBuckets.set(pk, new Set());
-                mobileIdentityBuckets.get(pk).add(sig);
-            }
-            const sharedMobileSet = new Set();
-            for (const [pk, sigSet] of mobileIdentityBuckets.entries()) {
-                if (sigSet.size >= 3) sharedMobileSet.add(pk);
-            }
+            const { linksMap, fixesMap, sharedMobileSet } = this.buildAutoMatchLookups(filteredTx, links);
 
             // Build into a local array; only publish to this.automatchProposals if still current.
             let proposals = [];
@@ -247,16 +198,7 @@ class AutoMatcherMixin {
             }
 
             if (!workerUsed) {
-                if (
-                    !this._studentLookupIndexCache ||
-                    this._studentLookupIndexSource !== students ||
-                    this._studentLookupIndexLen !== students.length
-                ) {
-                    this._studentLookupIndexCache = buildStudentLookupIndex(students);
-                    this._studentLookupIndexSource = students;
-                    this._studentLookupIndexLen = students.length;
-                }
-                const studentLookupIndex = this._studentLookupIndexCache;
+                const studentLookupIndex = this.getStudentLookupIndex(students);
 
                 let loopCount = 0;
                 let lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -273,40 +215,7 @@ class AutoMatcherMixin {
                         }
                     }
 
-                    const link = linksMap[tx.reference_number];
-                    const existingFix = fixesMap.get(String(tx.reference_number || '').trim()) || null;
-                    const rawTxSid = tx.student_id ? String(tx.student_id).trim() : '';
-
-                    const { proposedStudent, matchReason, confidenceTier } = matchTransactionToStudent(tx, {
-                        index: studentLookupIndex,
-                        link,
-                        existingFix,
-                        enableNameMatch: Boolean(enableNameMatch),
-                        sharedMobileSet
-                    });
-
-                    // Track for export & display
-                    const proposalTx = {
-                        tx_id: tx.id,
-                        proposedStudent: proposedStudent,
-                        matchReason: matchReason,
-                        confidenceTier: proposedStudent ? confidenceTier : 'unmatched',
-                        original_ref: tx.reference_number,
-                        original_date: toDateOnly(tx.payment_date),
-                        original_student_id: rawTxSid,
-                        customer_email: String(tx.customer_email || link?.customer_email || '').trim(),
-                        customer_national_id: String(tx.customer_national_id || link?.customer_national_id || '').trim(),
-                        original_bank: tx.bank,
-                        original_mapping: tx.mapping,
-                        original_second_mapping: tx.second_mapping,
-                        original_item: tx.item_name,
-                        original_amount: tx.item_price,
-                        original_status: tx.id_status,
-                        locked: isLockedTransaction(tx),
-                        selected: false
-                    };
-
-                    proposals.push(proposalTx);
+                    this.addMatchProposal({ enableNameMatch, linksMap, fixesMap, sharedMobileSet, proposals, studentLookupIndex, tx });
                 }
             }
 
@@ -314,27 +223,9 @@ class AutoMatcherMixin {
             // propagate that match to any unmatched sibling line item sharing the same reference_number
             const matchedByRef = new Map();
             if (isStale()) return;
-            for (const p of proposals) {
-                if (p.proposedStudent && p.original_ref && !matchedByRef.has(p.original_ref)) {
-                    matchedByRef.set(p.original_ref, p);
-                }
-            }
-            for (const p of proposals) {
-                if (!p.proposedStudent && p.original_ref && matchedByRef.has(p.original_ref)) {
-                    const sib = matchedByRef.get(p.original_ref);
-                    p.proposedStudent = sib.proposedStudent;
-                    p.confidenceTier = sib.confidenceTier;
-                    p.matchReason = `${sib.matchReason} (Same Order Reference)`;
-                }
-            }
+            this.copyMatchesToSiblings(proposals, matchedByRef);
 
-            // Sort proposals by confidence tier priority: high -> phone -> name -> unmatched
-            const tierPriority = { high: 1, phone: 2, name: 3, unmatched: 4 };
-            proposals.sort((a, b) => {
-                const pa = tierPriority[a.confidenceTier] || 4;
-                const pb = tierPriority[b.confidenceTier] || 4;
-                return pa - pb;
-            });
+            this.sortMatchProposals(proposals);
 
             this.automatchProposals = proposals;
             this.automatchPage = 1;
@@ -356,6 +247,142 @@ class AutoMatcherMixin {
                 if (window.lucide) lucide.createIcons({ root: btn });
             }
         }
+    }
+
+    sortMatchProposals(proposals) {
+        // Sort proposals by confidence tier priority: high -> phone -> name -> unmatched
+        const tierPriority = { high: 1, phone: 2, name: 3, unmatched: 4 };
+        proposals.sort((a, b) => {
+            const pa = tierPriority[a.confidenceTier] || 4;
+            const pb = tierPriority[b.confidenceTier] || 4;
+            return pa - pb;
+        });
+    }
+
+    copyMatchesToSiblings(proposals, matchedByRef) {
+        for (const p of proposals) {
+            if (p.proposedStudent && p.original_ref && !matchedByRef.has(p.original_ref)) {
+                matchedByRef.set(p.original_ref, p);
+            }
+        }
+        for (const p of proposals) {
+            if (!p.proposedStudent && p.original_ref && matchedByRef.has(p.original_ref)) {
+                const sib = matchedByRef.get(p.original_ref);
+                p.proposedStudent = sib.proposedStudent;
+                p.confidenceTier = sib.confidenceTier;
+                p.matchReason = `${sib.matchReason} (Same Order Reference)`;
+            }
+        }
+    }
+
+    addMatchProposal({ enableNameMatch, linksMap, fixesMap, sharedMobileSet, proposals, studentLookupIndex, tx }) {
+        const link = linksMap[tx.reference_number];
+        const existingFix = fixesMap.get(String(tx.reference_number || '').trim()) || null;
+        const rawTxSid = tx.student_id ? String(tx.student_id).trim() : '';
+
+        const { proposedStudent, matchReason, confidenceTier } = matchTransactionToStudent(tx, {
+            index: studentLookupIndex,
+            link,
+            existingFix,
+            enableNameMatch: Boolean(enableNameMatch),
+            sharedMobileSet
+        });
+
+        // Track for export & display
+        const proposalTx = {
+            tx_id: tx.id,
+            proposedStudent: proposedStudent,
+            matchReason: matchReason,
+            confidenceTier: proposedStudent ? confidenceTier : 'unmatched',
+            original_ref: tx.reference_number,
+            original_date: toDateOnly(tx.payment_date),
+            original_student_id: rawTxSid,
+            customer_email: String(tx.customer_email || link?.customer_email || '').trim(),
+            customer_national_id: String(tx.customer_national_id || link?.customer_national_id || '').trim(),
+            original_bank: tx.bank,
+            original_mapping: tx.mapping,
+            original_second_mapping: tx.second_mapping,
+            original_item: tx.item_name,
+            original_amount: tx.item_price,
+            original_status: tx.id_status,
+            locked: isLockedTransaction(tx),
+            selected: false
+        };
+
+        proposals.push(proposalTx);
+    }
+
+    getStudentLookupIndex(students) {
+        if (
+            !this._studentLookupIndexCache ||
+            this._studentLookupIndexSource !== students ||
+            this._studentLookupIndexLen !== students.length
+        ) {
+            this._studentLookupIndexCache = buildStudentLookupIndex(students);
+            this._studentLookupIndexSource = students;
+            this._studentLookupIndexLen = students.length;
+        }
+        const studentLookupIndex = this._studentLookupIndexCache;
+        return studentLookupIndex;
+    }
+
+    async loadAutoMatchInputs() {
+        const dateFrom = document.getElementById('automatcher-date-from')?.value;
+        const dateTo = document.getElementById('automatcher-date-to')?.value;
+
+        // Fetch base invalidTx filtered by date range and optional targeted ref list
+        // (Search and header filters are applied client-side in renderAutoMatcherPage so selections persist)
+        let queryFn = (q) => {
+            q = q.neq('id_status', 'Valid').neq('id_status', 'Exempt');
+            if (dateFrom) q = q.gte('payment_date', dateFrom);
+            if (dateTo) q = q.lte('payment_date', dateTo);
+            if (this.targetedMatchRefs && this.targetedMatchRefs.length > 0 && this.targetedMatchRefs.length <= 500) {
+                q = q.in('reference_number', this.targetedMatchRefs);
+            }
+            return q;
+        };
+
+        if (this.targetedMatchRefs && this.targetedMatchRefs.length > 500) {
+            console.warn("Large targeted filter, fetching all and filtering locally.");
+        }
+
+        const matcherCols = 'id, reference_number, payment_date, student_id, original_student_id, customer_mobile, customer_email, customer_national_id, item_name, item_price, mapping, second_mapping, bank, id_status, is_settled, erp_batch_number';
+        const [rawInvalidTx, loadedStudents] = await Promise.all([
+            fetchAll('transactions', matcherCols, queryFn),
+            this.ensureFullStudentMaster()
+        ]);
+        return { rawInvalidTx, loadedStudents };
+    }
+
+    buildAutoMatchLookups(filteredTx, links) {
+        // Build lookups
+        const linksMap = {};
+        links.forEach(l => {
+            linksMap[l.payment_reference_number] = l;
+        });
+
+        const fixesMap = new Map();
+        (this.allFixesData || []).forEach(f => {
+            if (f && f.reference_number) {
+                fixesMap.set(String(f.reference_number).trim(), f);
+            }
+        });
+
+        // Detect Fawry kiosk / shared terminal mobile numbers (phones appearing across 3+ distinct student names/IDs)
+        const mobileIdentityBuckets = new Map();
+        for (const tx of filteredTx) {
+            const pk = normalizePhoneKey(tx.customer_mobile);
+            if (!pk) continue;
+            const sig = String(tx.student_id || tx.original_student_id || tx.reference_number || '').trim().toLowerCase();
+            if (!sig) continue;
+            if (!mobileIdentityBuckets.has(pk)) mobileIdentityBuckets.set(pk, new Set());
+            mobileIdentityBuckets.get(pk).add(sig);
+        }
+        const sharedMobileSet = new Set();
+        for (const [pk, sigSet] of mobileIdentityBuckets.entries()) {
+            if (sigSet.size >= 3) sharedMobileSet.add(pk);
+        }
+        return { linksMap, fixesMap, sharedMobileSet };
     }
 
     getFilteredAutoMatchProposals() {
@@ -462,35 +489,7 @@ class AutoMatcherMixin {
         if (!tbody) return;
         const formatMoney = (num) => parseFloat(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         
-        // Update summary card stats
-        const proposals = this.automatchProposals || [];
-        const totalCount = proposals.length;
-        const matchedCount = proposals.filter(p => p.proposedStudent).length;
-        const highCount = proposals.filter(p => p.confidenceTier === 'high').length;
-        const phoneCount = proposals.filter(p => p.confidenceTier === 'phone').length;
-        const nameCount = proposals.filter(p => p.confidenceTier === 'name').length;
-        const unmatchedCount = totalCount - matchedCount;
-
-        const summaryCard = document.getElementById('automatch-summary-card');
-        if (summaryCard) {
-            if (totalCount > 0) {
-                summaryCard.style.display = 'block';
-                const totalEl = document.getElementById('automatch-stat-total');
-                const matchedEl = document.getElementById('automatch-stat-matched');
-                const highEl = document.getElementById('automatch-stat-high');
-                const phoneEl = document.getElementById('automatch-stat-phone');
-                const nameEl = document.getElementById('automatch-stat-name');
-                const unmatchedEl = document.getElementById('automatch-stat-unmatched');
-                if (totalEl) totalEl.innerText = totalCount.toLocaleString();
-                if (matchedEl) matchedEl.innerText = matchedCount.toLocaleString();
-                if (highEl) highEl.innerText = highCount.toLocaleString();
-                if (phoneEl) phoneEl.innerText = phoneCount.toLocaleString();
-                if (nameEl) nameEl.innerText = nameCount.toLocaleString();
-                if (unmatchedEl) unmatchedEl.innerText = unmatchedCount.toLocaleString();
-            } else {
-                summaryCard.style.display = 'none';
-            }
-        }
+        const { totalCount, unmatchedCount } = this.renderAutoMatchSummary();
 
         this.updateAutoMatchSelectionUI();
 
@@ -528,6 +527,88 @@ class AutoMatcherMixin {
         const startIdx = (this.automatchPage - 1) * pageSize;
         const pageProposals = filteredProposals.slice(startIdx, startIdx + pageSize);
 
+        const html = this.buildAutoMatchRows(formatMoney, pageProposals);
+
+        tbody.innerHTML = html || '<tr><td colspan="10" class="text-center">No fixable transactions found.</td></tr>';
+
+        this.bindAutoMatchRows(tbody);
+
+        this.renderAutoMatchPager({ tbody, filteredProposals, pageSize, totalPages, startIdx });
+        renderIcons(document.getElementById('view-automatcher'));
+    }
+
+    renderAutoMatchPager({ tbody, filteredProposals, pageSize, totalPages, startIdx }) {
+        const container = tbody.closest('.table-container');
+        if (container) {
+            let pager = document.getElementById('automatcher-pagination');
+            if (filteredProposals.length <= pageSize) {
+                if (pager) pager.remove();
+            } else {
+                if (!pager) {
+                    pager = document.createElement('div');
+                    pager.id = 'automatcher-pagination';
+                    pager.className = 'pagination';
+                    container.appendChild(pager);
+                }
+                pager.innerHTML = `
+                    <span class="text-muted">Showing ${startIdx + 1}-${Math.min(startIdx + pageSize, filteredProposals.length)} of ${filteredProposals.length} rows</span>
+                    <div class="pagination-controls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <button class="btn btn-icon" id="btn-automatch-prev" ${this.automatchPage <= 1 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button>
+                        <span>Page ${this.automatchPage} of ${totalPages}</span>
+                        <button class="btn btn-icon" id="btn-automatch-next" ${this.automatchPage >= totalPages ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button>
+                        ${this.pageJump.renderHtml('automatch', totalPages)}
+                    </div>
+                `;
+                pager.querySelector('#btn-automatch-prev')?.addEventListener('click', () => {
+                    if (this.automatchPage > 1) {
+                        this.automatchPage--;
+                        this.renderAutoMatcherPage();
+                    }
+                });
+                pager.querySelector('#btn-automatch-next')?.addEventListener('click', () => {
+                    if (this.automatchPage < totalPages) {
+                        this.automatchPage++;
+                        this.renderAutoMatcherPage();
+                    }
+                });
+                this.pageJump.bind('automatch', totalPages, (target) => {
+                    this.automatchPage = target;
+                    this.renderAutoMatcherPage();
+                }, pager);
+            }
+        }
+    }
+
+    bindAutoMatchRows(tbody) {
+        tbody.querySelectorAll('.automatch-checkbox').forEach(cb => {
+            cb.addEventListener('change', (e) => {
+                const p = (this.automatchProposals || []).find(item => String(item.tx_id) === cb.value);
+                if (p) p.selected = e.target.checked;
+                this.updateAutoMatchSelectionUI();
+            });
+        });
+
+        tbody.querySelectorAll('[data-automatch-manual-fix]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const ref = btn.getAttribute('data-automatch-manual-fix');
+                const proposedSid = btn.getAttribute('data-proposed-sid');
+                this.resetFixModal('Add Fix');
+                const refInput = document.getElementById('fix-ref');
+                const sidInput = document.getElementById('fix-id');
+                if (refInput && ref) {
+                    refInput.value = ref;
+                    refInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (sidInput && proposedSid) {
+                    sidInput.value = proposedSid;
+                    sidInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                document.getElementById('modal-fix')?.classList.remove('hidden');
+            });
+        });
+    }
+
+    buildAutoMatchRows(formatMoney, pageProposals) {
         let html = '';
         for (const proposal of pageProposals) {
             const rawStatus = String(proposal.original_status || '');
@@ -612,76 +693,40 @@ class AutoMatcherMixin {
                 `;
             }
         }
+        return html;
+    }
 
-        tbody.innerHTML = html || '<tr><td colspan="10" class="text-center">No fixable transactions found.</td></tr>';
+    renderAutoMatchSummary() {
+        // Update summary card stats
+        const proposals = this.automatchProposals || [];
+        const totalCount = proposals.length;
+        const matchedCount = proposals.filter(p => p.proposedStudent).length;
+        const highCount = proposals.filter(p => p.confidenceTier === 'high').length;
+        const phoneCount = proposals.filter(p => p.confidenceTier === 'phone').length;
+        const nameCount = proposals.filter(p => p.confidenceTier === 'name').length;
+        const unmatchedCount = totalCount - matchedCount;
 
-        tbody.querySelectorAll('.automatch-checkbox').forEach(cb => {
-            cb.addEventListener('change', (e) => {
-                const p = (this.automatchProposals || []).find(item => String(item.tx_id) === cb.value);
-                if (p) p.selected = e.target.checked;
-                this.updateAutoMatchSelectionUI();
-            });
-        });
-
-        tbody.querySelectorAll('[data-automatch-manual-fix]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const ref = btn.getAttribute('data-automatch-manual-fix');
-                const proposedSid = btn.getAttribute('data-proposed-sid');
-                this.resetFixModal('Add Fix');
-                const refInput = document.getElementById('fix-ref');
-                const sidInput = document.getElementById('fix-id');
-                if (refInput && ref) {
-                    refInput.value = ref;
-                    refInput.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-                if (sidInput && proposedSid) {
-                    sidInput.value = proposedSid;
-                    sidInput.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-                document.getElementById('modal-fix')?.classList.remove('hidden');
-            });
-        });
-
-        const container = tbody.closest('.table-container');
-        if (container) {
-            let pager = document.getElementById('automatcher-pagination');
-            if (filteredProposals.length <= pageSize) {
-                if (pager) pager.remove();
+        const summaryCard = document.getElementById('automatch-summary-card');
+        if (summaryCard) {
+            if (totalCount > 0) {
+                summaryCard.style.display = 'block';
+                const totalEl = document.getElementById('automatch-stat-total');
+                const matchedEl = document.getElementById('automatch-stat-matched');
+                const highEl = document.getElementById('automatch-stat-high');
+                const phoneEl = document.getElementById('automatch-stat-phone');
+                const nameEl = document.getElementById('automatch-stat-name');
+                const unmatchedEl = document.getElementById('automatch-stat-unmatched');
+                if (totalEl) totalEl.innerText = totalCount.toLocaleString();
+                if (matchedEl) matchedEl.innerText = matchedCount.toLocaleString();
+                if (highEl) highEl.innerText = highCount.toLocaleString();
+                if (phoneEl) phoneEl.innerText = phoneCount.toLocaleString();
+                if (nameEl) nameEl.innerText = nameCount.toLocaleString();
+                if (unmatchedEl) unmatchedEl.innerText = unmatchedCount.toLocaleString();
             } else {
-                if (!pager) {
-                    pager = document.createElement('div');
-                    pager.id = 'automatcher-pagination';
-                    pager.className = 'pagination';
-                    container.appendChild(pager);
-                }
-                pager.innerHTML = `
-                    <span class="text-muted">Showing ${startIdx + 1}-${Math.min(startIdx + pageSize, filteredProposals.length)} of ${filteredProposals.length} rows</span>
-                    <div class="pagination-controls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                        <button class="btn btn-icon" id="btn-automatch-prev" ${this.automatchPage <= 1 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button>
-                        <span>Page ${this.automatchPage} of ${totalPages}</span>
-                        <button class="btn btn-icon" id="btn-automatch-next" ${this.automatchPage >= totalPages ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button>
-                        ${this.pageJump.renderHtml('automatch', totalPages)}
-                    </div>
-                `;
-                pager.querySelector('#btn-automatch-prev')?.addEventListener('click', () => {
-                    if (this.automatchPage > 1) {
-                        this.automatchPage--;
-                        this.renderAutoMatcherPage();
-                    }
-                });
-                pager.querySelector('#btn-automatch-next')?.addEventListener('click', () => {
-                    if (this.automatchPage < totalPages) {
-                        this.automatchPage++;
-                        this.renderAutoMatcherPage();
-                    }
-                });
-                this.pageJump.bind('automatch', totalPages, (target) => {
-                    this.automatchPage = target;
-                    this.renderAutoMatcherPage();
-                }, pager);
+                summaryCard.style.display = 'none';
             }
         }
-        renderIcons(document.getElementById('view-automatcher'));
+        return { totalCount, unmatchedCount };
     }
 
     async applyAutoMatches() {

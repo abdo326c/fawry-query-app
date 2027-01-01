@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fawry-app-cache-v82';
+const CACHE_NAME = 'fawry-app-cache-v83';
 const urlsToCache = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const urlsToCache = [
   './app-utils.js',
   './motion-engine.js',
   './dashboard.js',
+  './dashboard-pivot.js',
   './notifications-ui.js',
   './auto-matcher.js',
   './automatcher.worker.js',

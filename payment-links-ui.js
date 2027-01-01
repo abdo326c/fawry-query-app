@@ -64,163 +64,39 @@ class PaymentLinksUiMixin {
         this.allPaymentLinks = null;
         this.filteredPaymentLinks = [];
 
-        let linksSearchTimeout;
-        const searchInput = document.getElementById('links-search');
-        attachMultiPasteHandler(searchInput, (normalized) => {
-            clearTimeout(linksSearchTimeout);
-            this.paymentLinksSearch = normalized.trim().toLowerCase();
-            this.paymentLinksPage = 1;
-            this.loadPaymentLinks();
-        });
-        searchInput?.addEventListener('input', (e) => {
-            clearTimeout(linksSearchTimeout);
-            linksSearchTimeout = setTimeout(() => {
-                this.paymentLinksSearch = e.target.value.trim().toLowerCase();
-                this.paymentLinksPage = 1;
-                this.loadPaymentLinks();
-            }, 220);
-        });
-
-        const sortSelect = document.getElementById('links-sort');
-        sortSelect?.addEventListener('change', (e) => {
-            this.paymentLinksSort = e.target.value || 'created_desc';
-            this.paymentLinksPage = 1;
-            this.loadPaymentLinks();
-        });
-
-        document.querySelectorAll('[data-link-filter]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                document.querySelectorAll('[data-link-filter]').forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
-                this.paymentLinksStatusFilter = btn.getAttribute('data-link-filter') || 'all';
-                this.paymentLinksPage = 1;
-                this.loadPaymentLinks();
-            });
-        });
-
-        document.getElementById('btn-clear-links-filters')?.addEventListener('click', () => {
-            this.paymentLinksSearch = '';
-            this.paymentLinksStatusFilter = 'all';
-            this.paymentLinksSort = 'created_desc';
-            this.paymentLinksPage = 1;
-            if (searchInput) searchInput.value = '';
-            if (sortSelect) sortSelect.value = 'created_desc';
-            document.querySelectorAll('[data-link-filter]').forEach(b => {
-                b.classList.toggle('active', b.getAttribute('data-link-filter') === 'all');
-            });
-            this.loadPaymentLinks();
-        });
+        this.initPaymentLinkFilters();
 
         document.getElementById('btn-add-link')?.addEventListener('click', () => {
             this.openPaymentLinkModal();
         });
 
-        // Quick Expiry Date Presets (+7d, +14d, +30d)
-        document.querySelectorAll('.link-expiry-preset').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const days = parseInt(btn.getAttribute('data-days'), 10) || 7;
-                const d = new Date();
-                d.setDate(d.getDate() + days);
-                d.setHours(23, 59, 0, 0);
-                const tzoffset = d.getTimezoneOffset() * 60000;
-                const localISOTime = new Date(d.getTime() - tzoffset).toISOString().slice(0, 16);
-                const expInput = document.getElementById('link-expiry');
-                if (expInput) expInput.value = localISOTime;
-            });
+        this.initPaymentLinkForm();
+
+        this.initPaymentLinkImport();
+
+        // Export Links
+        document.getElementById('btn-export-links')?.addEventListener('click', () => {
+            this.exportPaymentLinksList();
         });
-
-        // Auto-extract Invoice Number from URL when pasted & check duplicate invoice
-        const urlInput = document.getElementById('link-url');
-        const invInput = document.getElementById('link-invoice');
-        const checkDuplicateInvoice = () => {
-            const warnEl = document.getElementById('link-duplicate-warning');
-            if (!warnEl || !invInput) return;
-            const invVal = invInput.value.trim();
-            const currentId = document.getElementById('link-id')?.value || '';
-            if (!invVal) {
-                warnEl.style.display = 'none';
-                return;
-            }
-            const dup = (this.allPaymentLinks || []).find(l =>
-                String(l.invoice_number || '').trim().toLowerCase() === invVal.toLowerCase() &&
-                String(l.id) !== String(currentId)
-            );
-            if (dup) {
-                warnEl.style.display = 'block';
-                warnEl.innerHTML = `Invoice <strong>${escapeHTML(dup.invoice_number)}</strong> already exists (${escapeHTML(dup.name || 'Unnamed')}). <u>Click here to edit existing link instead</u>.`;
-                warnEl.onclick = () => {
-                    this.openPaymentLinkModal(dup, false);
-                };
-            } else {
-                warnEl.style.display = 'none';
-            }
-        };
-
-        invInput?.addEventListener('input', checkDuplicateInvoice);
-        urlInput?.addEventListener('input', () => {
-            const url = (urlInput.value || '').trim();
-            if (url && invInput && !invInput.value.trim()) {
-                const match = url.match(/\/(?:pay|invoice)\/([A-Za-z0-9_-]+)\/?$/i) || url.match(/\/([A-Za-z0-9_-]{4,24})\/?$/);
-                if (match && match[1] && !['pay', 'invoice', 'atfawry'].includes(match[1].toLowerCase())) {
-                    invInput.value = match[1];
-                    checkDuplicateInvoice();
-                }
+        
+        // Setup pagination
+        document.getElementById('btn-links-prev')?.addEventListener('click', () => {
+            if (this.paymentLinksPage > 1) {
+                this.paymentLinksPage--;
+                this.renderPaymentLinksPage();
             }
         });
-
-        document.getElementById('btn-save-link')?.addEventListener('click', async () => {
-            const saveBtn = document.getElementById('btn-save-link');
-            // Double-click / Ctrl+Enter repeat guard: a second click while saving would insert a duplicate.
-            if (this._savingPaymentLink || saveBtn?.disabled) return;
-            const id = document.getElementById('link-id').value;
-            const linkData = {
-                name: document.getElementById('link-name').value.trim(),
-                amount: parseFloat(document.getElementById('link-amount').value) || null,
-                invoice_number: document.getElementById('link-invoice').value.trim() || null,
-                creation_date: document.getElementById('link-created').value || null,
-                expiry_date: document.getElementById('link-expiry').value ? new Date(document.getElementById('link-expiry').value).toISOString() : null,
-                invoice_link: document.getElementById('link-url').value.trim()
-            };
-            
-            if (!linkData.name || !linkData.invoice_link) {
-                Toast.show("Item Name and Payment Link URL are required", "error");
-                return;
-            }
-
-            this._savingPaymentLink = true;
-            const originalBtnHtml = saveBtn ? saveBtn.innerHTML : '';
-            if (saveBtn) {
-                saveBtn.disabled = true;
-                saveBtn.innerHTML = '<i data-lucide="loader" class="spin"></i> Saving...';
-                if (window.lucide) window.lucide.createIcons({ root: saveBtn });
-            }
-            try {
-                if (id) {
-                    const existing = (this.allPaymentLinks || []).find(l => String(l.id) === String(id));
-                    const { error } = await supabase.from('payment_links').update(linkData).eq('id', id);
-                    if (error) throw error;
-                    await this.logAudit('UPDATE', 'payment_links', linkData.invoice_number || id, existing || null, linkData);
-                    Toast.show("Link updated", "success");
-                } else {
-                    const { error } = await supabase.from('payment_links').insert(linkData);
-                    if (error) throw error;
-                    await this.logAudit('CREATE', 'payment_links', linkData.invoice_number || linkData.name, null, linkData);
-                    Toast.show("Link added", "success");
-                }
-                document.getElementById('modal-link').classList.add('hidden');
-                this.loadPaymentLinks({ forceReload: true });
-            } catch (err) {
-                Toast.show("Error: " + err.message, "error");
-            } finally {
-                this._savingPaymentLink = false;
-                if (saveBtn) {
-                    saveBtn.disabled = false;
-                    saveBtn.innerHTML = originalBtnHtml;
-                    if (window.lucide) window.lucide.createIcons({ root: saveBtn });
-                }
-            }
+        document.getElementById('btn-links-next')?.addEventListener('click', () => {
+            this.paymentLinksPage++;
+            this.renderPaymentLinksPage();
         });
+        this.pageJump.bind('links', () => this.paymentLinksTotalPages || 1, (target) => {
+            this.paymentLinksPage = target;
+            this.renderPaymentLinksPage();
+        });
+    }
 
+    initPaymentLinkImport() {
         // Download Template
         document.getElementById('btn-template-links')?.addEventListener('click', async () => {
             await ensureXlsx();
@@ -356,26 +232,162 @@ class PaymentLinksUiMixin {
             };
             input.click();
         });
+    }
 
-        // Export Links
-        document.getElementById('btn-export-links')?.addEventListener('click', () => {
-            this.exportPaymentLinksList();
+    initPaymentLinkForm() {
+        // Quick Expiry Date Presets (+7d, +14d, +30d)
+        document.querySelectorAll('.link-expiry-preset').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const days = parseInt(btn.getAttribute('data-days'), 10) || 7;
+                const d = new Date();
+                d.setDate(d.getDate() + days);
+                d.setHours(23, 59, 0, 0);
+                const tzoffset = d.getTimezoneOffset() * 60000;
+                const localISOTime = new Date(d.getTime() - tzoffset).toISOString().slice(0, 16);
+                const expInput = document.getElementById('link-expiry');
+                if (expInput) expInput.value = localISOTime;
+            });
         });
-        
-        // Setup pagination
-        document.getElementById('btn-links-prev')?.addEventListener('click', () => {
-            if (this.paymentLinksPage > 1) {
-                this.paymentLinksPage--;
-                this.renderPaymentLinksPage();
+
+        // Auto-extract Invoice Number from URL when pasted & check duplicate invoice
+        const urlInput = document.getElementById('link-url');
+        const invInput = document.getElementById('link-invoice');
+        const checkDuplicateInvoice = () => {
+            const warnEl = document.getElementById('link-duplicate-warning');
+            if (!warnEl || !invInput) return;
+            const invVal = invInput.value.trim();
+            const currentId = document.getElementById('link-id')?.value || '';
+            if (!invVal) {
+                warnEl.style.display = 'none';
+                return;
+            }
+            const dup = (this.allPaymentLinks || []).find(l =>
+                String(l.invoice_number || '').trim().toLowerCase() === invVal.toLowerCase() &&
+                String(l.id) !== String(currentId)
+            );
+            if (dup) {
+                warnEl.style.display = 'block';
+                warnEl.innerHTML = `Invoice <strong>${escapeHTML(dup.invoice_number)}</strong> already exists (${escapeHTML(dup.name || 'Unnamed')}). <u>Click here to edit existing link instead</u>.`;
+                warnEl.onclick = () => {
+                    this.openPaymentLinkModal(dup, false);
+                };
+            } else {
+                warnEl.style.display = 'none';
+            }
+        };
+
+        invInput?.addEventListener('input', checkDuplicateInvoice);
+        urlInput?.addEventListener('input', () => {
+            const url = (urlInput.value || '').trim();
+            if (url && invInput && !invInput.value.trim()) {
+                const match = url.match(/\/(?:pay|invoice)\/([A-Za-z0-9_-]+)\/?$/i) || url.match(/\/([A-Za-z0-9_-]{4,24})\/?$/);
+                if (match && match[1] && !['pay', 'invoice', 'atfawry'].includes(match[1].toLowerCase())) {
+                    invInput.value = match[1];
+                    checkDuplicateInvoice();
+                }
             }
         });
-        document.getElementById('btn-links-next')?.addEventListener('click', () => {
-            this.paymentLinksPage++;
-            this.renderPaymentLinksPage();
+
+        document.getElementById('btn-save-link')?.addEventListener('click', async () => {
+            const saveBtn = document.getElementById('btn-save-link');
+            // Double-click / Ctrl+Enter repeat guard: a second click while saving would insert a duplicate.
+            if (this._savingPaymentLink || saveBtn?.disabled) return;
+            const id = document.getElementById('link-id').value;
+            const linkData = {
+                name: document.getElementById('link-name').value.trim(),
+                amount: parseFloat(document.getElementById('link-amount').value) || null,
+                invoice_number: document.getElementById('link-invoice').value.trim() || null,
+                creation_date: document.getElementById('link-created').value || null,
+                expiry_date: document.getElementById('link-expiry').value ? new Date(document.getElementById('link-expiry').value).toISOString() : null,
+                invoice_link: document.getElementById('link-url').value.trim()
+            };
+            
+            if (!linkData.name || !linkData.invoice_link) {
+                Toast.show("Item Name and Payment Link URL are required", "error");
+                return;
+            }
+
+            this._savingPaymentLink = true;
+            const originalBtnHtml = saveBtn ? saveBtn.innerHTML : '';
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.innerHTML = '<i data-lucide="loader" class="spin"></i> Saving...';
+                if (window.lucide) window.lucide.createIcons({ root: saveBtn });
+            }
+            try {
+                if (id) {
+                    const existing = (this.allPaymentLinks || []).find(l => String(l.id) === String(id));
+                    const { error } = await supabase.from('payment_links').update(linkData).eq('id', id);
+                    if (error) throw error;
+                    await this.logAudit('UPDATE', 'payment_links', linkData.invoice_number || id, existing || null, linkData);
+                    Toast.show("Link updated", "success");
+                } else {
+                    const { error } = await supabase.from('payment_links').insert(linkData);
+                    if (error) throw error;
+                    await this.logAudit('CREATE', 'payment_links', linkData.invoice_number || linkData.name, null, linkData);
+                    Toast.show("Link added", "success");
+                }
+                document.getElementById('modal-link').classList.add('hidden');
+                this.loadPaymentLinks({ forceReload: true });
+            } catch (err) {
+                Toast.show("Error: " + err.message, "error");
+            } finally {
+                this._savingPaymentLink = false;
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.innerHTML = originalBtnHtml;
+                    if (window.lucide) window.lucide.createIcons({ root: saveBtn });
+                }
+            }
         });
-        this.pageJump.bind('links', () => this.paymentLinksTotalPages || 1, (target) => {
-            this.paymentLinksPage = target;
-            this.renderPaymentLinksPage();
+    }
+
+    initPaymentLinkFilters() {
+        let linksSearchTimeout;
+        const searchInput = document.getElementById('links-search');
+        attachMultiPasteHandler(searchInput, (normalized) => {
+            clearTimeout(linksSearchTimeout);
+            this.paymentLinksSearch = normalized.trim().toLowerCase();
+            this.paymentLinksPage = 1;
+            this.loadPaymentLinks();
+        });
+        searchInput?.addEventListener('input', (e) => {
+            clearTimeout(linksSearchTimeout);
+            linksSearchTimeout = setTimeout(() => {
+                this.paymentLinksSearch = e.target.value.trim().toLowerCase();
+                this.paymentLinksPage = 1;
+                this.loadPaymentLinks();
+            }, 220);
+        });
+
+        const sortSelect = document.getElementById('links-sort');
+        sortSelect?.addEventListener('change', (e) => {
+            this.paymentLinksSort = e.target.value || 'created_desc';
+            this.paymentLinksPage = 1;
+            this.loadPaymentLinks();
+        });
+
+        document.querySelectorAll('[data-link-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('[data-link-filter]').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                this.paymentLinksStatusFilter = btn.getAttribute('data-link-filter') || 'all';
+                this.paymentLinksPage = 1;
+                this.loadPaymentLinks();
+            });
+        });
+
+        document.getElementById('btn-clear-links-filters')?.addEventListener('click', () => {
+            this.paymentLinksSearch = '';
+            this.paymentLinksStatusFilter = 'all';
+            this.paymentLinksSort = 'created_desc';
+            this.paymentLinksPage = 1;
+            if (searchInput) searchInput.value = '';
+            if (sortSelect) sortSelect.value = 'created_desc';
+            document.querySelectorAll('[data-link-filter]').forEach(b => {
+                b.classList.toggle('active', b.getAttribute('data-link-filter') === 'all');
+            });
+            this.loadPaymentLinks();
         });
     }
 

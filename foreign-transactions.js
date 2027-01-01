@@ -1210,105 +1210,107 @@ export function matchForeignDepositsToStudents(deposits, studentMasterList = [],
         return firstMatches ? ratio : ratio * 0.75;
     };
 
-    return deposits.map(dep => {
-        const refKey = String(dep.reference_number || '').trim();
-        const fix = fixesByRef.get(refKey);
-        let currentId = String((fix && fix.correct_id) ? fix.correct_id : (dep.student_id || '')).trim();
-        const normCurrentId = normalizeStudentIdValue(currentId);
-        const mappingVal = (fix && fix.mapping) ? fix.mapping : (dep.mapping || DEFAULT_FOREIGN_MAPPING);
-        const secondMappingVal = (fix && fix.second_mapping) ? fix.second_mapping : (dep.second_mapping || '');
-        const bankVal = dep.bank || DEFAULT_FOREIGN_BANK;
+    return deposits.map((dep) => matchForeignDeposit(dep, { fixesByRef, byId, preparedStudents, scoreTokenOverlap }));
+}
 
-        if (currentId && (byId.has(currentId) || (normCurrentId && byId.has(normCurrentId)))) {
-            const st = byId.get(currentId) || byId.get(normCurrentId);
-            const resolvedSid = normCurrentId && byId.has(normCurrentId) ? normCurrentId : currentId;
-            return {
-                ...dep,
-                student_id: resolvedSid,
-                mapping: mappingVal,
-                second_mapping: secondMappingVal,
-                bank: bankVal,
-                matched_student_name: st.full_name || st.arabic_name || dep.matched_student_name || '',
-                id_status: validateID(resolvedSid),
-                // A stored name guess stays a name guess: finding its ID in the directory proves nothing new.
-                match_source: fix?.correct_id
-                    ? 'manual'
-                    : (['manual', 'name_match'].includes(dep.match_source) ? dep.match_source : 'statement_id')
-            };
-        }
+function matchForeignDeposit(dep, { fixesByRef, byId, preparedStudents, scoreTokenOverlap }) {
+    const refKey = String(dep.reference_number || '').trim();
+    const fix = fixesByRef.get(refKey);
+    let currentId = String((fix && fix.correct_id) ? fix.correct_id : (dep.student_id || '')).trim();
+    const normCurrentId = normalizeStudentIdValue(currentId);
+    const mappingVal = (fix && fix.mapping) ? fix.mapping : (dep.mapping || DEFAULT_FOREIGN_MAPPING);
+    const secondMappingVal = (fix && fix.second_mapping) ? fix.second_mapping : (dep.second_mapping || '');
+    const bankVal = dep.bank || DEFAULT_FOREIGN_BANK;
 
-        if (currentId && validateID(currentId) === 'Valid') {
-            return {
-                ...dep,
-                student_id: currentId,
-                mapping: mappingVal,
-                second_mapping: secondMappingVal,
-                bank: bankVal,
-                id_status: 'Valid',
-                match_source: fix?.correct_id ? 'manual' : (dep.match_source || 'statement_id')
-            };
-        }
+    if (currentId && (byId.has(currentId) || (normCurrentId && byId.has(normCurrentId)))) {
+        const st = byId.get(currentId) || byId.get(normCurrentId);
+        const resolvedSid = normCurrentId && byId.has(normCurrentId) ? normCurrentId : currentId;
+        return {
+            ...dep,
+            student_id: resolvedSid,
+            mapping: mappingVal,
+            second_mapping: secondMappingVal,
+            bank: bankVal,
+            matched_student_name: st.full_name || st.arabic_name || dep.matched_student_name || '',
+            id_status: validateID(resolvedSid),
+            // A stored name guess stays a name guess: finding its ID in the directory proves nothing new.
+            match_source: fix?.correct_id
+                ? 'manual'
+                : (['manual', 'name_match'].includes(dep.match_source) ? dep.match_source : 'statement_id')
+        };
+    }
 
-        // Try matching by extracted_name (and handler_name as tie-breaker)
-        const queryNorm = normalizePersonName(dep.extracted_name || '');
-        const queryTokens = queryNorm ? queryNorm.split(' ').filter(t => t.length >= 2) : [];
-        const handlerNorm = normalizePersonName(dep.handler_name || '');
-        const handlerTokens = handlerNorm ? handlerNorm.split(' ').filter(t => t.length >= 2) : [];
-
-        if (queryTokens.length >= 2 && preparedStudents.length > 0) {
-            let bestCandidate = null;
-            let bestScore = 0;
-            let secondBestScore = 0;
-
-            for (const cand of preparedStudents) {
-                if (!cand.sid) continue;
-                const arScore = scoreTokenOverlap(queryNorm, queryTokens, cand.normAr, cand.arTokens);
-                const enScore = scoreTokenOverlap(queryNorm, queryTokens, cand.normEn, cand.enTokens);
-                let score = Math.max(arScore, enScore);
-
-                if (score >= 0.65 && handlerTokens.length >= 2) {
-                    const gScore = Math.max(
-                        scoreTokenOverlap(handlerNorm, handlerTokens, cand.normGuardian, cand.guardianTokens),
-                        scoreTokenOverlap(handlerNorm, handlerTokens, cand.normAr, cand.arTokens)
-                    );
-                    // Not capped at 1.0: the guardian/handler bonus may break a tie between two
-                    // students with identical names, but must never turn one into an automatic pass.
-                    if (gScore >= 0.5) score = score + 0.12;
-                }
-
-                if (score > bestScore) {
-                    if (cand.sid !== bestCandidate?.sid) secondBestScore = bestScore;
-                    bestScore = score;
-                    bestCandidate = cand;
-                } else if (score > secondBestScore && cand.sid !== bestCandidate?.sid) {
-                    secondBestScore = score;
-                }
-            }
-
-            // Always require a clear lead over the runner-up: two students with the same full
-            // name both score 1.0, and picking the first one silently books the deposit wrongly.
-            if (bestCandidate && bestScore >= 0.72 && (bestScore - secondBestScore) >= 0.05) {
-                return {
-                    ...dep,
-                    student_id: bestCandidate.sid,
-                    mapping: mappingVal,
-                    second_mapping: secondMappingVal,
-                    bank: bankVal,
-                    matched_student_name: bestCandidate.student.full_name || bestCandidate.student.arabic_name || '',
-                    id_status: validateID(bestCandidate.sid),
-                    match_source: 'name_match',
-                    match_confidence: Math.min(100, Math.round(bestScore * 100))
-                };
-            }
-        }
-
+    if (currentId && validateID(currentId) === 'Valid') {
         return {
             ...dep,
             student_id: currentId,
             mapping: mappingVal,
             second_mapping: secondMappingVal,
             bank: bankVal,
-            id_status: validateID(currentId)
+            id_status: 'Valid',
+            match_source: fix?.correct_id ? 'manual' : (dep.match_source || 'statement_id')
         };
-    });
+    }
+
+    // Try matching by extracted_name (and handler_name as tie-breaker)
+    const queryNorm = normalizePersonName(dep.extracted_name || '');
+    const queryTokens = queryNorm ? queryNorm.split(' ').filter(t => t.length >= 2) : [];
+    const handlerNorm = normalizePersonName(dep.handler_name || '');
+    const handlerTokens = handlerNorm ? handlerNorm.split(' ').filter(t => t.length >= 2) : [];
+
+    if (queryTokens.length >= 2 && preparedStudents.length > 0) {
+        let bestCandidate = null;
+        let bestScore = 0;
+        let secondBestScore = 0;
+
+        for (const cand of preparedStudents) {
+            if (!cand.sid) continue;
+            const arScore = scoreTokenOverlap(queryNorm, queryTokens, cand.normAr, cand.arTokens);
+            const enScore = scoreTokenOverlap(queryNorm, queryTokens, cand.normEn, cand.enTokens);
+            let score = Math.max(arScore, enScore);
+
+            if (score >= 0.65 && handlerTokens.length >= 2) {
+                const gScore = Math.max(
+                    scoreTokenOverlap(handlerNorm, handlerTokens, cand.normGuardian, cand.guardianTokens),
+                    scoreTokenOverlap(handlerNorm, handlerTokens, cand.normAr, cand.arTokens)
+                );
+                // Not capped at 1.0: the guardian/handler bonus may break a tie between two
+                // students with identical names, but must never turn one into an automatic pass.
+                if (gScore >= 0.5) score = score + 0.12;
+            }
+
+            if (score > bestScore) {
+                if (cand.sid !== bestCandidate?.sid) secondBestScore = bestScore;
+                bestScore = score;
+                bestCandidate = cand;
+            } else if (score > secondBestScore && cand.sid !== bestCandidate?.sid) {
+                secondBestScore = score;
+            }
+        }
+
+        // Always require a clear lead over the runner-up: two students with the same full
+        // name both score 1.0, and picking the first one silently books the deposit wrongly.
+        if (bestCandidate && bestScore >= 0.72 && (bestScore - secondBestScore) >= 0.05) {
+            return {
+                ...dep,
+                student_id: bestCandidate.sid,
+                mapping: mappingVal,
+                second_mapping: secondMappingVal,
+                bank: bankVal,
+                matched_student_name: bestCandidate.student.full_name || bestCandidate.student.arabic_name || '',
+                id_status: validateID(bestCandidate.sid),
+                match_source: 'name_match',
+                match_confidence: Math.min(100, Math.round(bestScore * 100))
+            };
+        }
+    }
+
+    return {
+        ...dep,
+        student_id: currentId,
+        mapping: mappingVal,
+        second_mapping: secondMappingVal,
+        bank: bankVal,
+        id_status: validateID(currentId)
+    };
 }

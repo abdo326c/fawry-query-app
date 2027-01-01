@@ -44,123 +44,7 @@ class MappingsFixesUiMixin {
                 return { mergedCount: 0, chainedCount: 0, txUpdated: 0 };
             }
 
-            const normKey = (s) => normalizeItemName(s).toLowerCase();
-            const cleanOrNull = (s) => {
-                const c = normalizeItemName(s);
-                return c ? c : null;
-            };
-
-            const keysToDelete = new Set();
-            const rowsToUpsertMap = new Map(); // canonical item_name -> row
-            const affectedItemNames = new Set();
-            const affectedRenamedNames = new Set();
-            let mergedCount = 0;
-            let chainedCount = 0;
-
-            // Pass 1: Group by normalized item_name (catches whitespace/case duplicates)
-            const groups = new Map();
-            for (const row of rawMappings) {
-                const k = normKey(row.item_name);
-                if (!k) continue;
-                if (!groups.has(k)) groups.set(k, []);
-                groups.get(k).push(row);
-            }
-
-            const canonicalByNormKey = new Map();
-            for (const [k, group] of groups.entries()) {
-                // Prefer the row whose item_name is already trimmed and has the most populated fields
-                group.sort((a, b) => {
-                    const aTrimmed = a.item_name === normalizeItemName(a.item_name) ? 1 : 0;
-                    const bTrimmed = b.item_name === normalizeItemName(b.item_name) ? 1 : 0;
-                    if (aTrimmed !== bTrimmed) return bTrimmed - aTrimmed;
-                    const aScore = (a.mapping ? 2 : 0) + (a.second_mapping ? 1 : 0) + (a.adjusted_item_name ? 1 : 0);
-                    const bScore = (b.mapping ? 2 : 0) + (b.second_mapping ? 1 : 0) + (b.adjusted_item_name ? 1 : 0);
-                    return bScore - aScore;
-                });
-
-                const canonicalName = normalizeItemName(group[0].item_name);
-                let mergedAdjusted = null;
-                let mergedMapping = null;
-                let mergedSecond = null;
-
-                for (const r of group) {
-                    if (r.adjusted_item_name) affectedRenamedNames.add(String(r.adjusted_item_name).trim());
-                    const adj = cleanOrNull(r.adjusted_item_name);
-                    if (adj && normKey(adj) !== k && !mergedAdjusted) mergedAdjusted = adj;
-                    const map1 = cleanOrNull(r.mapping);
-                    if (map1 && !mergedMapping) mergedMapping = map1;
-                    const map2 = cleanOrNull(r.second_mapping);
-                    if (map2 && !mergedSecond) mergedSecond = map2;
-                }
-
-                const canonicalRow = {
-                    item_name: canonicalName,
-                    adjusted_item_name: mergedAdjusted,
-                    mapping: mergedMapping,
-                    second_mapping: mergedSecond
-                };
-                canonicalByNormKey.set(k, canonicalRow);
-
-                const primary = group[0];
-                const primaryChanged =
-                    primary.item_name !== canonicalRow.item_name ||
-                    (primary.adjusted_item_name || null) !== canonicalRow.adjusted_item_name ||
-                    (primary.mapping || null) !== canonicalRow.mapping ||
-                    (primary.second_mapping || null) !== canonicalRow.second_mapping;
-
-                if (group.length > 1 || primaryChanged) {
-                    if (group.length > 1) mergedCount += group.length - 1;
-                    else mergedCount += 1;
-                    for (const r of group) {
-                        affectedItemNames.add(r.item_name);
-                        if (r.item_name !== canonicalName) {
-                            keysToDelete.add(r.item_name);
-                        }
-                    }
-                    affectedItemNames.add(canonicalName);
-                    if (mergedAdjusted) affectedRenamedNames.add(mergedAdjusted);
-                    rowsToUpsertMap.set(canonicalName, canonicalRow);
-                }
-            }
-
-            // Pass 2: Detect chained duplicates where Rule B's item_name is Rule A's adjusted_item_name
-            // (happens when an edit was entered for the adjusted item name instead of the original item name)
-            const adjustedOwnerMap = new Map(); // normKey(adjusted_item_name) -> canonicalRow (Rule A)
-            for (const [k, row] of canonicalByNormKey.entries()) {
-                if (row.adjusted_item_name) {
-                    const adjKey = normKey(row.adjusted_item_name);
-                    if (adjKey && adjKey !== k) {
-                        adjustedOwnerMap.set(adjKey, row);
-                    }
-                }
-            }
-
-            for (const [k, rowB] of canonicalByNormKey.entries()) {
-                const ownerA = adjustedOwnerMap.get(k);
-                if (!ownerA || ownerA === rowB) continue;
-
-                // Fold rowB's edits into the original rule ownerA
-                let nextAdjusted = rowB.adjusted_item_name || ownerA.adjusted_item_name;
-                if (nextAdjusted && normKey(nextAdjusted) === normKey(ownerA.item_name)) {
-                    nextAdjusted = null;
-                }
-                const nextMapping = rowB.mapping || ownerA.mapping || null;
-                const nextSecond = rowB.second_mapping || ownerA.second_mapping || null;
-
-                ownerA.adjusted_item_name = nextAdjusted;
-                ownerA.mapping = nextMapping;
-                ownerA.second_mapping = nextSecond;
-
-                rowsToUpsertMap.set(ownerA.item_name, ownerA);
-                rowsToUpsertMap.delete(rowB.item_name);
-                keysToDelete.add(rowB.item_name);
-
-                affectedItemNames.add(ownerA.item_name);
-                affectedItemNames.add(rowB.item_name);
-                affectedRenamedNames.add(rowB.item_name);
-                if (nextAdjusted) affectedRenamedNames.add(nextAdjusted);
-                chainedCount++;
-            }
+            const { keysToDelete, rowsToUpsertMap, affectedItemNames, affectedRenamedNames, mergedCount, chainedCount } = this.planMappingMerge(rawMappings);
 
             const deleteList = Array.from(keysToDelete);
             const upsertList = Array.from(rowsToUpsertMap.values());
@@ -205,6 +89,127 @@ class MappingsFixesUiMixin {
             else console.warn('Mapping deduplication check skipped:', err.message);
             return { mergedCount: 0, chainedCount: 0, txUpdated: 0 };
         }
+    }
+
+    planMappingMerge(rawMappings) {
+        const normKey = (s) => normalizeItemName(s).toLowerCase();
+        const cleanOrNull = (s) => {
+            const c = normalizeItemName(s);
+            return c ? c : null;
+        };
+
+        const keysToDelete = new Set();
+        const rowsToUpsertMap = new Map(); // canonical item_name -> row
+        const affectedItemNames = new Set();
+        const affectedRenamedNames = new Set();
+        let mergedCount = 0;
+        let chainedCount = 0;
+
+        // Pass 1: Group by normalized item_name (catches whitespace/case duplicates)
+        const groups = new Map();
+        for (const row of rawMappings) {
+            const k = normKey(row.item_name);
+            if (!k) continue;
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push(row);
+        }
+
+        const canonicalByNormKey = new Map();
+        for (const [k, group] of groups.entries()) {
+            // Prefer the row whose item_name is already trimmed and has the most populated fields
+            group.sort((a, b) => {
+                const aTrimmed = a.item_name === normalizeItemName(a.item_name) ? 1 : 0;
+                const bTrimmed = b.item_name === normalizeItemName(b.item_name) ? 1 : 0;
+                if (aTrimmed !== bTrimmed) return bTrimmed - aTrimmed;
+                const aScore = (a.mapping ? 2 : 0) + (a.second_mapping ? 1 : 0) + (a.adjusted_item_name ? 1 : 0);
+                const bScore = (b.mapping ? 2 : 0) + (b.second_mapping ? 1 : 0) + (b.adjusted_item_name ? 1 : 0);
+                return bScore - aScore;
+            });
+
+            const canonicalName = normalizeItemName(group[0].item_name);
+            let mergedAdjusted = null;
+            let mergedMapping = null;
+            let mergedSecond = null;
+
+            for (const r of group) {
+                if (r.adjusted_item_name) affectedRenamedNames.add(String(r.adjusted_item_name).trim());
+                const adj = cleanOrNull(r.adjusted_item_name);
+                if (adj && normKey(adj) !== k && !mergedAdjusted) mergedAdjusted = adj;
+                const map1 = cleanOrNull(r.mapping);
+                if (map1 && !mergedMapping) mergedMapping = map1;
+                const map2 = cleanOrNull(r.second_mapping);
+                if (map2 && !mergedSecond) mergedSecond = map2;
+            }
+
+            const canonicalRow = {
+                item_name: canonicalName,
+                adjusted_item_name: mergedAdjusted,
+                mapping: mergedMapping,
+                second_mapping: mergedSecond
+            };
+            canonicalByNormKey.set(k, canonicalRow);
+
+            const primary = group[0];
+            const primaryChanged =
+                primary.item_name !== canonicalRow.item_name ||
+                (primary.adjusted_item_name || null) !== canonicalRow.adjusted_item_name ||
+                (primary.mapping || null) !== canonicalRow.mapping ||
+                (primary.second_mapping || null) !== canonicalRow.second_mapping;
+
+            if (group.length > 1 || primaryChanged) {
+                if (group.length > 1) mergedCount += group.length - 1;
+                else mergedCount += 1;
+                for (const r of group) {
+                    affectedItemNames.add(r.item_name);
+                    if (r.item_name !== canonicalName) {
+                        keysToDelete.add(r.item_name);
+                    }
+                }
+                affectedItemNames.add(canonicalName);
+                if (mergedAdjusted) affectedRenamedNames.add(mergedAdjusted);
+                rowsToUpsertMap.set(canonicalName, canonicalRow);
+            }
+        }
+
+        // Pass 2: Detect chained duplicates where Rule B's item_name is Rule A's adjusted_item_name
+        // (happens when an edit was entered for the adjusted item name instead of the original item name)
+        const adjustedOwnerMap = new Map(); // normKey(adjusted_item_name) -> canonicalRow (Rule A)
+        for (const [k, row] of canonicalByNormKey.entries()) {
+            if (row.adjusted_item_name) {
+                const adjKey = normKey(row.adjusted_item_name);
+                if (adjKey && adjKey !== k) {
+                    adjustedOwnerMap.set(adjKey, row);
+                }
+            }
+        }
+
+        for (const [k, rowB] of canonicalByNormKey.entries()) {
+            const ownerA = adjustedOwnerMap.get(k);
+            if (!ownerA || ownerA === rowB) continue;
+
+            // Fold rowB's edits into the original rule ownerA
+            let nextAdjusted = rowB.adjusted_item_name || ownerA.adjusted_item_name;
+            if (nextAdjusted && normKey(nextAdjusted) === normKey(ownerA.item_name)) {
+                nextAdjusted = null;
+            }
+            const nextMapping = rowB.mapping || ownerA.mapping || null;
+            const nextSecond = rowB.second_mapping || ownerA.second_mapping || null;
+
+            ownerA.adjusted_item_name = nextAdjusted;
+            ownerA.mapping = nextMapping;
+            ownerA.second_mapping = nextSecond;
+
+            rowsToUpsertMap.set(ownerA.item_name, ownerA);
+            rowsToUpsertMap.delete(rowB.item_name);
+            keysToDelete.add(rowB.item_name);
+
+            affectedItemNames.add(ownerA.item_name);
+            affectedItemNames.add(rowB.item_name);
+            affectedRenamedNames.add(rowB.item_name);
+            if (nextAdjusted) affectedRenamedNames.add(nextAdjusted);
+            chainedCount++;
+        }
+        return { keysToDelete, rowsToUpsertMap, affectedItemNames, affectedRenamedNames, mergedCount, chainedCount };
     }
 
     resetMappingModal(title = 'Add Mapping') {
@@ -575,89 +580,228 @@ class MappingsFixesUiMixin {
             ensureFuse().catch(() => {});
         });
 
-        // Smart Mapping Auto-Suggest & Live Duplicate Detection
-        let suggestTimeout;
-        document.getElementById('map-original').addEventListener('input', (e) => {
-            clearTimeout(suggestTimeout);
-            suggestTimeout = setTimeout(async () => {
-                const query = normalizeItemName(e.target.value);
-                const suggestDiv = document.getElementById('mapping-suggestion');
-                const dupWarn = document.getElementById('mapping-duplicate-warning');
+        this.initMappingSuggest();
 
-                try {
-                    if (!this.allMappingsData) {
-                        this.allMappingsData = await fetchAll('item_mappings', '*', null, 'item_name');
-                    }
-                    if (!this.mappingSuggestCache) {
-                        this.mappingSuggestCache = this.allMappingsData.filter(m => m.mapping);
-                    }
-                } catch (_err) {
-                    if (suggestDiv) suggestDiv.style.display = 'none';
-                    if (dupWarn) dupWarn.style.display = 'none';
+        this.initFixModalInputs();
+
+        this.initSaveMapping();
+
+        this.initSaveFix();
+    }
+
+    initSaveFix() {
+        // Save Fix (with live ID validation, duplicate protection, reference rename cleanup, and Save & Next Issue)
+        const btnSaveFix = document.getElementById('btn-save-fix');
+        const btnSaveFixNext = document.getElementById('btn-save-fix-next');
+        // References already handled by "Save & Next Issue" in this session (fixed, or left
+        // unchanged because settled / ERP-recorded). Never offered again by Save & Next, so the
+        // queue cannot loop back to a locked or skipped row. ("Fix" buttons still open them.)
+        if (!(this.fixNextVisitedRefs instanceof Set)) this.fixNextVisitedRefs = new Set();
+        const findNextUnresolvedRef = (excludeRef) => {
+            const excl = String(excludeRef || '').trim();
+            const visited = this.fixNextVisitedRefs;
+            const isCandidate = (ref, tx) => ref && ref !== excl && !visited.has(ref) && !(tx && isNonInvalidTransaction(tx));
+            if (this.unresolvedTxByRef instanceof Map && this.unresolvedTxByRef.size > 0) {
+                for (const [candidateRef, tx] of this.unresolvedTxByRef.entries()) {
+                    if (isCandidate(candidateRef, tx)) return candidateRef;
+                }
+            }
+            for (const tx of (this.currentPageTransactions || [])) {
+                const r = String(tx?.reference_number || '').trim();
+                if (isCandidate(r, tx)) return r;
+            }
+            return null;
+        };
+
+        const setFixSaveButtonsDisabled = (disabled) => {
+            btnSaveFix.disabled = disabled;
+            if (btnSaveFixNext) btnSaveFixNext.disabled = disabled;
+        };
+
+        const saveManualFixHandler = (openNext = false) => this.saveManualFix(openNext, btnSaveFix, findNextUnresolvedRef, setFixSaveButtonsDisabled);
+
+        btnSaveFix.addEventListener('click', () => saveManualFixHandler(false));
+        if (btnSaveFixNext) {
+            btnSaveFixNext.addEventListener('click', () => saveManualFixHandler(true));
+        }
+    }
+
+    async saveManualFix(openNext = false, btnSaveFix, findNextUnresolvedRef, setFixSaveButtonsDisabled) {
+        if (!this.requireRole('accountant', 'save manual fixes')) return;
+        // Re-entrancy guard (double click / Ctrl+Enter while a save or the confirm dialog is pending)
+        if (btnSaveFix.disabled || this._savingManualFix) return;
+        const ref = document.getElementById('fix-ref').value.trim();
+        const correctId = document.getElementById('fix-id').value.trim();
+        const correctName = normalizeItemName(document.getElementById('fix-name').value);
+        const correctMapping = normalizeItemName(document.getElementById('fix-mapping').value);
+        const correctSecondMapping = normalizeItemName(document.getElementById('fix-second-mapping').value);
+
+        if (!ref) return Toast.show('Reference Number is required', 'warning');
+        if (!correctId && !correctName && !correctMapping && !correctSecondMapping) {
+            return Toast.show('Enter at least one value to correct', 'warning');
+        }
+
+        // Disable both save buttons before the first await (the invalid-ID confirm) so a second
+        // click can't start a parallel save; re-enabled on cancel and in finally.
+        this._savingManualFix = true;
+        setFixSaveButtonsDisabled(true);
+
+        if (correctId) {
+            const idStatus = validateID(correctId);
+            if (idStatus !== 'Valid') {
+                const proceedInvalid = await window.customConfirm(
+                    `The Student ID "${correctId}" is invalid (${idStatus}). Saving this ID will mark the transaction status as Error.\n\nDo you still want to save this ID?`,
+                    'Save Anyway', 'Cancel'
+                );
+                if (!proceedInvalid) {
+                    this._savingManualFix = false;
+                    setFixSaveButtonsDisabled(false);
                     return;
                 }
+            }
+        }
 
-                // 1. Live duplicate / adjusted-item check
-                if (dupWarn) {
-                    const conflict = this.findConflictingMapping(query, this.editingMappingOriginalName);
-                    if (conflict) {
-                        const r = conflict.rule;
-                        if (conflict.type === 'direct') {
-                            dupWarn.innerText = `⚠️ "${r.item_name}" already exists in Item Mappings. Click here to edit the original mapping instead.`;
-                        } else {
-                            dupWarn.innerText = `⚠️ "${query}" is already the Adjusted Item Name for original item "${r.item_name}". Click here to edit "${r.item_name}" instead.`;
-                        }
-                        dupWarn.style.display = 'block';
-                        dupWarn.onclick = () => {
-                            const curAdj = normalizeItemName(document.getElementById('map-adjusted').value);
-                            const curCat = normalizeItemName(document.getElementById('map-category').value);
-                            const curSec = normalizeItemName(document.getElementById('map-second-category').value);
-                            this.openMappingModalForEdit(r, {
-                                adjusted_item_name: curAdj || r.adjusted_item_name || '',
-                                mapping: curCat || r.mapping || '',
-                                second_mapping: curSec || r.second_mapping || ''
-                            });
-                            Toast.show(`Switched to editing original mapping "${r.item_name}"`, 'info');
-                        };
-                    } else {
-                        dupWarn.style.display = 'none';
+        try {
+            const isEditMode = document.getElementById('modal-fix-title').innerText === 'Edit Fix';
+            const oldEditingRef = this.editingFixOriginalRef;
+            const isRenamingRef = isEditMode && oldEditingRef && oldEditingRef !== ref;
+
+            let existing = this.allFixesData ? this.findConflictingFix(ref, null) : null;
+            if (!this.allFixesData) {
+                const { data: dbExisting, error: existErr } = await supabase.from('manual_fixes').select('*').eq('reference_number', ref).maybeSingle();
+                if (existErr) throw existErr;
+                existing = dbExisting;
+            }
+            if (existing && (!isEditMode || isRenamingRef)) {
+                if (!await window.customConfirm(`A manual fix for reference "${ref}" already exists. Do you want to update the existing fix?`, 'Update Existing', 'Cancel')) {
+                    return;
+                }
+            }
+
+            if (isRenamingRef) {
+                const { error: delErr } = await supabase.from('manual_fixes').delete().eq('reference_number', oldEditingRef);
+                if (delErr) throw delErr;
+            }
+
+            // When adding a partial fix to an existing reference (not full Edit Mode), preserve existing non-empty fields
+            const mergedFix = (existing && !isEditMode) ? {
+                reference_number: ref,
+                correct_id: correctId || existing.correct_id || null,
+                item_name: correctName || existing.item_name || null,
+                mapping: correctMapping || existing.mapping || null,
+                second_mapping: correctSecondMapping || existing.second_mapping || null
+            } : {
+                reference_number: ref,
+                correct_id: correctId || null,
+                item_name: correctName || null,
+                mapping: correctMapping || null,
+                second_mapping: correctSecondMapping || null
+            };
+
+            const { error } = await supabase.from('manual_fixes').upsert([mergedFix], { onConflict: 'reference_number', ignoreDuplicates: false });
+            if (error) throw error;
+
+            await this.finishManualFixSave({ openNext, findNextUnresolvedRef, ref, isEditMode, oldEditingRef, isRenamingRef, existing, mergedFix });
+        } catch (err) {
+            Toast.show('Error saving fix: ' + err.message, 'error');
+        } finally {
+            this._savingManualFix = false;
+            setFixSaveButtonsDisabled(false);
+        }
+    }
+
+    async finishManualFixSave({ openNext, findNextUnresolvedRef, ref, isEditMode, oldEditingRef, isRenamingRef, existing, mergedFix }) {
+        const prevFix = isRenamingRef
+            ? ((this.allFixesData || []).find(f => f.reference_number === oldEditingRef) || existing)
+            : existing;
+
+        // Update in-memory allFixesData immediately so recompute & table render need 0 extra table downloads
+        if (Array.isArray(this.allFixesData)) {
+            const dropKeys = new Set([ref.toLowerCase()]);
+            if (isRenamingRef && oldEditingRef) dropKeys.add(String(oldEditingRef).trim().toLowerCase());
+            this.allFixesData = this.allFixesData.filter(f => !dropKeys.has(String(f.reference_number || '').trim().toLowerCase()));
+            this.allFixesData.push(mergedFix);
+            this.allFixesData.sort((a, b) => String(a.reference_number || '').localeCompare(String(b.reference_number || '')));
+        }
+
+        const affectedRefs = isRenamingRef ? [oldEditingRef, ref] : [ref];
+        const fixRuleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
+
+        const [, rows] = await Promise.all([
+            this.logAudit(
+                isEditMode ? 'Manual Fix Updated' : 'Single Manual Fix Added',
+                ref,
+                {
+                    ...(isRenamingRef ? { ...mergedFix, previous_reference_number: oldEditingRef } : mergedFix),
+                    revert_data: {
+                        table_name: 'manual_fixes',
+                        operation: prevFix ? 'upsert' : 'delete',
+                        previous_rows: prevFix ? [prevFix] : [{ reference_number: ref }]
                     }
                 }
+            ),
+            fetchByIn('transactions', fixRuleCols, 'reference_number', affectedRefs)
+        ]);
 
-                // 2. Smart Fuzzy Suggestion
-                if (!suggestDiv) return;
-                if (query.length < 3) {
-                    suggestDiv.style.display = 'none';
-                    return;
-                }
-                if (typeof Fuse === 'undefined') {
-                    await ensureFuse().catch(() => {});
-                }
-                if (typeof Fuse === 'undefined') {
-                    suggestDiv.style.display = 'none';
-                    return;
-                }
-                const fuse = new Fuse(this.mappingSuggestCache || [], { keys: ['item_name'], threshold: 0.3 });
-                const results = fuse.search(query).filter(r => normalizeItemName(r.item.item_name).toLowerCase() !== query.toLowerCase());
-                if (results.length > 0) {
-                    const topMatch = results[0].item;
-                    const secLabel = topMatch.second_mapping ? ` / "${topMatch.second_mapping}"` : '';
-                    suggestDiv.innerText = `💡 Smart Suggestion: Click to map to "${topMatch.mapping}"${secLabel} (similar to ${topMatch.item_name})`;
-                    suggestDiv.style.display = 'block';
-                    suggestDiv.onclick = () => {
-                        document.getElementById('map-category').value = topMatch.mapping || '';
-                        if (topMatch.second_mapping && !document.getElementById('map-second-category').value.trim()) {
-                            document.getElementById('map-second-category').value = topMatch.second_mapping;
-                        }
-                        suggestDiv.style.display = 'none';
-                        Toast.show('Applied Smart Suggestion!', 'success');
-                    };
-                } else {
-                    suggestDiv.style.display = 'none';
-                }
-            }, 250);
+        const all = await recomputeTransactions(rows, {
+            includeLocked: true,
+            mappings: this.allMappingsData || undefined,
+            fixes: this.allFixesData || [mergedFix]
         });
+        const lockedChanges = all.filter(c => c.diff.locked);
+        let applyToLocked = false;
 
+        if (lockedChanges.length > 0) {
+            applyToLocked = await window.customConfirm(
+                `Transaction "${ref}" is settled or already recorded in ERP. Changing it here will NOT change what was already posted to ERP. Do you want to apply this fix to the transaction anyway?`,
+                'Apply Anyway', 'Leave Unchanged'
+            );
+        }
+
+        const toApply = applyToLocked ? all : all.filter(c => !c.diff.locked);
+        const updated = toApply.length > 0 ? await updateRuleFields(toApply) : 0;
+        const foreignUpdated = await this.applyManualFixesToForeignTransactions(this.allFixesData || [mergedFix]);
+        if (updated > 0 || foreignUpdated > 0) this.markTransactionsChanged();
+
+        const lockedSkipped = all.length - toApply.length;
+        let summaryMsg = `${updated + foreignUpdated} transaction(s) updated.`;
+        if (lockedSkipped > 0) summaryMsg += ` ${lockedSkipped} settled/ERP-recorded transaction(s) left unchanged.`;
+
+        Toast.show(`Manual fix saved. ${summaryMsg}`, 'success');
+        if (openNext) this.fixNextVisitedRefs.add(ref);
+        document.getElementById('modal-fix').classList.add('hidden');
+        this.resetFixModal();
+
+        if (Array.isArray(this.allFixesData)) {
+            this.updateFixesStatsAndDropdowns(this.allFixesData);
+            this.renderFixesPage();
+            this.syncUnresolvedAfterFixChange(rows, toApply);
+        } else {
+            this.loadFixes();
+        }
+        if (document.getElementById('view-transactions')?.classList.contains('active')) {
+            this.loadTransactions();
+        }
+        if (document.getElementById('view-erp-export')?.classList.contains('active')) {
+            this.loadErpExport({ refresh: true });
+        }
+        if (document.getElementById('view-automatcher')?.classList.contains('active')) {
+            this.runAutoMatcher();
+        }
+
+        if (openNext) {
+            // Picked AFTER the unresolved list was synced, so rows that just became
+            // Valid / Exempt are gone and the saved (or skipped) reference is excluded.
+            const nextUnresolvedRef = findNextUnresolvedRef(ref);
+            if (nextUnresolvedRef) {
+                await this.openQuickFixForRef(nextUnresolvedRef);
+            } else {
+                Toast.show('All visible unresolved issues have been addressed!', 'info');
+            }
+        }
+    }
+
+    initFixModalInputs() {
         // Open Fix Modal
         document.getElementById('btn-add-fix').addEventListener('click', () => {
             this.resetFixModal('Add Fix');
@@ -690,7 +834,9 @@ class MappingsFixesUiMixin {
                 this.updateFixItemSuggestion(e.target.value);
             }, 200);
         });
+    }
 
+    initSaveMapping() {
         // Save Mapping (with duplicate & chained-name prevention)
         const btnSaveMapping = document.getElementById('btn-save-mapping');
         btnSaveMapping.addEventListener('click', async () => {
@@ -804,567 +950,107 @@ class MappingsFixesUiMixin {
                 btnSaveMapping.disabled = false;
             }
         });
-
-        // Save Fix (with live ID validation, duplicate protection, reference rename cleanup, and Save & Next Issue)
-        const btnSaveFix = document.getElementById('btn-save-fix');
-        const btnSaveFixNext = document.getElementById('btn-save-fix-next');
-        // References already handled by "Save & Next Issue" in this session (fixed, or left
-        // unchanged because settled / ERP-recorded). Never offered again by Save & Next, so the
-        // queue cannot loop back to a locked or skipped row. ("Fix" buttons still open them.)
-        if (!(this.fixNextVisitedRefs instanceof Set)) this.fixNextVisitedRefs = new Set();
-        const findNextUnresolvedRef = (excludeRef) => {
-            const excl = String(excludeRef || '').trim();
-            const visited = this.fixNextVisitedRefs;
-            const isCandidate = (ref, tx) => ref && ref !== excl && !visited.has(ref) && !(tx && isNonInvalidTransaction(tx));
-            if (this.unresolvedTxByRef instanceof Map && this.unresolvedTxByRef.size > 0) {
-                for (const [candidateRef, tx] of this.unresolvedTxByRef.entries()) {
-                    if (isCandidate(candidateRef, tx)) return candidateRef;
-                }
-            }
-            for (const tx of (this.currentPageTransactions || [])) {
-                const r = String(tx?.reference_number || '').trim();
-                if (isCandidate(r, tx)) return r;
-            }
-            return null;
-        };
-
-        const setFixSaveButtonsDisabled = (disabled) => {
-            btnSaveFix.disabled = disabled;
-            if (btnSaveFixNext) btnSaveFixNext.disabled = disabled;
-        };
-
-        const saveManualFixHandler = async (openNext = false) => {
-            if (!this.requireRole('accountant', 'save manual fixes')) return;
-            // Re-entrancy guard (double click / Ctrl+Enter while a save or the confirm dialog is pending)
-            if (btnSaveFix.disabled || this._savingManualFix) return;
-            const ref = document.getElementById('fix-ref').value.trim();
-            const correctId = document.getElementById('fix-id').value.trim();
-            const correctName = normalizeItemName(document.getElementById('fix-name').value);
-            const correctMapping = normalizeItemName(document.getElementById('fix-mapping').value);
-            const correctSecondMapping = normalizeItemName(document.getElementById('fix-second-mapping').value);
-
-            if (!ref) return Toast.show('Reference Number is required', 'warning');
-            if (!correctId && !correctName && !correctMapping && !correctSecondMapping) {
-                return Toast.show('Enter at least one value to correct', 'warning');
-            }
-
-            // Disable both save buttons before the first await (the invalid-ID confirm) so a second
-            // click can't start a parallel save; re-enabled on cancel and in finally.
-            this._savingManualFix = true;
-            setFixSaveButtonsDisabled(true);
-
-            if (correctId) {
-                const idStatus = validateID(correctId);
-                if (idStatus !== 'Valid') {
-                    const proceedInvalid = await window.customConfirm(
-                        `The Student ID "${correctId}" is invalid (${idStatus}). Saving this ID will mark the transaction status as Error.\n\nDo you still want to save this ID?`,
-                        'Save Anyway', 'Cancel'
-                    );
-                    if (!proceedInvalid) {
-                        this._savingManualFix = false;
-                        setFixSaveButtonsDisabled(false);
-                        return;
-                    }
-                }
-            }
-
-            try {
-                const isEditMode = document.getElementById('modal-fix-title').innerText === 'Edit Fix';
-                const oldEditingRef = this.editingFixOriginalRef;
-                const isRenamingRef = isEditMode && oldEditingRef && oldEditingRef !== ref;
-
-                let existing = this.allFixesData ? this.findConflictingFix(ref, null) : null;
-                if (!this.allFixesData) {
-                    const { data: dbExisting, error: existErr } = await supabase.from('manual_fixes').select('*').eq('reference_number', ref).maybeSingle();
-                    if (existErr) throw existErr;
-                    existing = dbExisting;
-                }
-                if (existing && (!isEditMode || isRenamingRef)) {
-                    if (!await window.customConfirm(`A manual fix for reference "${ref}" already exists. Do you want to update the existing fix?`, 'Update Existing', 'Cancel')) {
-                        return;
-                    }
-                }
-
-                if (isRenamingRef) {
-                    const { error: delErr } = await supabase.from('manual_fixes').delete().eq('reference_number', oldEditingRef);
-                    if (delErr) throw delErr;
-                }
-
-                // When adding a partial fix to an existing reference (not full Edit Mode), preserve existing non-empty fields
-                const mergedFix = (existing && !isEditMode) ? {
-                    reference_number: ref,
-                    correct_id: correctId || existing.correct_id || null,
-                    item_name: correctName || existing.item_name || null,
-                    mapping: correctMapping || existing.mapping || null,
-                    second_mapping: correctSecondMapping || existing.second_mapping || null
-                } : {
-                    reference_number: ref,
-                    correct_id: correctId || null,
-                    item_name: correctName || null,
-                    mapping: correctMapping || null,
-                    second_mapping: correctSecondMapping || null
-                };
-
-                const { error } = await supabase.from('manual_fixes').upsert([mergedFix], { onConflict: 'reference_number', ignoreDuplicates: false });
-                if (error) throw error;
-
-                const prevFix = isRenamingRef
-                    ? ((this.allFixesData || []).find(f => f.reference_number === oldEditingRef) || existing)
-                    : existing;
-
-                // Update in-memory allFixesData immediately so recompute & table render need 0 extra table downloads
-                if (Array.isArray(this.allFixesData)) {
-                    const dropKeys = new Set([ref.toLowerCase()]);
-                    if (isRenamingRef && oldEditingRef) dropKeys.add(String(oldEditingRef).trim().toLowerCase());
-                    this.allFixesData = this.allFixesData.filter(f => !dropKeys.has(String(f.reference_number || '').trim().toLowerCase()));
-                    this.allFixesData.push(mergedFix);
-                    this.allFixesData.sort((a, b) => String(a.reference_number || '').localeCompare(String(b.reference_number || '')));
-                }
-
-                const affectedRefs = isRenamingRef ? [oldEditingRef, ref] : [ref];
-                const fixRuleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
-
-                const [, rows] = await Promise.all([
-                    this.logAudit(
-                        isEditMode ? 'Manual Fix Updated' : 'Single Manual Fix Added',
-                        ref,
-                        {
-                            ...(isRenamingRef ? { ...mergedFix, previous_reference_number: oldEditingRef } : mergedFix),
-                            revert_data: {
-                                table_name: 'manual_fixes',
-                                operation: prevFix ? 'upsert' : 'delete',
-                                previous_rows: prevFix ? [prevFix] : [{ reference_number: ref }]
-                            }
-                        }
-                    ),
-                    fetchByIn('transactions', fixRuleCols, 'reference_number', affectedRefs)
-                ]);
-
-                const all = await recomputeTransactions(rows, {
-                    includeLocked: true,
-                    mappings: this.allMappingsData || undefined,
-                    fixes: this.allFixesData || [mergedFix]
-                });
-                const lockedChanges = all.filter(c => c.diff.locked);
-                let applyToLocked = false;
-
-                if (lockedChanges.length > 0) {
-                    applyToLocked = await window.customConfirm(
-                        `Transaction "${ref}" is settled or already recorded in ERP. Changing it here will NOT change what was already posted to ERP. Do you want to apply this fix to the transaction anyway?`,
-                        'Apply Anyway', 'Leave Unchanged'
-                    );
-                }
-
-                const toApply = applyToLocked ? all : all.filter(c => !c.diff.locked);
-                const updated = toApply.length > 0 ? await updateRuleFields(toApply) : 0;
-                const foreignUpdated = await this.applyManualFixesToForeignTransactions(this.allFixesData || [mergedFix]);
-                if (updated > 0 || foreignUpdated > 0) this.markTransactionsChanged();
-
-                const lockedSkipped = all.length - toApply.length;
-                let summaryMsg = `${updated + foreignUpdated} transaction(s) updated.`;
-                if (lockedSkipped > 0) summaryMsg += ` ${lockedSkipped} settled/ERP-recorded transaction(s) left unchanged.`;
-
-                Toast.show(`Manual fix saved. ${summaryMsg}`, 'success');
-                if (openNext) this.fixNextVisitedRefs.add(ref);
-                document.getElementById('modal-fix').classList.add('hidden');
-                this.resetFixModal();
-
-                if (Array.isArray(this.allFixesData)) {
-                    this.updateFixesStatsAndDropdowns(this.allFixesData);
-                    this.renderFixesPage();
-                    this.syncUnresolvedAfterFixChange(rows, toApply);
-                } else {
-                    this.loadFixes();
-                }
-                if (document.getElementById('view-transactions')?.classList.contains('active')) {
-                    this.loadTransactions();
-                }
-                if (document.getElementById('view-erp-export')?.classList.contains('active')) {
-                    this.loadErpExport({ refresh: true });
-                }
-                if (document.getElementById('view-automatcher')?.classList.contains('active')) {
-                    this.runAutoMatcher();
-                }
-
-                if (openNext) {
-                    // Picked AFTER the unresolved list was synced, so rows that just became
-                    // Valid / Exempt are gone and the saved (or skipped) reference is excluded.
-                    const nextUnresolvedRef = findNextUnresolvedRef(ref);
-                    if (nextUnresolvedRef) {
-                        await this.openQuickFixForRef(nextUnresolvedRef);
-                    } else {
-                        Toast.show('All visible unresolved issues have been addressed!', 'info');
-                    }
-                }
-            } catch (err) {
-                Toast.show('Error saving fix: ' + err.message, 'error');
-            } finally {
-                this._savingManualFix = false;
-                setFixSaveButtonsDisabled(false);
-            }
-        };
-
-        btnSaveFix.addEventListener('click', () => saveManualFixHandler(false));
-        if (btnSaveFixNext) {
-            btnSaveFixNext.addEventListener('click', () => saveManualFixHandler(true));
-        }
     }
 
-    initBulkUploads() {
-        const handleUpload = async (e, type) => {
-            const input = e.target;
-            const file = input.files[0];
-            if (!file) return;
-            input.value = ''; // Reset so the same file can be selected again
+    initMappingSuggest() {
+        // Smart Mapping Auto-Suggest & Live Duplicate Detection
+        let suggestTimeout;
+        document.getElementById('map-original').addEventListener('input', (e) => {
+            clearTimeout(suggestTimeout);
+            suggestTimeout = setTimeout(async () => {
+                const query = normalizeItemName(e.target.value);
+                const suggestDiv = document.getElementById('mapping-suggestion');
+                const dupWarn = document.getElementById('mapping-duplicate-warning');
 
-            if (this.isBulkUploading) {
-                Toast.show('An upload is already in progress. Please wait.', 'warning');
-                return;
-            }
-            this.isBulkUploading = true;
-
-            const getVal = (row, keyStr) => {
-                const exact = row[keyStr];
-                if (exact !== undefined && exact !== "") return exact;
-                const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-                const foundKey = Object.keys(row).find(k => norm(k) === norm(keyStr));
-                const v = foundKey ? row[foundKey] : null;
-                return v === "" ? null : v;
-            };
-            const clean = v => (v === null || v === undefined) ? null : (String(v).trim() || null);
-
-            const chunkSize = 500;
-            let processed = 0;
-            let inserted = 0;
-
-            try {
-                await ensureXlsx();
-                const buffer = await file.arrayBuffer();
-                const workbook = XLSX.read(buffer, { type: 'array' });
-                const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-                const data = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
-
-                if (data.length === 0) {
-                    Toast.show('File is empty!', 'warning');
+                try {
+                    if (!this.allMappingsData) {
+                        this.allMappingsData = await fetchAll('item_mappings', '*', null, 'item_name');
+                    }
+                    if (!this.mappingSuggestCache) {
+                        this.mappingSuggestCache = this.allMappingsData.filter(m => m.mapping);
+                    }
+                } catch (_err) {
+                    if (suggestDiv) suggestDiv.style.display = 'none';
+                    if (dupWarn) dupWarn.style.display = 'none';
                     return;
                 }
 
-                Toast.show('Uploading... please wait.', 'info');
-
-                if (type === 'mappings') {
-                    const existingAll = await fetchAll('item_mappings', '*', null, 'item_name');
-                    const existingByNorm = new Map();
-                    const existingByAdjNorm = new Map();
-                    for (const ex of existingAll) {
-                        const nk = normalizeItemName(ex.item_name).toLowerCase();
-                        if (nk) existingByNorm.set(nk, ex);
-                        if (ex.adjusted_item_name) {
-                            const ak = normalizeItemName(ex.adjusted_item_name).toLowerCase();
-                            if (ak) existingByAdjNorm.set(ak, ex);
+                // 1. Live duplicate / adjusted-item check
+                if (dupWarn) {
+                    const conflict = this.findConflictingMapping(query, this.editingMappingOriginalName);
+                    if (conflict) {
+                        const r = conflict.rule;
+                        if (conflict.type === 'direct') {
+                            dupWarn.innerText = `⚠️ "${r.item_name}" already exists in Item Mappings. Click here to edit the original mapping instead.`;
+                        } else {
+                            dupWarn.innerText = `⚠️ "${query}" is already the Adjusted Item Name for original item "${r.item_name}". Click here to edit "${r.item_name}" instead.`;
                         }
-                    }
-
-                    const byNormKey = new Map();
-                    let redirectedFromAdjusted = 0;
-                    data.forEach(row => {
-                        let item_name = normalizeItemName(getVal(row, 'Item Name'));
-                        if (!item_name) return;
-                        let adjusted_item_name = normalizeItemName(getVal(row, 'Adjusted Item Name')) || null;
-                        const mapping = normalizeItemName(getVal(row, 'Mapping')) || null;
-                        const second_mapping = normalizeItemName(getVal(row, '2nd Mapping')) || null;
-
-                        let nk = item_name.toLowerCase();
-                        // If the uploaded Item Name is actually an existing (or earlier uploaded) rule's Adjusted Item Name, target the original rule!
-                        if (!existingByNorm.has(nk) && existingByAdjNorm.has(nk)) {
-                            const origRule = existingByAdjNorm.get(nk);
-                            adjusted_item_name = adjusted_item_name || item_name;
-                            item_name = origRule.item_name;
-                            nk = normalizeItemName(item_name).toLowerCase();
-                            redirectedFromAdjusted++;
-                        } else if (existingByNorm.has(nk)) {
-                            item_name = existingByNorm.get(nk).item_name;
-                        }
-
-                        if (adjusted_item_name && adjusted_item_name.toLowerCase() === nk) {
-                            adjusted_item_name = null;
-                        }
-
-                        const prev = byNormKey.get(nk);
-                        const mergedEntry = {
-                            item_name,
-                            adjusted_item_name: adjusted_item_name || (prev ? prev.adjusted_item_name : null),
-                            mapping: mapping || (prev ? prev.mapping : null),
-                            second_mapping: second_mapping || (prev ? prev.second_mapping : null)
+                        dupWarn.style.display = 'block';
+                        dupWarn.onclick = () => {
+                            const curAdj = normalizeItemName(document.getElementById('map-adjusted').value);
+                            const curCat = normalizeItemName(document.getElementById('map-category').value);
+                            const curSec = normalizeItemName(document.getElementById('map-second-category').value);
+                            this.openMappingModalForEdit(r, {
+                                adjusted_item_name: curAdj || r.adjusted_item_name || '',
+                                mapping: curCat || r.mapping || '',
+                                second_mapping: curSec || r.second_mapping || ''
+                            });
+                            Toast.show(`Switched to editing original mapping "${r.item_name}"`, 'info');
                         };
-                        byNormKey.set(nk, mergedEntry);
-                        if (mergedEntry.adjusted_item_name) {
-                            existingByAdjNorm.set(mergedEntry.adjusted_item_name.toLowerCase(), mergedEntry);
-                        }
-                    });
-
-                    const uploadedMappings = Array.from(byNormKey.values());
-                    const matchingExistingCount = uploadedMappings.filter(m => existingByNorm.has(normalizeItemName(m.item_name).toLowerCase())).length;
-
-                    let mappingsToProcess = uploadedMappings;
-                    if (matchingExistingCount > 0) {
-                        const extraNote = redirectedFromAdjusted > 0 ? ` (${redirectedFromAdjusted} row(s) matched an Adjusted Item Name and were linked to their Original Item Name)` : '';
-                        const overwrite = await window.customConfirm(
-                            `Found ${matchingExistingCount} item mapping(s) that already exist in the database${extraNote}. Do you want to update them with the new values?`,
-                            'Update Existing', 'Skip Existing'
-                        );
-                        if (!overwrite) {
-                            mappingsToProcess = uploadedMappings.filter(m => !existingByNorm.has(normalizeItemName(m.item_name).toLowerCase()));
-                        } else {
-                            // Merge blank cells with existing values so partial bulk uploads don't wipe existing fields
-                            mappingsToProcess = uploadedMappings.map(m => {
-                                const old = existingByNorm.get(normalizeItemName(m.item_name).toLowerCase());
-                                if (!old) return m;
-                                return {
-                                    item_name: old.item_name,
-                                    adjusted_item_name: m.adjusted_item_name || old.adjusted_item_name || null,
-                                    mapping: m.mapping || old.mapping || null,
-                                    second_mapping: m.second_mapping || old.second_mapping || null
-                                };
-                            });
-                        }
-                    }
-
-                    if (mappingsToProcess.length === 0) {
-                        Toast.show('No new item mappings to process.', 'info');
-                        return;
-                    }
-
-                    processed = mappingsToProcess.length;
-                    const previouslyRenamedTo = await this.getCurrentAdjustedNames(mappingsToProcess.map(m => m.item_name));
-
-                    for (let i = 0; i < mappingsToProcess.length; i += chunkSize) {
-                        const chunk = mappingsToProcess.slice(i, i + chunkSize);
-                        const { error } = await supabase.from('item_mappings').upsert(chunk, { onConflict: 'item_name', ignoreDuplicates: false });
-                        if (error) throw new Error(`Only ${inserted} of ${mappingsToProcess.length} mappings saved. ${error.message}`);
-                        inserted += chunk.length;
-                    }
-
-                    // Fetch ALL affected transactions first, then update (no paging while modifying)
-                    const rows = await this.fetchTransactionsForItemNames(mappingsToProcess.map(m => m.item_name), [...previouslyRenamedTo, ...mappingsToProcess.map(m => m.adjusted_item_name)]);
-                    const result = await this.reapplyRulesTo(rows);
-
-                    await this.logAudit('Bulk Mappings Uploaded', `Batch of ${inserted} items`, { count: inserted, redirected_from_adjusted: redirectedFromAdjusted, transactions_updated: result.updated, locked_skipped: result.lockedSkipped });
-                    this.mappingSuggestCache = null;
-                    Toast.show(`Uploaded ${inserted} item mappings. ${this.reapplySummary(result)}`, 'success');
-                    this.loadMappings();
-
-                } else if (type === 'fixes') {
-                    const byRef = new Map();
-                    data.forEach(row => {
-                        const rawRef = clean(getVal(row, 'Reference Number'));
-                        const reference_number = rawRef ? String(rawRef).trim() : null;
-                        if (!reference_number || reference_number === 'null') return;
-                        const key = reference_number.toLowerCase();
-                        const prev = byRef.get(key);
-                        const correct_id = clean(getVal(row, 'Correct ID'));
-                        const item_name = clean(getVal(row, 'Item Name')) ? normalizeItemName(clean(getVal(row, 'Item Name'))) : null;
-                        const mapping = clean(getVal(row, 'Mapping')) ? normalizeItemName(clean(getVal(row, 'Mapping'))) : null;
-                        const second_mapping = clean(getVal(row, '2nd Mapping')) ? normalizeItemName(clean(getVal(row, '2nd Mapping'))) : null;
-
-                        if (!correct_id && !item_name && !mapping && !second_mapping && !prev) return;
-
-                        byRef.set(key, {
-                            reference_number: prev ? prev.reference_number : reference_number,
-                            correct_id: correct_id || (prev ? prev.correct_id : null) || null,
-                            item_name: item_name || (prev ? prev.item_name : null) || null,
-                            mapping: mapping || (prev ? prev.mapping : null) || null,
-                            second_mapping: second_mapping || (prev ? prev.second_mapping : null) || null
-                        });
-                    });
-                    const fixes = Array.from(byRef.values());
-
-                    const invalidIdFixes = fixes.filter(f => f.correct_id && validateID(f.correct_id) !== 'Valid');
-                    if (invalidIdFixes.length > 0) {
-                        const sampleRefs = invalidIdFixes.slice(0, 3).map(f => `${f.reference_number} (${f.correct_id})`).join(', ');
-                        const proceedInvalid = await window.customConfirm(
-                            `${invalidIdFixes.length} row(s) in your upload have an invalid Student ID format (e.g., ${sampleRefs}). Saving invalid IDs will mark those transactions as Error.\n\nDo you want to continue uploading them anyway?`,
-                            'Upload Anyway', 'Cancel Upload'
-                        );
-                        if (!proceedInvalid) return;
-                    }
-
-                    const existingRows = Array.isArray(this.allFixesData)
-                        ? this.allFixesData
-                        : await fetchByIn('manual_fixes', 'reference_number, correct_id, item_name, mapping, second_mapping', 'reference_number', fixes.map(f => f.reference_number), 'reference_number', 500);
-                    const uploadedKeys = new Set(fixes.map(f => String(f.reference_number).trim().toLowerCase()));
-                    const existingMap = new Map(
-                        existingRows
-                            .filter(r => uploadedKeys.has(String(r.reference_number || '').trim().toLowerCase()))
-                            .map(r => [String(r.reference_number).trim().toLowerCase(), r])
-                    );
-
-                    let fixesToProcess = fixes;
-                    if (existingMap.size > 0) {
-                        const overwrite = await window.customConfirm(`Found ${existingMap.size} fixes that already exist in the database. Do you want to update them with the new values?`, 'Update Existing', 'Skip Existing');
-                        if (!overwrite) {
-                            fixesToProcess = fixes.filter(f => !existingMap.has(String(f.reference_number).trim().toLowerCase()));
-                        } else {
-                            // Merge blank cells with existing values so partial bulk uploads don't wipe existing fields
-                            fixesToProcess = fixes.map(f => {
-                                const old = existingMap.get(String(f.reference_number).trim().toLowerCase());
-                                if (!old) return f;
-                                return {
-                                    reference_number: old.reference_number || f.reference_number,
-                                    correct_id: f.correct_id || old.correct_id || null,
-                                    item_name: f.item_name || old.item_name || null,
-                                    mapping: f.mapping || old.mapping || null,
-                                    second_mapping: f.second_mapping || old.second_mapping || null
-                                };
-                            });
-                        }
-                    }
-
-                    if (fixesToProcess.length === 0) {
-                        Toast.show('No new fixes to process.', 'info');
-                        return;
-                    }
-                    processed = fixesToProcess.length;
-
-                    // Upsert manual_fixes chunks in parallel (4x concurrency)
-                    const upsertTasks = [];
-                    for (let i = 0; i < fixesToProcess.length; i += chunkSize) {
-                        const chunk = fixesToProcess.slice(i, i + chunkSize);
-                        upsertTasks.push(async () => {
-                            const { error } = await supabase.from('manual_fixes').upsert(chunk, { onConflict: 'reference_number', ignoreDuplicates: false });
-                            if (error) throw new Error(`Only ${inserted} of ${fixesToProcess.length} fixes saved. ${error.message}`);
-                            inserted += chunk.length;
-                        });
-                    }
-                    await runConcurrent(upsertTasks, 4);
-
-                    // Update in-memory allFixesData if cached
-                    if (Array.isArray(this.allFixesData)) {
-                        const byKey = new Map(this.allFixesData.map(f => [String(f.reference_number || '').trim().toLowerCase(), f]));
-                        for (const f of fixesToProcess) {
-                            byKey.set(String(f.reference_number || '').trim().toLowerCase(), f);
-                        }
-                        this.allFixesData = Array.from(byKey.values()).sort((a, b) =>
-                            String(a.reference_number || '').localeCompare(String(b.reference_number || ''))
-                        );
-                    }
-
-                    // Fetch only rule columns (not '*') and pass cached fixes/mappings into reapplyRulesTo
-                    const fixRuleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
-                    const rows = await fetchByIn('transactions', fixRuleCols, 'reference_number', fixesToProcess.map(f => f.reference_number));
-                    const result = await this.reapplyRulesTo(rows, {
-                        fixes: this.allFixesData || fixesToProcess,
-                        mappings: this.allMappingsData || undefined
-                    });
-                    const foreignUpdated = await this.applyManualFixesToForeignTransactions(this.allFixesData || fixesToProcess);
-
-                    await this.logAudit('Bulk Fixes Uploaded', `Batch of ${inserted} items`, { count: inserted, transactions_updated: result.updated + foreignUpdated, foreign_updated: foreignUpdated, locked_skipped: result.lockedSkipped });
-                    const foreignMsg = foreignUpdated > 0 ? ` (${foreignUpdated} foreign deposit(s) updated)` : '';
-                    Toast.show(`Uploaded ${inserted} manual fixes. ${this.reapplySummary(result)}${foreignMsg}`, 'success');
-                    if (Array.isArray(this.allFixesData)) {
-                        this.updateFixesStatsAndDropdowns(this.allFixesData);
-                        this.renderFixesPage();
-                        this.syncUnresolvedAfterFixChange(rows, result.appliedChanges || []);
                     } else {
-                        this.loadFixes();
+                        dupWarn.style.display = 'none';
                     }
                 }
 
-                await this.recordBatch(file.name, type, processed, inserted, null);
-            } catch (err) {
-                Toast.show('Upload error: ' + err.message, 'error');
-                await this.recordBatch(file.name, type, processed, inserted, err.message);
-            } finally {
-                this.isBulkUploading = false;
-            }
-        };
+                // 2. Smart Fuzzy Suggestion
+                if (!suggestDiv) return;
+                if (query.length < 3) {
+                    suggestDiv.style.display = 'none';
+                    return;
+                }
+                if (typeof Fuse === 'undefined') {
+                    await ensureFuse().catch(() => {});
+                }
+                if (typeof Fuse === 'undefined') {
+                    suggestDiv.style.display = 'none';
+                    return;
+                }
+                const fuse = new Fuse(this.mappingSuggestCache || [], { keys: ['item_name'], threshold: 0.3 });
+                const results = fuse.search(query).filter(r => normalizeItemName(r.item.item_name).toLowerCase() !== query.toLowerCase());
+                if (results.length > 0) {
+                    const topMatch = results[0].item;
+                    const secLabel = topMatch.second_mapping ? ` / "${topMatch.second_mapping}"` : '';
+                    suggestDiv.innerText = `💡 Smart Suggestion: Click to map to "${topMatch.mapping}"${secLabel} (similar to ${topMatch.item_name})`;
+                    suggestDiv.style.display = 'block';
+                    suggestDiv.onclick = () => {
+                        document.getElementById('map-category').value = topMatch.mapping || '';
+                        if (topMatch.second_mapping && !document.getElementById('map-second-category').value.trim()) {
+                            document.getElementById('map-second-category').value = topMatch.second_mapping;
+                        }
+                        suggestDiv.style.display = 'none';
+                        Toast.show('Applied Smart Suggestion!', 'success');
+                    };
+                } else {
+                    suggestDiv.style.display = 'none';
+                }
+            }, 250);
+        });
+    }
+
+    initBulkUploads() {
+        const handleUpload = (e, type) => this.handleBulkUpload(e, type);
 
         document.getElementById('file-upload-mappings').addEventListener('change', (e) => handleUpload(e, 'mappings'));
         document.getElementById('file-upload-fixes').addEventListener('change', (e) => handleUpload(e, 'fixes'));
 
-        // Templates
-        document.getElementById('btn-template-mappings').addEventListener('click', async () => {
-            await ensureXlsx();
-            const worksheet = XLSX.utils.json_to_sheet([{
-                "Item Name": "",
-                "Adjusted Item Name": "",
-                "Mapping": "",
-                "2nd Mapping": ""
-            }]);
-            const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Template");
-            writeCompressedExcel(workbook, "Item_Mappings_Template.xlsx");
-        });
+        this.initUploadTemplates();
 
-        document.getElementById('btn-template-fixes').addEventListener('click', async () => {
-            await ensureXlsx();
-            const worksheet = XLSX.utils.json_to_sheet([{
-                "Reference Number": "",
-                "Correct ID": "",
-                "Item Name": "",
-                "Mapping": "",
-                "2nd Mapping": ""
-            }]);
-            const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Template");
-            writeCompressedExcel(workbook, "Manual_Fixes_Template.xlsx");
-        });
+        this.initFixesFilters();
 
-        // Manual Fixes Search, Filters, Deduplicate & Unresolved Transactions Panel
-        const fixesSearch = document.getElementById('fixes-search');
-        let fixesSearchTimeout;
-        fixesSearch?.addEventListener('input', () => {
-            clearTimeout(fixesSearchTimeout);
-            fixesSearchTimeout = setTimeout(() => {
-                this.fixesPage = 1;
-                this.renderFixesPage();
-            }, 250);
-        });
+        this.initMappingsFilters();
+    }
 
-        ['fixes-filter-type', 'fixes-filter-category'].forEach(id => {
-            document.getElementById(id)?.addEventListener('change', () => {
-                this.fixesPage = 1;
-                this.renderFixesPage();
-            });
-        });
-
-        document.getElementById('btn-clear-fixes-filters')?.addEventListener('click', () => {
-            const s = document.getElementById('fixes-search');
-            const t = document.getElementById('fixes-filter-type');
-            const c = document.getElementById('fixes-filter-category');
-            if (s) s.value = '';
-            if (t) t.value = '';
-            if (c) c.value = '';
-            this.fixesPage = 1;
-            this.renderFixesPage();
-        });
-
-        document.getElementById('btn-dedup-fixes')?.addEventListener('click', async () => {
-            const btn = document.getElementById('btn-dedup-fixes');
-            const origHtml = btn.innerHTML;
-            btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Cleaning...';
-            btn.disabled = true;
-            if (window.lucide) lucide.createIcons({ root: btn });
-            try {
-                await this.deduplicateManualFixes({ silent: false });
-            } finally {
-                btn.innerHTML = origHtml;
-                btn.disabled = false;
-                if (window.lucide) lucide.createIcons({ root: btn });
-            }
-        });
-
-        document.getElementById('btn-toggle-unresolved-tx-panel')?.addEventListener('click', () => {
-            const panel = document.getElementById('unresolved-tx-panel');
-            if (!panel) return;
-            const willOpen = panel.classList.contains('hidden');
-            panel.classList.toggle('hidden');
-            if (willOpen) this.loadUnresolvedTransactionsSummary();
-        });
-
-        document.getElementById('btn-close-unresolved-tx-panel')?.addEventListener('click', () => {
-            document.getElementById('unresolved-tx-panel')?.classList.add('hidden');
-        });
-
+    initMappingsFilters() {
         // Item Mappings Search, Filters, Deduplicate & Unmapped Panel
         let mappingsSearchTimeout;
         document.getElementById('mappings-search')?.addEventListener('input', () => {
@@ -1423,6 +1109,385 @@ class MappingsFixesUiMixin {
         });
     }
 
+    initFixesFilters() {
+        // Manual Fixes Search, Filters, Deduplicate & Unresolved Transactions Panel
+        const fixesSearch = document.getElementById('fixes-search');
+        let fixesSearchTimeout;
+        fixesSearch?.addEventListener('input', () => {
+            clearTimeout(fixesSearchTimeout);
+            fixesSearchTimeout = setTimeout(() => {
+                this.fixesPage = 1;
+                this.renderFixesPage();
+            }, 250);
+        });
+
+        ['fixes-filter-type', 'fixes-filter-category'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => {
+                this.fixesPage = 1;
+                this.renderFixesPage();
+            });
+        });
+
+        document.getElementById('btn-clear-fixes-filters')?.addEventListener('click', () => {
+            const s = document.getElementById('fixes-search');
+            const t = document.getElementById('fixes-filter-type');
+            const c = document.getElementById('fixes-filter-category');
+            if (s) s.value = '';
+            if (t) t.value = '';
+            if (c) c.value = '';
+            this.fixesPage = 1;
+            this.renderFixesPage();
+        });
+
+        document.getElementById('btn-dedup-fixes')?.addEventListener('click', async () => {
+            const btn = document.getElementById('btn-dedup-fixes');
+            const origHtml = btn.innerHTML;
+            btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Cleaning...';
+            btn.disabled = true;
+            if (window.lucide) lucide.createIcons({ root: btn });
+            try {
+                await this.deduplicateManualFixes({ silent: false });
+            } finally {
+                btn.innerHTML = origHtml;
+                btn.disabled = false;
+                if (window.lucide) lucide.createIcons({ root: btn });
+            }
+        });
+
+        document.getElementById('btn-toggle-unresolved-tx-panel')?.addEventListener('click', () => {
+            const panel = document.getElementById('unresolved-tx-panel');
+            if (!panel) return;
+            const willOpen = panel.classList.contains('hidden');
+            panel.classList.toggle('hidden');
+            if (willOpen) this.loadUnresolvedTransactionsSummary();
+        });
+
+        document.getElementById('btn-close-unresolved-tx-panel')?.addEventListener('click', () => {
+            document.getElementById('unresolved-tx-panel')?.classList.add('hidden');
+        });
+    }
+
+    initUploadTemplates() {
+        // Templates
+        document.getElementById('btn-template-mappings').addEventListener('click', async () => {
+            await ensureXlsx();
+            const worksheet = XLSX.utils.json_to_sheet([{
+                "Item Name": "",
+                "Adjusted Item Name": "",
+                "Mapping": "",
+                "2nd Mapping": ""
+            }]);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, "Template");
+            writeCompressedExcel(workbook, "Item_Mappings_Template.xlsx");
+        });
+
+        document.getElementById('btn-template-fixes').addEventListener('click', async () => {
+            await ensureXlsx();
+            const worksheet = XLSX.utils.json_to_sheet([{
+                "Reference Number": "",
+                "Correct ID": "",
+                "Item Name": "",
+                "Mapping": "",
+                "2nd Mapping": ""
+            }]);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, "Template");
+            writeCompressedExcel(workbook, "Manual_Fixes_Template.xlsx");
+        });
+    }
+
+    async handleBulkUpload(e, type) {
+        const input = e.target;
+        const file = input.files[0];
+        if (!file) return;
+        input.value = ''; // Reset so the same file can be selected again
+
+        if (this.isBulkUploading) {
+            Toast.show('An upload is already in progress. Please wait.', 'warning');
+            return;
+        }
+        this.isBulkUploading = true;
+
+        const getVal = (row, keyStr) => {
+            const exact = row[keyStr];
+            if (exact !== undefined && exact !== "") return exact;
+            const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+            const foundKey = Object.keys(row).find(k => norm(k) === norm(keyStr));
+            const v = foundKey ? row[foundKey] : null;
+            return v === "" ? null : v;
+        };
+        const clean = v => (v === null || v === undefined) ? null : (String(v).trim() || null);
+
+        const chunkSize = 500;
+        let processed = 0;
+        let inserted = 0;
+
+        try {
+            await ensureXlsx();
+            const buffer = await file.arrayBuffer();
+            const workbook = XLSX.read(buffer, { type: 'array' });
+            const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+            const data = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+
+            if (data.length === 0) {
+                Toast.show('File is empty!', 'warning');
+                return;
+            }
+
+            Toast.show('Uploading... please wait.', 'info');
+
+            if (type === 'mappings') {
+                const { existingByNorm, redirectedFromAdjusted, uploadedMappings, matchingExistingCount } = await this.parseMappingUpload(getVal, data);
+
+                const mappingsToProcess = await this.mergeUploadedMappings({ existingByNorm, redirectedFromAdjusted, uploadedMappings, matchingExistingCount });
+
+                if (mappingsToProcess.length === 0) {
+                    Toast.show('No new item mappings to process.', 'info');
+                    return;
+                }
+
+                processed = mappingsToProcess.length;
+                const previouslyRenamedTo = await this.getCurrentAdjustedNames(mappingsToProcess.map(m => m.item_name));
+
+                for (let i = 0; i < mappingsToProcess.length; i += chunkSize) {
+                    const chunk = mappingsToProcess.slice(i, i + chunkSize);
+                    const { error } = await supabase.from('item_mappings').upsert(chunk, { onConflict: 'item_name', ignoreDuplicates: false });
+                    if (error) throw new Error(`Only ${inserted} of ${mappingsToProcess.length} mappings saved. ${error.message}`);
+                    inserted += chunk.length;
+                }
+
+                // Fetch ALL affected transactions first, then update (no paging while modifying)
+                const rows = await this.fetchTransactionsForItemNames(mappingsToProcess.map(m => m.item_name), [...previouslyRenamedTo, ...mappingsToProcess.map(m => m.adjusted_item_name)]);
+                const result = await this.reapplyRulesTo(rows);
+
+                await this.logAudit('Bulk Mappings Uploaded', `Batch of ${inserted} items`, { count: inserted, redirected_from_adjusted: redirectedFromAdjusted, transactions_updated: result.updated, locked_skipped: result.lockedSkipped });
+                this.mappingSuggestCache = null;
+                Toast.show(`Uploaded ${inserted} item mappings. ${this.reapplySummary(result)}`, 'success');
+                this.loadMappings();
+
+            } else if (type === 'fixes') {
+                const fixes = this.parseFixUpload(getVal, clean, data);
+
+                const invalidIdFixes = fixes.filter(f => f.correct_id && validateID(f.correct_id) !== 'Valid');
+                if (invalidIdFixes.length > 0) {
+                    const sampleRefs = invalidIdFixes.slice(0, 3).map(f => `${f.reference_number} (${f.correct_id})`).join(', ');
+                    const proceedInvalid = await window.customConfirm(
+                        `${invalidIdFixes.length} row(s) in your upload have an invalid Student ID format (e.g., ${sampleRefs}). Saving invalid IDs will mark those transactions as Error.\n\nDo you want to continue uploading them anyway?`,
+                        'Upload Anyway', 'Cancel Upload'
+                    );
+                    if (!proceedInvalid) return;
+                }
+
+                const existingRows = Array.isArray(this.allFixesData)
+                    ? this.allFixesData
+                    : await fetchByIn('manual_fixes', 'reference_number, correct_id, item_name, mapping, second_mapping', 'reference_number', fixes.map(f => f.reference_number), 'reference_number', 500);
+                const uploadedKeys = new Set(fixes.map(f => String(f.reference_number).trim().toLowerCase()));
+                const existingMap = new Map(
+                    existingRows
+                        .filter(r => uploadedKeys.has(String(r.reference_number || '').trim().toLowerCase()))
+                        .map(r => [String(r.reference_number).trim().toLowerCase(), r])
+                );
+
+                const fixesToProcess = await this.mergeUploadedFixes(fixes, existingMap);
+
+                if (fixesToProcess.length === 0) {
+                    Toast.show('No new fixes to process.', 'info');
+                    return;
+                }
+                processed = fixesToProcess.length;
+
+                // Upsert manual_fixes chunks in parallel (4x concurrency)
+                const upsertTasks = [];
+                for (let i = 0; i < fixesToProcess.length; i += chunkSize) {
+                    const chunk = fixesToProcess.slice(i, i + chunkSize);
+                    upsertTasks.push(async () => {
+                        const { error } = await supabase.from('manual_fixes').upsert(chunk, { onConflict: 'reference_number', ignoreDuplicates: false });
+                        if (error) throw new Error(`Only ${inserted} of ${fixesToProcess.length} fixes saved. ${error.message}`);
+                        inserted += chunk.length;
+                    });
+                }
+                await runConcurrent(upsertTasks, 4);
+
+                this.cacheUploadedFixes(fixesToProcess);
+
+                // Fetch only rule columns (not '*') and pass cached fixes/mappings into reapplyRulesTo
+                const fixRuleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, item_price, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
+                const rows = await fetchByIn('transactions', fixRuleCols, 'reference_number', fixesToProcess.map(f => f.reference_number));
+                const result = await this.reapplyRulesTo(rows, {
+                    fixes: this.allFixesData || fixesToProcess,
+                    mappings: this.allMappingsData || undefined
+                });
+                const foreignUpdated = await this.applyManualFixesToForeignTransactions(this.allFixesData || fixesToProcess);
+
+                await this.logAudit('Bulk Fixes Uploaded', `Batch of ${inserted} items`, { count: inserted, transactions_updated: result.updated + foreignUpdated, foreign_updated: foreignUpdated, locked_skipped: result.lockedSkipped });
+                const foreignMsg = foreignUpdated > 0 ? ` (${foreignUpdated} foreign deposit(s) updated)` : '';
+                Toast.show(`Uploaded ${inserted} manual fixes. ${this.reapplySummary(result)}${foreignMsg}`, 'success');
+                if (Array.isArray(this.allFixesData)) {
+                    this.updateFixesStatsAndDropdowns(this.allFixesData);
+                    this.renderFixesPage();
+                    this.syncUnresolvedAfterFixChange(rows, result.appliedChanges || []);
+                } else {
+                    this.loadFixes();
+                }
+            }
+
+            await this.recordBatch(file.name, type, processed, inserted, null);
+        } catch (err) {
+            Toast.show('Upload error: ' + err.message, 'error');
+            await this.recordBatch(file.name, type, processed, inserted, err.message);
+        } finally {
+            this.isBulkUploading = false;
+        }
+    }
+
+    cacheUploadedFixes(fixesToProcess) {
+        // Update in-memory allFixesData if cached
+        if (Array.isArray(this.allFixesData)) {
+            const byKey = new Map(this.allFixesData.map(f => [String(f.reference_number || '').trim().toLowerCase(), f]));
+            for (const f of fixesToProcess) {
+                byKey.set(String(f.reference_number || '').trim().toLowerCase(), f);
+            }
+            this.allFixesData = Array.from(byKey.values()).sort((a, b) =>
+                String(a.reference_number || '').localeCompare(String(b.reference_number || ''))
+            );
+        }
+    }
+
+    async mergeUploadedFixes(fixes, existingMap) {
+        let fixesToProcess = fixes;
+        if (existingMap.size > 0) {
+            const overwrite = await window.customConfirm(`Found ${existingMap.size} fixes that already exist in the database. Do you want to update them with the new values?`, 'Update Existing', 'Skip Existing');
+            if (!overwrite) {
+                fixesToProcess = fixes.filter(f => !existingMap.has(String(f.reference_number).trim().toLowerCase()));
+            } else {
+                // Merge blank cells with existing values so partial bulk uploads don't wipe existing fields
+                fixesToProcess = fixes.map(f => {
+                    const old = existingMap.get(String(f.reference_number).trim().toLowerCase());
+                    if (!old) return f;
+                    return {
+                        reference_number: old.reference_number || f.reference_number,
+                        correct_id: f.correct_id || old.correct_id || null,
+                        item_name: f.item_name || old.item_name || null,
+                        mapping: f.mapping || old.mapping || null,
+                        second_mapping: f.second_mapping || old.second_mapping || null
+                    };
+                });
+            }
+        }
+        return fixesToProcess;
+    }
+
+    parseFixUpload(getVal, clean, data) {
+        const byRef = new Map();
+        data.forEach(row => {
+            const rawRef = clean(getVal(row, 'Reference Number'));
+            const reference_number = rawRef ? String(rawRef).trim() : null;
+            if (!reference_number || reference_number === 'null') return;
+            const key = reference_number.toLowerCase();
+            const prev = byRef.get(key);
+            const correct_id = clean(getVal(row, 'Correct ID'));
+            const item_name = clean(getVal(row, 'Item Name')) ? normalizeItemName(clean(getVal(row, 'Item Name'))) : null;
+            const mapping = clean(getVal(row, 'Mapping')) ? normalizeItemName(clean(getVal(row, 'Mapping'))) : null;
+            const second_mapping = clean(getVal(row, '2nd Mapping')) ? normalizeItemName(clean(getVal(row, '2nd Mapping'))) : null;
+
+            if (!correct_id && !item_name && !mapping && !second_mapping && !prev) return;
+
+            byRef.set(key, {
+                reference_number: prev ? prev.reference_number : reference_number,
+                correct_id: correct_id || (prev ? prev.correct_id : null) || null,
+                item_name: item_name || (prev ? prev.item_name : null) || null,
+                mapping: mapping || (prev ? prev.mapping : null) || null,
+                second_mapping: second_mapping || (prev ? prev.second_mapping : null) || null
+            });
+        });
+        const fixes = Array.from(byRef.values());
+        return fixes;
+    }
+
+    async mergeUploadedMappings({ existingByNorm, redirectedFromAdjusted, uploadedMappings, matchingExistingCount }) {
+        let mappingsToProcess = uploadedMappings;
+        if (matchingExistingCount > 0) {
+            const extraNote = redirectedFromAdjusted > 0 ? ` (${redirectedFromAdjusted} row(s) matched an Adjusted Item Name and were linked to their Original Item Name)` : '';
+            const overwrite = await window.customConfirm(
+                `Found ${matchingExistingCount} item mapping(s) that already exist in the database${extraNote}. Do you want to update them with the new values?`,
+                'Update Existing', 'Skip Existing'
+            );
+            if (!overwrite) {
+                mappingsToProcess = uploadedMappings.filter(m => !existingByNorm.has(normalizeItemName(m.item_name).toLowerCase()));
+            } else {
+                // Merge blank cells with existing values so partial bulk uploads don't wipe existing fields
+                mappingsToProcess = uploadedMappings.map(m => {
+                    const old = existingByNorm.get(normalizeItemName(m.item_name).toLowerCase());
+                    if (!old) return m;
+                    return {
+                        item_name: old.item_name,
+                        adjusted_item_name: m.adjusted_item_name || old.adjusted_item_name || null,
+                        mapping: m.mapping || old.mapping || null,
+                        second_mapping: m.second_mapping || old.second_mapping || null
+                    };
+                });
+            }
+        }
+        return mappingsToProcess;
+    }
+
+    async parseMappingUpload(getVal, data) {
+        const existingAll = await fetchAll('item_mappings', '*', null, 'item_name');
+        const existingByNorm = new Map();
+        const existingByAdjNorm = new Map();
+        for (const ex of existingAll) {
+            const nk = normalizeItemName(ex.item_name).toLowerCase();
+            if (nk) existingByNorm.set(nk, ex);
+            if (ex.adjusted_item_name) {
+                const ak = normalizeItemName(ex.adjusted_item_name).toLowerCase();
+                if (ak) existingByAdjNorm.set(ak, ex);
+            }
+        }
+
+        const byNormKey = new Map();
+        let redirectedFromAdjusted = 0;
+        data.forEach(row => {
+            let item_name = normalizeItemName(getVal(row, 'Item Name'));
+            if (!item_name) return;
+            let adjusted_item_name = normalizeItemName(getVal(row, 'Adjusted Item Name')) || null;
+            const mapping = normalizeItemName(getVal(row, 'Mapping')) || null;
+            const second_mapping = normalizeItemName(getVal(row, '2nd Mapping')) || null;
+
+            let nk = item_name.toLowerCase();
+            // If the uploaded Item Name is actually an existing (or earlier uploaded) rule's Adjusted Item Name, target the original rule!
+            if (!existingByNorm.has(nk) && existingByAdjNorm.has(nk)) {
+                const origRule = existingByAdjNorm.get(nk);
+                adjusted_item_name = adjusted_item_name || item_name;
+                item_name = origRule.item_name;
+                nk = normalizeItemName(item_name).toLowerCase();
+                redirectedFromAdjusted++;
+            } else if (existingByNorm.has(nk)) {
+                item_name = existingByNorm.get(nk).item_name;
+            }
+
+            if (adjusted_item_name && adjusted_item_name.toLowerCase() === nk) {
+                adjusted_item_name = null;
+            }
+
+            const prev = byNormKey.get(nk);
+            const mergedEntry = {
+                item_name,
+                adjusted_item_name: adjusted_item_name || (prev ? prev.adjusted_item_name : null),
+                mapping: mapping || (prev ? prev.mapping : null),
+                second_mapping: second_mapping || (prev ? prev.second_mapping : null)
+            };
+            byNormKey.set(nk, mergedEntry);
+            if (mergedEntry.adjusted_item_name) {
+                existingByAdjNorm.set(mergedEntry.adjusted_item_name.toLowerCase(), mergedEntry);
+            }
+        });
+
+        const uploadedMappings = Array.from(byNormKey.values());
+        const matchingExistingCount = uploadedMappings.filter(m => existingByNorm.has(normalizeItemName(m.item_name).toLowerCase())).length;
+        return { existingByNorm, redirectedFromAdjusted, uploadedMappings, matchingExistingCount };
+    }
+
     initReapply() {
         const modal = document.getElementById('modal-reapply-preview');
         const tbody = document.getElementById('reapply-preview-table-body');
@@ -1431,82 +1496,141 @@ class MappingsFixesUiMixin {
         const fmt = v => (v === null || v === undefined || v === '') ? 'Empty' : String(v);
 
         // Main "Re-apply Rules" button: compute a preview of every change
-        document.getElementById('btn-reapply-rules').addEventListener('click', () => {
-            withDropdownTaskProgress(
-                'btn-reapply-rules',
-                'Computing...',
-                'Computing rules & fetching transactions...',
-                async (progressToast) => {
-                    try {
-                        if (this.hasRole('admin') && !this._mappingsDedupedOnce) {
-                            await this.deduplicateItemMappings({ silent: true });
+        document.getElementById('btn-reapply-rules').addEventListener('click', () => this.previewReapply({ modal, tbody, selectAll, summaryEl, fmt }));
+
+        // "Select All" checkbox
+        selectAll?.addEventListener('change', (e) => {
+            e.target.indeterminate = false;
+            document.querySelectorAll('.reapply-checkbox:not(:disabled)').forEach(cb => cb.checked = e.target.checked);
+        });
+
+        // "Apply Selected" button: writes only the rule columns of the selected rows
+        document.getElementById('btn-apply-reapply-fixes')?.addEventListener('click', () => this.applyReapplySelection(modal));
+    }
+
+    async applyReapplySelection(modal) {
+        const btn = document.getElementById('btn-apply-reapply-fixes');
+        const originalText = btn.innerHTML;
+
+        const selected = Array.from(document.querySelectorAll('.reapply-checkbox:checked'))
+            .map(cb => (window.reapplyProposals || [])[parseInt(cb.getAttribute('data-index'), 10)])
+            .filter(Boolean);
+
+        if (selected.length === 0) {
+            Toast.show('No transactions selected.', 'info');
+            modal.classList.add('hidden');
+            return;
+        }
+
+        const lockedSelected = selected.filter(p => p.diff.locked).length;
+        if (lockedSelected > 0) {
+            const ok = await window.customConfirm(
+                `${lockedSelected} of the selected transactions are settled or already recorded in ERP. Changing them here will NOT change what was already posted to ERP. Continue?`,
+                'Apply Anyway', 'Cancel');
+            if (!ok) return;
+        }
+
+        btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Applying...';
+        btn.disabled = true;
+        try {
+            const updatedCount = await updateRuleFields(selected.map(p => ({ id: p.tx.id, fields: p.diff.fields, diff: p.diff })));
+            this.markTransactionsChanged();
+
+            await this.logAudit('Rules Re-applied', `Batch of ${updatedCount} transactions`, {
+                count: updatedCount,
+                locked_included: lockedSelected
+            });
+
+            Toast.show(`Successfully updated ${updatedCount} transactions!`, 'success');
+            modal.classList.add('hidden');
+            window.reapplyProposals = [];
+            this.loadTransactions();
+
+        } catch (err) {
+            Toast.show('Error applying rules: ' + err.message, 'error');
+        } finally {
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+            if (window.lucide) lucide.createIcons();
+        }
+    }
+
+    previewReapply({ modal, tbody, selectAll, summaryEl, fmt }) {
+        withDropdownTaskProgress(
+            'btn-reapply-rules',
+            'Computing...',
+            'Computing rules & fetching transactions...',
+            async (progressToast) => {
+                try {
+                    if (this.hasRole('admin') && !this._mappingsDedupedOnce) {
+                        await this.deduplicateItemMappings({ silent: true });
+                    }
+                    const ruleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
+                    const [mappings, fixes, links, txs] = await Promise.all([
+                        fetchAll('item_mappings', '*', null, 'item_name'),
+                        fetchAll('manual_fixes', '*', null, 'reference_number'),
+                        fetchAll('links', 'payment_reference_number, custom_input_value', null, 'payment_reference_number'),
+                        fetchAll('transactions', ruleCols, null, 'id')
+                    ]);
+
+                    progressToast.update(`Evaluating ${txs.length.toLocaleString()} transaction(s) against rules...`);
+                    await new Promise(resolve => setTimeout(resolve, 0));
+
+                    const fixesMap = new Map(fixes.map(f => [String(f.reference_number), f]));
+                    const linksMap = new Map(links.map(l => [String(l.payment_reference_number), l]));
+                    const lookupMapping = buildMappingLookup(mappings);
+
+                    // Same pure function as import / fix save / mapping save: starts from the ORIGINAL
+                    // imported ID and item name, so removed links, fixes and rules are undone too.
+                    const proposals = [];
+                    for (const tx of txs) {
+                        const ref = String(tx.reference_number);
+                        const diff = diffTransaction(tx, { link: linksMap.get(ref), fix: fixesMap.get(ref), lookupMapping });
+                        if (diff.changed) {
+                            proposals.push({
+                                tx,
+                                diff,
+                                periodClosed: this.isDateInClosedPeriod(tx.payment_date)
+                            });
                         }
-                        const ruleCols = 'id, reference_number, payment_date, student_id, original_student_id, item_name, check_column, mapping, second_mapping, id_status, is_settled, erp_batch_number';
-                        const [mappings, fixes, links, txs] = await Promise.all([
-                            fetchAll('item_mappings', '*', null, 'item_name'),
-                            fetchAll('manual_fixes', '*', null, 'reference_number'),
-                            fetchAll('links', 'payment_reference_number, custom_input_value', null, 'payment_reference_number'),
-                            fetchAll('transactions', ruleCols, null, 'id')
-                        ]);
+                    }
+                    window.reapplyProposals = proposals;
 
-                        progressToast.update(`Evaluating ${txs.length.toLocaleString()} transaction(s) against rules...`);
-                        await new Promise(resolve => setTimeout(resolve, 0));
+                    // Also apply manual fixes to Foreign Transactions when Re-apply Rules is clicked
+                    this.allFixesData = fixes;
+                    progressToast.update('Checking manual fixes for BM transactions...');
+                    const foreignReapplied = await this.applyManualFixesToForeignTransactions(fixes);
 
-                        const fixesMap = new Map(fixes.map(f => [String(f.reference_number), f]));
-                        const linksMap = new Map(links.map(l => [String(l.payment_reference_number), l]));
-                        const lookupMapping = buildMappingLookup(mappings);
+                    if (proposals.length === 0) {
+                        progressToast.dismiss();
+                        Toast.show(
+                            foreignReapplied > 0
+                                ? `Applied manual fixes to ${foreignReapplied} foreign transaction(s)!`
+                                : 'No rules need to be applied. Everything is up to date!',
+                            foreignReapplied > 0 ? 'success' : 'info'
+                        );
+                        return;
+                    }
 
-                        // Same pure function as import / fix save / mapping save: starts from the ORIGINAL
-                        // imported ID and item name, so removed links, fixes and rules are undone too.
-                        const proposals = [];
-                        for (const tx of txs) {
-                            const ref = String(tx.reference_number);
-                            const diff = diffTransaction(tx, { link: linksMap.get(ref), fix: fixesMap.get(ref), lookupMapping });
-                            if (diff.changed) {
-                                proposals.push({
-                                    tx,
-                                    diff,
-                                    periodClosed: this.isDateInClosedPeriod(tx.payment_date)
-                                });
-                            }
-                        }
-                        window.reapplyProposals = proposals;
+                    const lockedCount = proposals.filter(p => p.diff.locked).length;
+                    const periodClosedCount = proposals.filter(p => p.periodClosed).length;
+                    if (summaryEl) {
+                        summaryEl.textContent = `${proposals.length} transaction(s) would change.` +
+                            (lockedCount > 0 ? ` ${lockedCount} of them are settled or already recorded in ERP and are not selected by default – changing them does not change what was already posted to ERP.` : '') +
+                            (periodClosedCount > 0 ? ` ${periodClosedCount} transaction(s) belong to closed accounting period(s) and are locked.` : '');
+                    }
 
-                        // Also apply manual fixes to Foreign Transactions when Re-apply Rules is clicked
-                        this.allFixesData = fixes;
-                        progressToast.update('Checking manual fixes for BM transactions...');
-                        const foreignReapplied = await this.applyManualFixesToForeignTransactions(fixes);
-
-                        if (proposals.length === 0) {
-                            progressToast.dismiss();
-                            Toast.show(
-                                foreignReapplied > 0
-                                    ? `Applied manual fixes to ${foreignReapplied} foreign transaction(s)!`
-                                    : 'No rules need to be applied. Everything is up to date!',
-                                foreignReapplied > 0 ? 'success' : 'info'
-                            );
-                            return;
-                        }
-
-                        const lockedCount = proposals.filter(p => p.diff.locked).length;
-                        const periodClosedCount = proposals.filter(p => p.periodClosed).length;
-                        if (summaryEl) {
-                            summaryEl.textContent = `${proposals.length} transaction(s) would change.` +
-                                (lockedCount > 0 ? ` ${lockedCount} of them are settled or already recorded in ERP and are not selected by default – changing them does not change what was already posted to ERP.` : '') +
-                                (periodClosedCount > 0 ? ` ${periodClosedCount} transaction(s) belong to closed accounting period(s) and are locked.` : '');
-                        }
-
-                        tbody.innerHTML = proposals.map((p, idx) => {
-                            const { tx, diff, periodClosed } = p;
-                            const lockBadge = diff.locked
-                                ? ` <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning, #f59e0b);">${tx.erp_batch_number ? 'In ERP' : 'Settled'}</span>`
-                                : '';
-                            const closedBadge = periodClosed
-                                ? ` <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger);">Closed ${escapeHTML(toPeriodMonth(tx.payment_date))}</span>`
-                                : '';
-                            const isDisabled = periodClosed ? 'disabled' : '';
-                            const isChecked = (!diff.locked && !periodClosed) ? 'checked' : '';
-                            return `
+                    tbody.innerHTML = proposals.map((p, idx) => {
+                        const { tx, diff, periodClosed } = p;
+                        const lockBadge = diff.locked
+                            ? ` <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning, #f59e0b);">${tx.erp_batch_number ? 'In ERP' : 'Settled'}</span>`
+                            : '';
+                        const closedBadge = periodClosed
+                            ? ` <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger);">Closed ${escapeHTML(toPeriodMonth(tx.payment_date))}</span>`
+                            : '';
+                        const isDisabled = periodClosed ? 'disabled' : '';
+                        const isChecked = (!diff.locked && !periodClosed) ? 'checked' : '';
+                        return `
                         <tr>
                             <td><input type="checkbox" class="reapply-checkbox" data-index="${idx}" ${isChecked} ${isDisabled}></td>
                             <td>${escapeHTML(tx.reference_number || '')}${lockBadge}${closedBadge}</td>
@@ -1516,79 +1640,24 @@ class MappingsFixesUiMixin {
                             <td style="font-size: 0.85rem; color: var(--text-muted);">${escapeHTML(diff.reasons.join(' + '))}</td>
                         </tr>
                     `;
-                        }).join('');
+                    }).join('');
 
-                        // "Select all" reflects the rows as rendered (locked / period-closed rows start unticked)
-                        const selectableCount = proposals.filter(p => !p.periodClosed).length;
-                        const defaultCheckedCount = proposals.filter(p => !p.periodClosed && !p.diff.locked).length;
-                        if (selectAll) {
-                            selectAll.checked = selectableCount > 0 && defaultCheckedCount === selectableCount;
-                            selectAll.indeterminate = defaultCheckedCount > 0 && defaultCheckedCount < selectableCount;
-                        }
-
-                        progressToast.dismiss();
-                        modal.classList.remove('hidden');
-                    } catch (err) {
-                        progressToast.dismiss();
-                        Toast.show('Error computing rules: ' + err.message, 'error');
+                    // "Select all" reflects the rows as rendered (locked / period-closed rows start unticked)
+                    const selectableCount = proposals.filter(p => !p.periodClosed).length;
+                    const defaultCheckedCount = proposals.filter(p => !p.periodClosed && !p.diff.locked).length;
+                    if (selectAll) {
+                        selectAll.checked = selectableCount > 0 && defaultCheckedCount === selectableCount;
+                        selectAll.indeterminate = defaultCheckedCount > 0 && defaultCheckedCount < selectableCount;
                     }
+
+                    progressToast.dismiss();
+                    modal.classList.remove('hidden');
+                } catch (err) {
+                    progressToast.dismiss();
+                    Toast.show('Error computing rules: ' + err.message, 'error');
                 }
-            );
-        });
-
-        // "Select All" checkbox
-        selectAll?.addEventListener('change', (e) => {
-            e.target.indeterminate = false;
-            document.querySelectorAll('.reapply-checkbox:not(:disabled)').forEach(cb => cb.checked = e.target.checked);
-        });
-
-        // "Apply Selected" button: writes only the rule columns of the selected rows
-        document.getElementById('btn-apply-reapply-fixes')?.addEventListener('click', async () => {
-            const btn = document.getElementById('btn-apply-reapply-fixes');
-            const originalText = btn.innerHTML;
-
-            const selected = Array.from(document.querySelectorAll('.reapply-checkbox:checked'))
-                .map(cb => (window.reapplyProposals || [])[parseInt(cb.getAttribute('data-index'), 10)])
-                .filter(Boolean);
-
-            if (selected.length === 0) {
-                Toast.show('No transactions selected.', 'info');
-                modal.classList.add('hidden');
-                return;
             }
-
-            const lockedSelected = selected.filter(p => p.diff.locked).length;
-            if (lockedSelected > 0) {
-                const ok = await window.customConfirm(
-                    `${lockedSelected} of the selected transactions are settled or already recorded in ERP. Changing them here will NOT change what was already posted to ERP. Continue?`,
-                    'Apply Anyway', 'Cancel');
-                if (!ok) return;
-            }
-
-            btn.innerHTML = '<i data-lucide="loader" class="spin"></i> Applying...';
-            btn.disabled = true;
-            try {
-                const updatedCount = await updateRuleFields(selected.map(p => ({ id: p.tx.id, fields: p.diff.fields, diff: p.diff })));
-                this.markTransactionsChanged();
-
-                await this.logAudit('Rules Re-applied', `Batch of ${updatedCount} transactions`, {
-                    count: updatedCount,
-                    locked_included: lockedSelected
-                });
-
-                Toast.show(`Successfully updated ${updatedCount} transactions!`, 'success');
-                modal.classList.add('hidden');
-                window.reapplyProposals = [];
-                this.loadTransactions();
-
-            } catch (err) {
-                Toast.show('Error applying rules: ' + err.message, 'error');
-            } finally {
-                btn.innerHTML = originalText;
-                btn.disabled = false;
-                if (window.lucide) lucide.createIcons();
-            }
-        });
+        );
     }
 
     async loadMappings() {
@@ -2222,6 +2291,55 @@ class MappingsFixesUiMixin {
             `;
         }).join('');
 
+        this.bindFixRowButtons(tbody, allData);
+
+        this.renderFixesPager({ tbody, pageSize, filteredData, totalPages, startIdx });
+        renderIcons(document.getElementById('view-fixes'));
+    }
+
+    renderFixesPager({ tbody, pageSize, filteredData, totalPages, startIdx }) {
+        const container = tbody.closest('.table-container');
+        if (container) {
+            let pager = document.getElementById('fixes-pagination');
+            if (filteredData.length <= pageSize) {
+                if (pager) pager.remove();
+            } else {
+                if (!pager) {
+                    pager = document.createElement('div');
+                    pager.id = 'fixes-pagination';
+                    pager.className = 'pagination';
+                    container.appendChild(pager);
+                }
+                pager.innerHTML = `
+                    <span class="text-muted">Showing ${startIdx + 1}-${Math.min(startIdx + pageSize, filteredData.length)} of ${filteredData.length} fixes</span>
+                    <div class="pagination-controls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <button class="btn btn-icon" id="btn-fixes-prev" ${this.fixesPage <= 1 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button>
+                        <span>Page ${this.fixesPage} of ${totalPages}</span>
+                        <button class="btn btn-icon" id="btn-fixes-next" ${this.fixesPage >= totalPages ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button>
+                        ${this.pageJump.renderHtml('fixes', totalPages)}
+                    </div>
+                `;
+                pager.querySelector('#btn-fixes-prev')?.addEventListener('click', () => {
+                    if (this.fixesPage > 1) {
+                        this.fixesPage--;
+                        this.renderFixesPage();
+                    }
+                });
+                pager.querySelector('#btn-fixes-next')?.addEventListener('click', () => {
+                    if (this.fixesPage < totalPages) {
+                        this.fixesPage++;
+                        this.renderFixesPage();
+                    }
+                });
+                this.pageJump.bind('fixes', totalPages, (target) => {
+                    this.fixesPage = target;
+                    this.renderFixesPage();
+                }, pager);
+            }
+        }
+    }
+
+    bindFixRowButtons(tbody, allData) {
         // Wire up Edit buttons
         tbody.querySelectorAll('[data-edit-fix]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -2281,47 +2399,6 @@ class MappingsFixesUiMixin {
                 }
             });
         });
-
-        const container = tbody.closest('.table-container');
-        if (container) {
-            let pager = document.getElementById('fixes-pagination');
-            if (filteredData.length <= pageSize) {
-                if (pager) pager.remove();
-            } else {
-                if (!pager) {
-                    pager = document.createElement('div');
-                    pager.id = 'fixes-pagination';
-                    pager.className = 'pagination';
-                    container.appendChild(pager);
-                }
-                pager.innerHTML = `
-                    <span class="text-muted">Showing ${startIdx + 1}-${Math.min(startIdx + pageSize, filteredData.length)} of ${filteredData.length} fixes</span>
-                    <div class="pagination-controls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                        <button class="btn btn-icon" id="btn-fixes-prev" ${this.fixesPage <= 1 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button>
-                        <span>Page ${this.fixesPage} of ${totalPages}</span>
-                        <button class="btn btn-icon" id="btn-fixes-next" ${this.fixesPage >= totalPages ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button>
-                        ${this.pageJump.renderHtml('fixes', totalPages)}
-                    </div>
-                `;
-                pager.querySelector('#btn-fixes-prev')?.addEventListener('click', () => {
-                    if (this.fixesPage > 1) {
-                        this.fixesPage--;
-                        this.renderFixesPage();
-                    }
-                });
-                pager.querySelector('#btn-fixes-next')?.addEventListener('click', () => {
-                    if (this.fixesPage < totalPages) {
-                        this.fixesPage++;
-                        this.renderFixesPage();
-                    }
-                });
-                this.pageJump.bind('fixes', totalPages, (target) => {
-                    this.fixesPage = target;
-                    this.renderFixesPage();
-                }, pager);
-            }
-        }
-        renderIcons(document.getElementById('view-fixes'));
     }
 }
 

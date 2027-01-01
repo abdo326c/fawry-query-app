@@ -301,144 +301,19 @@ export default async function handler(req, res) {
     const cookieOnly = String(req.headers?.['x-fawry-cookie-auth'] || req.headers?.['X-Fawry-Cookie-Auth'] || '') === '1';
 
     if (action === 'session') {
-      const user = await getAuthUser(req, db);
-      if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
-        return sendJson(res, 200, { session: null });
-      }
-      const userObj = buildSessionUser(user.id, user.email, user);
-      if (cookieOnly) {
-        return sendJson(res, 200, {
-          session: {
-            cookie_auth: true,
-            user: userObj
-          }
-        });
-      }
-      const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
-      const token = String(authHeader).replace(/^Bearer\s+/i, '').trim();
-      return sendJson(res, 200, {
-        session: {
-          access_token: token,
-          user: userObj
-        }
-      });
+      return await handleSession({ req, res, db, cookieOnly });
     }
 
     if (action === 'logout') {
-      // Revokes every outstanding token of this login (all devices), not just this one.
-      const user = await getAuthUser(req, db);
-      if (user) {
-        await bumpTokenVersion(db, user.email);
-        clearRoleCache(user.email);
-      }
-      res.setHeader('Set-Cookie', buildSessionCookie('', req, { clear: true }));
-      return sendJson(res, 200, { ok: true });
+      return await handleLogout(req, res, db);
     }
 
     if (action === 'login') {
-      const email = String(body.email || '').trim().toLowerCase();
-      const password = String(body.password || '');
-      if (!email || !password) {
-        return sendJson(res, 400, { error: 'Email and password are required.' });
-      }
-
-      const throttleKeys = attemptKeys(email, clientIp(req));
-      const wait = await reserveAttempt(db, throttleKeys);
-      if (wait > 0) {
-        res.setHeader('Retry-After', String(wait));
-        return sendJson(res, 429, { error: 'Too many failed sign-in attempts. Try again later.' });
-      }
-
-      const userRes = await withDbRetry(() => db.execute({
-        sql: 'SELECT id, email, password_hash FROM app_users WHERE LOWER(TRIM(email)) = ? LIMIT 1',
-        args: [email]
-      }));
-
-      // Unknown email still runs a full (dummy) scrypt verify so timing does not reveal accounts.
-      const passwordOk = await verifyPassword(password, userRes.rows[0]?.password_hash || null);
-      if (!userRes.rows.length || !passwordOk) {
-        return sendJson(res, 401, { error: 'Invalid login credentials.' });
-      }
-      if (wait !== null) await releaseAttempt(db, throttleKeys);
-
-      const dbUser = userRes.rows[0];
-      clearRoleCache(email);
-      const loginState = await withDbRetry(() => getLoginAndRoleState(db, email));
-      const isPrimary = email === PRIMARY_ADMIN_EMAIL;
-      const isActive = isPrimary ? true : Boolean(loginState?.hasRoleRow && loginState?.isActive);
-      const paymentsRole = isPrimary ? 'admin' : (loginState?.hasRoleRow ? (loginState.paymentsRole || 'none') : 'none');
-
-      if (loginState?.hasRoleRow && !isActive) {
-        return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
-      }
-      if (!loginState?.hasRoleRow && !isPrimary) {
-        return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
-      }
-      if (paymentsRole === 'none') {
-        return sendJson(res, 403, {
-          error: 'Your account has access to Finance A/R only and does not have access to Student Payments Database. Contact an administrator.'
-        });
-      }
-
-      if (isLegacyBcryptHash(dbUser.password_hash)) {
-        const upgraded = await hashPasswordAsync(password);
-        await withDbRetry(() => db.execute({
-          sql: "UPDATE app_users SET password_hash = ?, last_sign_in_at = datetime('now') WHERE id = ?",
-          args: [upgraded, dbUser.id]
-        })).catch(() => {});
-      } else {
-        await withDbRetry(() => db.execute({
-          sql: "UPDATE app_users SET last_sign_in_at = datetime('now') WHERE id = ?",
-          args: [dbUser.id]
-        })).catch(() => {});
-      }
-
-      const tv = loginState?.tv ?? (await withDbRetry(() => getTokenVersion(db, email))) ?? 0;
-      const token = createJwt({ sub: dbUser.id, email, tv });
-      const userObj = buildSessionUser(dbUser.id, email, {
-        paymentsRole,
-        arRole: loginState?.arRole || paymentsRole,
-        pgRole: loginState?.pgRole || paymentsRole,
-        ugRole: loginState?.ugRole || paymentsRole
-      });
-      res.setHeader('Set-Cookie', buildSessionCookie(token, req));
-      return sendJson(res, 200, {
-        session: cookieOnly
-          ? { cookie_auth: true, user: userObj }
-          : { access_token: token, user: userObj }
-      });
+      return await handleLogin({ req, res, db, body, cookieOnly });
     }
 
     if (action === 'sso_issue') {
-      const user = await getAuthUser(req, db);
-      if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
-        return sendJson(res, 401, { error: 'Authentication required.' });
-      }
-      const target = String(body.target || 'ar').trim().toLowerCase() || 'ar';
-      // This app only hands sessions to Finance A/R.
-      if (target !== 'ar') {
-        return sendJson(res, 400, { error: 'Unknown handoff target.' });
-      }
-      if (roleLevel(user.arRole || user.ar_role || user.role) < 1) {
-        return sendJson(res, 403, {
-          error: 'Your account does not have access to Finance A/R. Contact an administrator.'
-        });
-      }
-      await ensureSsoTicketsTable(db);
-      const rawTicket = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
-      await withDbRetry(() => db.batch([
-        { sql: "DELETE FROM sso_tickets WHERE expires_at < datetime('now')", args: [] },
-        {
-          sql: `INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at)
-                VALUES (?, ?, ?, ?, ?, datetime('now', '+120 seconds'))`,
-          args: [tokenHash, String(user.id), user.email, Number(user.tokenVersion || 0), target]
-        }
-      ], 'write'));
-      const targetUrl = String(process.env.AR_APP_URL || 'https://finance-a-r.vercel.app')
-        .trim()
-        .replace(/\/+$/, '');
-      return sendJson(res, 200, { ticket: rawTicket, target_url: targetUrl });
+      return await handleSsoIssue({ req, res, db, body });
     }
 
     if (action === 'sso_peek' || action === 'sso_exchange') {
@@ -451,411 +326,31 @@ export default async function handler(req, res) {
     }
 
     if (action === 'sso_peek') {
-      // Says whose ticket this is without using it up, so a browser that is already signed in
-      // as someone else can ask before switching accounts (a handoff link from another person
-      // must not silently replace the session).
-      const rawTicket = String(body.ticket || '').trim();
-      if (!rawTicket) {
-        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
-      }
-      await ensureSsoTicketsTable(db);
-      const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
-      const peekRes = await withDbRetry(() => db.execute({
-        sql: `SELECT email FROM sso_tickets
-              WHERE token_hash = ? AND target = 'fawry' AND expires_at >= datetime('now') LIMIT 1`,
-        args: [tokenHash]
-      }));
-      if (!peekRes.rows.length) {
-        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
-      }
-      return sendJson(res, 200, { email: String(peekRes.rows[0].email).trim().toLowerCase() });
+      return await handleSsoPeek(res, db, body);
     }
 
     if (action === 'sso_exchange') {
-      const rawTicket = String(body.ticket || '').trim();
-      if (!rawTicket) {
-        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
-      }
-
-      let payload = null;
-      await ensureSsoTicketsTable(db);
-      const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
-      const ticketRes = await withDbRetry(() => db.execute({
-        sql: `DELETE FROM sso_tickets
-              WHERE token_hash = ? AND target = 'fawry' AND expires_at >= datetime('now')
-              RETURNING user_id, email, tv, target`,
-        args: [tokenHash]
-      }));
-      if (ticketRes.rows.length > 0) {
-        const row = ticketRes.rows[0];
-        payload = {
-          sub: String(row.user_id),
-          email: String(row.email).trim().toLowerCase(),
-          tv: Number(row.tv || 0)
-        };
-      }
-
-      if (!payload) {
-        return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
-      }
-      const email = String(payload.email || '').trim().toLowerCase();
-      clearRoleCache(email);
-      const login = await withDbRetry(() => getLoginAndRoleState(db, email));
-      if (!login || login.id !== String(payload.sub || '') || Number(login.tv || 0) !== Number(payload.tv || 0)) {
-        return sendJson(res, 401, { error: 'SSO session is no longer valid.' });
-      }
-
-      const isPrimary = email === PRIMARY_ADMIN_EMAIL;
-      const isActive = isPrimary ? true : Boolean(login.hasRoleRow && login.isActive);
-      const paymentsRole = isPrimary ? 'admin' : (login.hasRoleRow ? (login.paymentsRole || 'none') : 'none');
-
-      if (login.hasRoleRow && !isActive) {
-        return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
-      }
-      if (!login.hasRoleRow && !isPrimary) {
-        return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
-      }
-      if (paymentsRole === 'none') {
-        return sendJson(res, 403, {
-          error: 'Your account has access to Finance A/R only and does not have access to Student Payments Database. Contact an administrator.'
-        });
-      }
-
-      await withDbRetry(() => db.execute({
-        sql: "UPDATE app_users SET last_sign_in_at = datetime('now') WHERE id = ?",
-        args: [login.id]
-      })).catch(() => {});
-
-      const token = createJwt({ sub: login.id, email, tv: login.tv || 0 });
-      const userObj = buildSessionUser(login.id, email, {
-        paymentsRole,
-        arRole: login.arRole || paymentsRole,
-        pgRole: login.pgRole || paymentsRole,
-        ugRole: login.ugRole || paymentsRole
-      });
-      res.setHeader('Set-Cookie', buildSessionCookie(token, req));
-      return sendJson(res, 200, {
-        session: cookieOnly
-          ? { cookie_auth: true, user: userObj }
-          : { access_token: token, user: userObj }
-      });
+      return await handleSsoExchange({ req, res, db, body, cookieOnly });
     }
 
     if (action === 'change_password') {
-      const user = await getAuthUser(req, db);
-      if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
-        return sendJson(res, 401, { error: 'Authentication required.' });
-      }
-      const currentPassword = String(body.currentPassword || '');
-      const newPassword = String(body.newPassword || '');
-      if (newPassword.length < 8) {
-        return sendJson(res, 400, { error: 'New password must be at least 8 characters.' });
-      }
-      if (newPassword === currentPassword) {
-        return sendJson(res, 400, { error: 'New password must be different from your current password.' });
-      }
-
-      const throttleKeys = attemptKeys(user.email, clientIp(req));
-      const wait = await reserveAttempt(db, throttleKeys);
-      if (wait > 0) {
-        res.setHeader('Retry-After', String(wait));
-        return sendJson(res, 429, { error: 'Too many failed password attempts. Try again later.' });
-      }
-
-      const userRes = await withDbRetry(() => db.execute({
-        sql: 'SELECT id, password_hash FROM app_users WHERE LOWER(TRIM(email)) = ? LIMIT 1',
-        args: [user.email]
-      }));
-      if (!userRes.rows.length || !(await verifyPassword(currentPassword, userRes.rows[0].password_hash))) {
-        return sendJson(res, 401, { error: 'Current password is incorrect.' });
-      }
-      if (wait !== null) await releaseAttempt(db, throttleKeys);
-
-      const newHash = await hashPasswordAsync(newPassword);
-      await withDbRetry(() => db.execute({
-        sql: 'UPDATE app_users SET password_hash = ? WHERE id = ?',
-        args: [newHash, userRes.rows[0].id]
-      }));
-      // Sign out every other session, then hand this one a fresh token.
-      await bumpTokenVersion(db, user.email);
-      clearRoleCache(user.email);
-      const tv = await getTokenVersion(db, user.email);
-      const token = createJwt({ sub: userRes.rows[0].id, email: user.email, tv: tv || 0 });
-      const userObj = buildSessionUser(userRes.rows[0].id, user.email, user);
-      res.setHeader('Set-Cookie', buildSessionCookie(token, req));
-      return sendJson(res, 200, {
-        ok: true,
-        session: cookieOnly
-          ? { cookie_auth: true, user: userObj }
-          : { access_token: token, user: userObj }
-      });
+      return await handleChangePassword({ req, res, db, body, cookieOnly });
     }
 
     if (action === 'admin_create_user') {
-      const actor = await getAuthUser(req, db);
-      if (!actor || !actor.isActive || actor.role !== 'admin') {
-        return sendJson(res, 403, { error: 'Access denied: admin role required.' });
-      }
-      const targetEmail = String(body.email || '').trim().toLowerCase();
-      const password = String(body.password || '');
-      const hasExplicitPay = body.payments_role !== undefined && body.payments_role !== null;
-      const paymentsRole = String(hasExplicitPay ? body.payments_role : (body.role || 'viewer')).trim().toLowerCase();
-      const rawPg = body.pg_role !== undefined && body.pg_role !== null && String(body.pg_role).trim() !== ''
-        ? String(body.pg_role).trim().toLowerCase()
-        : null;
-      const rawUg = body.ug_role !== undefined && body.ug_role !== null && String(body.ug_role).trim() !== ''
-        ? String(body.ug_role).trim().toLowerCase()
-        : null;
-      const rawAr = body.ar_role !== undefined && body.ar_role !== null && String(body.ar_role).trim() !== ''
-        ? String(body.ar_role).trim().toLowerCase()
-        : null;
-
-      if (!targetEmail || !targetEmail.includes('@')) {
-        return sendJson(res, 400, { error: 'Valid email is required.' });
-      }
-      if (password.length < 8) {
-        return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
-      }
-      if (!APP_ROLES.includes(paymentsRole)) {
-        return sendJson(res, 400, { error: 'Invalid role.' });
-      }
-      for (const optRole of [rawPg, rawUg, rawAr]) {
-        if (optRole !== null && !APP_ROLES.includes(optRole)) {
-          return sendJson(res, 400, { error: 'Invalid A/R role.' });
-        }
-      }
-      if (refusePrimaryAdminTarget(res, actor, targetEmail)) return;
-
-      // Preserve existing cross-app A/R roles when not explicitly provided
-      const existingRoleRow = await withDbRetry(() => getLoginAndRoleState(db, targetEmail)).catch(() => null);
-      const arDefault = rawAr ?? (paymentsRole === 'none' ? 'none' : paymentsRole);
-      const effPg = rawPg ?? (rawAr !== null ? rawAr : (existingRoleRow?.pgRole ?? arDefault));
-      const effUg = rawUg ?? (rawAr !== null ? rawAr : (existingRoleRow?.ugRole ?? arDefault));
-      const effAr = rawAr ?? (roleLevel(effPg) >= roleLevel(effUg) ? effPg : effUg);
-
-      if (paymentsRole === 'none' && effAr === 'none') {
-        return sendJson(res, 400, { error: 'Assign at least one app role (Payments, PG A/R, or UG A/R).' });
-      }
-      const legacyRole = computeLegacyRole(paymentsRole, effAr);
-
-      const existing = await getTokenVersion(db, targetEmail);
-      // "Create" over an existing login also sets its password and reactivates it.
-      const rawRoleRow = await readUserRoleRow(db, targetEmail);
-      const denial = userManagementDenial(
-        actor,
-        appRolesOf(targetEmail, rawRoleRow),
-        { payments: paymentsRole, pg: effPg, ug: effUg },
-        { credentials: existing !== null || Boolean(rawRoleRow) }
-      );
-      if (denial) return sendJson(res, 403, { error: denial });
-
-      const id = crypto.randomUUID();
-      const hash = await hashPasswordAsync(password);
-      const userStmt = {
-        sql: `INSERT INTO app_users (id, email, password_hash)
-              VALUES (?, ?, ?)
-              ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash`,
-        args: [id, targetEmail, hash]
-      };
-      try {
-        await withDbRetry(() => db.batch([
-          userStmt,
-          {
-            sql: `INSERT INTO user_roles (email, role, ar_role, pg_role, ug_role, payments_role, is_active, updated_by, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, 1, ?, datetime('now'))
-                  ON CONFLICT(email) DO UPDATE SET
-                    role = excluded.role,
-                    ar_role = COALESCE(?, user_roles.ar_role, excluded.ar_role),
-                    pg_role = COALESCE(?, user_roles.pg_role, excluded.pg_role),
-                    ug_role = COALESCE(?, user_roles.ug_role, excluded.ug_role),
-                    payments_role = excluded.payments_role,
-                    is_active = 1,
-                    updated_by = excluded.updated_by,
-                    updated_at = datetime('now')`,
-            args: [
-              targetEmail, legacyRole, effAr, effPg, effUg, paymentsRole, actor.email,
-              rawAr ?? (rawPg !== null || rawUg !== null ? effAr : null),
-              rawPg,
-              rawUg
-            ]
-          }
-        ], 'write'));
-      } catch (err) {
-        if (!isMissingColumnError(err)) throw err;
-        await withDbRetry(() => db.batch([
-          userStmt,
-          {
-            sql: `INSERT INTO user_roles (email, role, is_active, updated_by, updated_at)
-                  VALUES (?, ?, 1, ?, datetime('now'))
-                  ON CONFLICT(email) DO UPDATE SET role = excluded.role, is_active = 1, updated_by = excluded.updated_by, updated_at = datetime('now')`,
-            args: [targetEmail, VALID_ROLES.includes(legacyRole) ? legacyRole : 'viewer', actor.email]
-          }
-        ], 'write'));
-      }
-      // Overwriting an existing login's password: its old sessions must not survive.
-      if (existing !== null) await bumpTokenVersion(db, targetEmail);
-      clearRoleCache(targetEmail);
-      return sendJson(res, 200, {
-        ok: true,
-        email: targetEmail,
-        role: paymentsRole,
-        payments_role: paymentsRole,
-        ar_role: effAr,
-        pg_role: effPg,
-        ug_role: effUg
-      });
+      return await handleAdminCreateUser({ req, res, db, body });
     }
 
     if (action === 'admin_reset_password') {
-      const actor = await getAuthUser(req, db);
-      if (!actor || !actor.isActive || actor.role !== 'admin') {
-        return sendJson(res, 403, { error: 'Access denied: admin role required.' });
-      }
-      const targetEmail = String(body.email || '').trim().toLowerCase();
-      const newPassword = String(body.newPassword || '');
-      if (!targetEmail || newPassword.length < 8) {
-        return sendJson(res, 400, { error: 'Valid email and password (8+ chars) are required.' });
-      }
-      if (refusePrimaryAdminTarget(res, actor, targetEmail)) return;
-      const targetRoles = appRolesOf(targetEmail, await readUserRoleRow(db, targetEmail));
-      const denial = userManagementDenial(actor, targetRoles, targetRoles, { credentials: true });
-      if (denial) return sendJson(res, 403, { error: denial });
-      const hash = await hashPasswordAsync(newPassword);
-      const resUpd = await withDbRetry(() => db.execute({
-        sql: 'UPDATE app_users SET password_hash = ? WHERE LOWER(TRIM(email)) = ?',
-        args: [hash, targetEmail]
-      }));
-      if (resUpd.rowsAffected === 0) {
-        await withDbRetry(() => db.execute({
-          sql: 'INSERT INTO app_users (id, email, password_hash) VALUES (?, ?, ?)',
-          args: [crypto.randomUUID(), targetEmail, hash]
-        }));
-      } else {
-        await bumpTokenVersion(db, targetEmail);
-      }
-      clearRoleCache(targetEmail);
-      return sendJson(res, 200, { ok: true });
+      return await handleAdminResetPassword({ req, res, db, body });
     }
 
     if (action === 'forgot_password') {
-      const email = String(body.email || '').trim().toLowerCase();
-      if (!email || !email.includes('@')) {
-        return sendJson(res, 400, { error: 'Please enter a valid email address.' });
-      }
-      if (!isResetEmailConfigured()) {
-        return sendJson(res, 503, {
-          error: 'Password reset email is not configured yet. Please contact your administrator to reset your password.'
-        });
-      }
-
-      const genericMsg = 'If an active account exists for that email, a password reset link has been sent. Please check your inbox.';
-      // Every request counts (atomically) per IP; per email, requests beyond the limit get the
-      // same generic answer without another email being sent.
-      const ipWait = await reserveAttempt(db, [{ key: `reset_ip:${clientIp(req)}`, max: RESET_MAX_PER_IP }]);
-      if (ipWait > 0) {
-        res.setHeader('Retry-After', String(ipWait));
-        return sendJson(res, 429, { error: 'Too many password reset requests. Try again later.' });
-      }
-      const emailWait = await reserveAttempt(db, [{ key: `reset_email:${email}`, max: RESET_MAX_PER_EMAIL }]);
-      if (emailWait > 0) {
-        return sendJson(res, 200, { ok: true, message: genericMsg });
-      }
-
-      const login = await withDbRetry(() => getLoginAndRoleState(db, email));
-      let shouldSend = false;
-      if (login) {
-        if (email === PRIMARY_ADMIN_EMAIL) {
-          shouldSend = true;
-        } else if (login.hasRoleRow && login.isActive !== 0 && login.isActive !== false) {
-          const eff = resolveEffectiveAppRoles(login);
-          shouldSend = roleLevel(eff.paymentsRole) > 0 || roleLevel(eff.arRole) > 0;
-        }
-      }
-
-      if (shouldSend) {
-        await ensurePasswordResetTable(db);
-        const rawToken = crypto.randomBytes(32).toString('hex');
-        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-        await withDbRetry(() => db.batch([
-          { sql: "DELETE FROM password_reset_tokens WHERE expires_at < datetime('now')", args: [] },
-          { sql: 'DELETE FROM password_reset_tokens WHERE LOWER(TRIM(email)) = ?', args: [email] },
-          {
-            sql: `INSERT INTO password_reset_tokens (token_hash, user_id, email, expires_at)
-                  VALUES (?, ?, ?, datetime('now', '+15 minutes'))`,
-            args: [tokenHash, String(login.id), email]
-          }
-        ], 'write'));
-
-        const baseUrl = resolveFawryAppBaseUrl();
-        const resetUrl = `${baseUrl}/#reset=${rawToken}`;
-        try {
-          await sendResetEmail({ to: email, resetUrl });
-        } catch (sendErr) {
-          console.error('[api/auth] forgot_password send failed:', sendErr?.message || sendErr);
-          return sendJson(res, 502, {
-            error: 'Failed to send password reset email. Please try again later or contact an administrator.'
-          });
-        }
-      }
-
-      return sendJson(res, 200, { ok: true, message: genericMsg });
+      return await handleForgotPassword({ req, res, db, body });
     }
 
     if (action === 'reset_password') {
-      const rawToken = String(body.token || '').trim();
-      const newPassword = String(body.newPassword || '');
-      if (!rawToken) {
-        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
-      }
-      if (newPassword.length < 8) {
-        return sendJson(res, 400, { error: 'New password must be at least 8 characters.' });
-      }
-
-      await ensurePasswordResetTable(db);
-      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      const tokenRes = await withDbRetry(() => db.execute({
-        sql: `SELECT user_id, email
-              FROM password_reset_tokens
-              WHERE token_hash = ? AND expires_at >= datetime('now')
-              LIMIT 1`,
-        args: [tokenHash]
-      }));
-      if (!tokenRes.rows.length) {
-        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
-      }
-
-      const row = tokenRes.rows[0];
-      const delRes = await withDbRetry(() => db.execute({
-        sql: 'DELETE FROM password_reset_tokens WHERE token_hash = ?',
-        args: [tokenHash]
-      }));
-      if ((delRes.rowsAffected ?? 1) === 0) {
-        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
-      }
-
-      const email = String(row.email || '').trim().toLowerCase();
-      const login = await withDbRetry(() => getLoginAndRoleState(db, email));
-      if (!login || login.id !== String(row.user_id || '')) {
-        return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
-      }
-
-      const active = email === PRIMARY_ADMIN_EMAIL || (login.hasRoleRow && login.isActive !== 0 && login.isActive !== false);
-      if (!active) {
-        return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
-      }
-
-      const newHash = await hashPasswordAsync(newPassword);
-      await withDbRetry(() => db.execute({
-        sql: 'UPDATE app_users SET password_hash = ? WHERE id = ?',
-        args: [newHash, login.id]
-      }));
-      await bumpTokenVersion(db, email);
-      clearRoleCache(email);
-
-      return sendJson(res, 200, {
-        ok: true,
-        message: 'Your password has been reset. You can now sign in with your new password.'
-      });
+      return await handleResetPassword(res, db, body);
     }
 
     return sendJson(res, 400, { error: 'Unknown auth action.' });
@@ -866,5 +361,554 @@ export default async function handler(req, res) {
     }
     return sendJson(res, status, { error: err.message || 'Authentication error' });
   }
+}
+
+async function handleResetPassword(res, db, body) {
+  const rawToken = String(body.token || '').trim();
+  const newPassword = String(body.newPassword || '');
+  if (!rawToken) {
+    return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+  }
+  if (newPassword.length < 8) {
+    return sendJson(res, 400, { error: 'New password must be at least 8 characters.' });
+  }
+
+  await ensurePasswordResetTable(db);
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const tokenRes = await withDbRetry(() => db.execute({
+    sql: `SELECT user_id, email
+              FROM password_reset_tokens
+              WHERE token_hash = ? AND expires_at >= datetime('now')
+              LIMIT 1`,
+    args: [tokenHash]
+  }));
+  if (!tokenRes.rows.length) {
+    return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+  }
+
+  const row = tokenRes.rows[0];
+  const delRes = await withDbRetry(() => db.execute({
+    sql: 'DELETE FROM password_reset_tokens WHERE token_hash = ?',
+    args: [tokenHash]
+  }));
+  if ((delRes.rowsAffected ?? 1) === 0) {
+    return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+  }
+
+  const email = String(row.email || '').trim().toLowerCase();
+  const login = await withDbRetry(() => getLoginAndRoleState(db, email));
+  if (!login || login.id !== String(row.user_id || '')) {
+    return sendJson(res, 400, { error: 'This password reset link is invalid or has expired. Please request a new one.' });
+  }
+
+  const active = email === PRIMARY_ADMIN_EMAIL || (login.hasRoleRow && login.isActive !== 0 && login.isActive !== false);
+  if (!active) {
+    return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
+  }
+
+  const newHash = await hashPasswordAsync(newPassword);
+  await withDbRetry(() => db.execute({
+    sql: 'UPDATE app_users SET password_hash = ? WHERE id = ?',
+    args: [newHash, login.id]
+  }));
+  await bumpTokenVersion(db, email);
+  clearRoleCache(email);
+
+  return sendJson(res, 200, {
+    ok: true,
+    message: 'Your password has been reset. You can now sign in with your new password.'
+  });
+}
+
+async function handleForgotPassword({ req, res, db, body }) {
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    return sendJson(res, 400, { error: 'Please enter a valid email address.' });
+  }
+  if (!isResetEmailConfigured()) {
+    return sendJson(res, 503, {
+      error: 'Password reset email is not configured yet. Please contact your administrator to reset your password.'
+    });
+  }
+
+  const genericMsg = 'If an active account exists for that email, a password reset link has been sent. Please check your inbox.';
+  // Every request counts (atomically) per IP; per email, requests beyond the limit get the
+  // same generic answer without another email being sent.
+  const ipWait = await reserveAttempt(db, [{ key: `reset_ip:${clientIp(req)}`, max: RESET_MAX_PER_IP }]);
+  if (ipWait > 0) {
+    res.setHeader('Retry-After', String(ipWait));
+    return sendJson(res, 429, { error: 'Too many password reset requests. Try again later.' });
+  }
+  const emailWait = await reserveAttempt(db, [{ key: `reset_email:${email}`, max: RESET_MAX_PER_EMAIL }]);
+  if (emailWait > 0) {
+    return sendJson(res, 200, { ok: true, message: genericMsg });
+  }
+
+  const login = await withDbRetry(() => getLoginAndRoleState(db, email));
+  let shouldSend = false;
+  if (login) {
+    if (email === PRIMARY_ADMIN_EMAIL) {
+      shouldSend = true;
+    } else if (login.hasRoleRow && login.isActive !== 0 && login.isActive !== false) {
+      const eff = resolveEffectiveAppRoles(login);
+      shouldSend = roleLevel(eff.paymentsRole) > 0 || roleLevel(eff.arRole) > 0;
+    }
+  }
+
+  if (shouldSend) {
+    await ensurePasswordResetTable(db);
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    await withDbRetry(() => db.batch([
+      { sql: "DELETE FROM password_reset_tokens WHERE expires_at < datetime('now')", args: [] },
+      { sql: 'DELETE FROM password_reset_tokens WHERE LOWER(TRIM(email)) = ?', args: [email] },
+      {
+        sql: `INSERT INTO password_reset_tokens (token_hash, user_id, email, expires_at)
+                  VALUES (?, ?, ?, datetime('now', '+15 minutes'))`,
+        args: [tokenHash, String(login.id), email]
+      }
+    ], 'write'));
+
+    const baseUrl = resolveFawryAppBaseUrl();
+    const resetUrl = `${baseUrl}/#reset=${rawToken}`;
+    try {
+      await sendResetEmail({ to: email, resetUrl });
+    } catch (sendErr) {
+      console.error('[api/auth] forgot_password send failed:', sendErr?.message || sendErr);
+      return sendJson(res, 502, {
+        error: 'Failed to send password reset email. Please try again later or contact an administrator.'
+      });
+    }
+  }
+
+  return sendJson(res, 200, { ok: true, message: genericMsg });
+}
+
+async function handleAdminResetPassword({ req, res, db, body }) {
+  const actor = await getAuthUser(req, db);
+  if (!actor || !actor.isActive || actor.role !== 'admin') {
+    return sendJson(res, 403, { error: 'Access denied: admin role required.' });
+  }
+  const targetEmail = String(body.email || '').trim().toLowerCase();
+  const newPassword = String(body.newPassword || '');
+  if (!targetEmail || newPassword.length < 8) {
+    return sendJson(res, 400, { error: 'Valid email and password (8+ chars) are required.' });
+  }
+  if (refusePrimaryAdminTarget(res, actor, targetEmail)) return;
+  const targetRoles = appRolesOf(targetEmail, await readUserRoleRow(db, targetEmail));
+  const denial = userManagementDenial(actor, targetRoles, targetRoles, { credentials: true });
+  if (denial) return sendJson(res, 403, { error: denial });
+  const hash = await hashPasswordAsync(newPassword);
+  const resUpd = await withDbRetry(() => db.execute({
+    sql: 'UPDATE app_users SET password_hash = ? WHERE LOWER(TRIM(email)) = ?',
+    args: [hash, targetEmail]
+  }));
+  if (resUpd.rowsAffected === 0) {
+    await withDbRetry(() => db.execute({
+      sql: 'INSERT INTO app_users (id, email, password_hash) VALUES (?, ?, ?)',
+      args: [crypto.randomUUID(), targetEmail, hash]
+    }));
+  } else {
+    await bumpTokenVersion(db, targetEmail);
+  }
+  clearRoleCache(targetEmail);
+  return sendJson(res, 200, { ok: true });
+}
+
+async function handleAdminCreateUser({ req, res, db, body }) {
+  const actor = await getAuthUser(req, db);
+  if (!actor || !actor.isActive || actor.role !== 'admin') {
+    return sendJson(res, 403, { error: 'Access denied: admin role required.' });
+  }
+  const targetEmail = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  const hasExplicitPay = body.payments_role !== undefined && body.payments_role !== null;
+  const paymentsRole = String(hasExplicitPay ? body.payments_role : (body.role || 'viewer')).trim().toLowerCase();
+  const rawPg = body.pg_role !== undefined && body.pg_role !== null && String(body.pg_role).trim() !== ''
+    ? String(body.pg_role).trim().toLowerCase()
+    : null;
+  const rawUg = body.ug_role !== undefined && body.ug_role !== null && String(body.ug_role).trim() !== ''
+    ? String(body.ug_role).trim().toLowerCase()
+    : null;
+  const rawAr = body.ar_role !== undefined && body.ar_role !== null && String(body.ar_role).trim() !== ''
+    ? String(body.ar_role).trim().toLowerCase()
+    : null;
+
+  if (!targetEmail || !targetEmail.includes('@')) {
+    return sendJson(res, 400, { error: 'Valid email is required.' });
+  }
+  if (password.length < 8) {
+    return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
+  }
+  if (!APP_ROLES.includes(paymentsRole)) {
+    return sendJson(res, 400, { error: 'Invalid role.' });
+  }
+  for (const optRole of [rawPg, rawUg, rawAr]) {
+    if (optRole !== null && !APP_ROLES.includes(optRole)) {
+      return sendJson(res, 400, { error: 'Invalid A/R role.' });
+    }
+  }
+  if (refusePrimaryAdminTarget(res, actor, targetEmail)) return;
+
+  // Preserve existing cross-app A/R roles when not explicitly provided
+  const existingRoleRow = await withDbRetry(() => getLoginAndRoleState(db, targetEmail)).catch(() => null);
+  const arDefault = rawAr ?? (paymentsRole === 'none' ? 'none' : paymentsRole);
+  const effPg = rawPg ?? (rawAr !== null ? rawAr : (existingRoleRow?.pgRole ?? arDefault));
+  const effUg = rawUg ?? (rawAr !== null ? rawAr : (existingRoleRow?.ugRole ?? arDefault));
+  const effAr = rawAr ?? (roleLevel(effPg) >= roleLevel(effUg) ? effPg : effUg);
+
+  if (paymentsRole === 'none' && effAr === 'none') {
+    return sendJson(res, 400, { error: 'Assign at least one app role (Payments, PG A/R, or UG A/R).' });
+  }
+  const legacyRole = computeLegacyRole(paymentsRole, effAr);
+
+  const existing = await getTokenVersion(db, targetEmail);
+  // "Create" over an existing login also sets its password and reactivates it.
+  const rawRoleRow = await readUserRoleRow(db, targetEmail);
+  const denial = userManagementDenial(
+    actor,
+    appRolesOf(targetEmail, rawRoleRow),
+    { payments: paymentsRole, pg: effPg, ug: effUg },
+    { credentials: existing !== null || Boolean(rawRoleRow) }
+  );
+  if (denial) return sendJson(res, 403, { error: denial });
+
+  const id = crypto.randomUUID();
+  const hash = await hashPasswordAsync(password);
+  const userStmt = {
+    sql: `INSERT INTO app_users (id, email, password_hash)
+              VALUES (?, ?, ?)
+              ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash`,
+    args: [id, targetEmail, hash]
+  };
+  try {
+    await withDbRetry(() => db.batch([
+      userStmt,
+      {
+        sql: `INSERT INTO user_roles (email, role, ar_role, pg_role, ug_role, payments_role, is_active, updated_by, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, 1, ?, datetime('now'))
+                  ON CONFLICT(email) DO UPDATE SET
+                    role = excluded.role,
+                    ar_role = COALESCE(?, user_roles.ar_role, excluded.ar_role),
+                    pg_role = COALESCE(?, user_roles.pg_role, excluded.pg_role),
+                    ug_role = COALESCE(?, user_roles.ug_role, excluded.ug_role),
+                    payments_role = excluded.payments_role,
+                    is_active = 1,
+                    updated_by = excluded.updated_by,
+                    updated_at = datetime('now')`,
+        args: [
+          targetEmail, legacyRole, effAr, effPg, effUg, paymentsRole, actor.email,
+          rawAr ?? (rawPg !== null || rawUg !== null ? effAr : null),
+          rawPg,
+          rawUg
+        ]
+      }
+    ], 'write'));
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+    await withDbRetry(() => db.batch([
+      userStmt,
+      {
+        sql: `INSERT INTO user_roles (email, role, is_active, updated_by, updated_at)
+                  VALUES (?, ?, 1, ?, datetime('now'))
+                  ON CONFLICT(email) DO UPDATE SET role = excluded.role, is_active = 1, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+        args: [targetEmail, VALID_ROLES.includes(legacyRole) ? legacyRole : 'viewer', actor.email]
+      }
+    ], 'write'));
+  }
+  // Overwriting an existing login's password: its old sessions must not survive.
+  if (existing !== null) await bumpTokenVersion(db, targetEmail);
+  clearRoleCache(targetEmail);
+  return sendJson(res, 200, {
+    ok: true,
+    email: targetEmail,
+    role: paymentsRole,
+    payments_role: paymentsRole,
+    ar_role: effAr,
+    pg_role: effPg,
+    ug_role: effUg
+  });
+}
+
+async function handleChangePassword({ req, res, db, body, cookieOnly }) {
+  const user = await getAuthUser(req, db);
+  if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
+    return sendJson(res, 401, { error: 'Authentication required.' });
+  }
+  const currentPassword = String(body.currentPassword || '');
+  const newPassword = String(body.newPassword || '');
+  if (newPassword.length < 8) {
+    return sendJson(res, 400, { error: 'New password must be at least 8 characters.' });
+  }
+  if (newPassword === currentPassword) {
+    return sendJson(res, 400, { error: 'New password must be different from your current password.' });
+  }
+
+  const throttleKeys = attemptKeys(user.email, clientIp(req));
+  const wait = await reserveAttempt(db, throttleKeys);
+  if (wait > 0) {
+    res.setHeader('Retry-After', String(wait));
+    return sendJson(res, 429, { error: 'Too many failed password attempts. Try again later.' });
+  }
+
+  const userRes = await withDbRetry(() => db.execute({
+    sql: 'SELECT id, password_hash FROM app_users WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+    args: [user.email]
+  }));
+  if (!userRes.rows.length || !(await verifyPassword(currentPassword, userRes.rows[0].password_hash))) {
+    return sendJson(res, 401, { error: 'Current password is incorrect.' });
+  }
+  if (wait !== null) await releaseAttempt(db, throttleKeys);
+
+  const newHash = await hashPasswordAsync(newPassword);
+  await withDbRetry(() => db.execute({
+    sql: 'UPDATE app_users SET password_hash = ? WHERE id = ?',
+    args: [newHash, userRes.rows[0].id]
+  }));
+  // Sign out every other session, then hand this one a fresh token.
+  await bumpTokenVersion(db, user.email);
+  clearRoleCache(user.email);
+  const tv = await getTokenVersion(db, user.email);
+  const token = createJwt({ sub: userRes.rows[0].id, email: user.email, tv: tv || 0 });
+  const userObj = buildSessionUser(userRes.rows[0].id, user.email, user);
+  res.setHeader('Set-Cookie', buildSessionCookie(token, req));
+  return sendJson(res, 200, {
+    ok: true,
+    session: cookieOnly
+      ? { cookie_auth: true, user: userObj }
+      : { access_token: token, user: userObj }
+  });
+}
+
+async function handleSsoExchange({ req, res, db, body, cookieOnly }) {
+  const rawTicket = String(body.ticket || '').trim();
+  if (!rawTicket) {
+    return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+  }
+
+  let payload = null;
+  await ensureSsoTicketsTable(db);
+  const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+  const ticketRes = await withDbRetry(() => db.execute({
+    sql: `DELETE FROM sso_tickets
+              WHERE token_hash = ? AND target = 'fawry' AND expires_at >= datetime('now')
+              RETURNING user_id, email, tv, target`,
+    args: [tokenHash]
+  }));
+  if (ticketRes.rows.length > 0) {
+    const row = ticketRes.rows[0];
+    payload = {
+      sub: String(row.user_id),
+      email: String(row.email).trim().toLowerCase(),
+      tv: Number(row.tv || 0)
+    };
+  }
+
+  if (!payload) {
+    return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+  }
+  const email = String(payload.email || '').trim().toLowerCase();
+  clearRoleCache(email);
+  const login = await withDbRetry(() => getLoginAndRoleState(db, email));
+  if (!login || login.id !== String(payload.sub || '') || Number(login.tv || 0) !== Number(payload.tv || 0)) {
+    return sendJson(res, 401, { error: 'SSO session is no longer valid.' });
+  }
+
+  const isPrimary = email === PRIMARY_ADMIN_EMAIL;
+  const isActive = isPrimary ? true : Boolean(login.hasRoleRow && login.isActive);
+  const paymentsRole = isPrimary ? 'admin' : (login.hasRoleRow ? (login.paymentsRole || 'none') : 'none');
+
+  if (login.hasRoleRow && !isActive) {
+    return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
+  }
+  if (!login.hasRoleRow && !isPrimary) {
+    return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
+  }
+  if (paymentsRole === 'none') {
+    return sendJson(res, 403, {
+      error: 'Your account has access to Finance A/R only and does not have access to Student Payments Database. Contact an administrator.'
+    });
+  }
+
+  await withDbRetry(() => db.execute({
+    sql: "UPDATE app_users SET last_sign_in_at = datetime('now') WHERE id = ?",
+    args: [login.id]
+  })).catch(() => {});
+
+  const token = createJwt({ sub: login.id, email, tv: login.tv || 0 });
+  const userObj = buildSessionUser(login.id, email, {
+    paymentsRole,
+    arRole: login.arRole || paymentsRole,
+    pgRole: login.pgRole || paymentsRole,
+    ugRole: login.ugRole || paymentsRole
+  });
+  res.setHeader('Set-Cookie', buildSessionCookie(token, req));
+  return sendJson(res, 200, {
+    session: cookieOnly
+      ? { cookie_auth: true, user: userObj }
+      : { access_token: token, user: userObj }
+  });
+}
+
+async function handleSsoPeek(res, db, body) {
+  // Says whose ticket this is without using it up, so a browser that is already signed in
+  // as someone else can ask before switching accounts (a handoff link from another person
+  // must not silently replace the session).
+  const rawTicket = String(body.ticket || '').trim();
+  if (!rawTicket) {
+    return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+  }
+  await ensureSsoTicketsTable(db);
+  const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+  const peekRes = await withDbRetry(() => db.execute({
+    sql: `SELECT email FROM sso_tickets
+              WHERE token_hash = ? AND target = 'fawry' AND expires_at >= datetime('now') LIMIT 1`,
+    args: [tokenHash]
+  }));
+  if (!peekRes.rows.length) {
+    return sendJson(res, 401, { error: 'Invalid or expired SSO handoff ticket.' });
+  }
+  return sendJson(res, 200, { email: String(peekRes.rows[0].email).trim().toLowerCase() });
+}
+
+async function handleSsoIssue({ req, res, db, body }) {
+  const user = await getAuthUser(req, db);
+  if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
+    return sendJson(res, 401, { error: 'Authentication required.' });
+  }
+  const target = String(body.target || 'ar').trim().toLowerCase() || 'ar';
+  // This app only hands sessions to Finance A/R.
+  if (target !== 'ar') {
+    return sendJson(res, 400, { error: 'Unknown handoff target.' });
+  }
+  if (roleLevel(user.arRole || user.ar_role || user.role) < 1) {
+    return sendJson(res, 403, {
+      error: 'Your account does not have access to Finance A/R. Contact an administrator.'
+    });
+  }
+  await ensureSsoTicketsTable(db);
+  const rawTicket = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(rawTicket).digest('hex');
+  await withDbRetry(() => db.batch([
+    { sql: "DELETE FROM sso_tickets WHERE expires_at < datetime('now')", args: [] },
+    {
+      sql: `INSERT INTO sso_tickets (token_hash, user_id, email, tv, target, expires_at)
+                VALUES (?, ?, ?, ?, ?, datetime('now', '+120 seconds'))`,
+      args: [tokenHash, String(user.id), user.email, Number(user.tokenVersion || 0), target]
+    }
+  ], 'write'));
+  const targetUrl = String(process.env.AR_APP_URL || 'https://finance-a-r.vercel.app')
+    .trim()
+    .replace(/\/+$/, '');
+  return sendJson(res, 200, { ticket: rawTicket, target_url: targetUrl });
+}
+
+async function handleLogin({ req, res, db, body, cookieOnly }) {
+  const email = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  if (!email || !password) {
+    return sendJson(res, 400, { error: 'Email and password are required.' });
+  }
+
+  const throttleKeys = attemptKeys(email, clientIp(req));
+  const wait = await reserveAttempt(db, throttleKeys);
+  if (wait > 0) {
+    res.setHeader('Retry-After', String(wait));
+    return sendJson(res, 429, { error: 'Too many failed sign-in attempts. Try again later.' });
+  }
+
+  const userRes = await withDbRetry(() => db.execute({
+    sql: 'SELECT id, email, password_hash FROM app_users WHERE LOWER(TRIM(email)) = ? LIMIT 1',
+    args: [email]
+  }));
+
+  // Unknown email still runs a full (dummy) scrypt verify so timing does not reveal accounts.
+  const passwordOk = await verifyPassword(password, userRes.rows[0]?.password_hash || null);
+  if (!userRes.rows.length || !passwordOk) {
+    return sendJson(res, 401, { error: 'Invalid login credentials.' });
+  }
+  if (wait !== null) await releaseAttempt(db, throttleKeys);
+
+  const dbUser = userRes.rows[0];
+  clearRoleCache(email);
+  const loginState = await withDbRetry(() => getLoginAndRoleState(db, email));
+  const isPrimary = email === PRIMARY_ADMIN_EMAIL;
+  const isActive = isPrimary ? true : Boolean(loginState?.hasRoleRow && loginState?.isActive);
+  const paymentsRole = isPrimary ? 'admin' : (loginState?.hasRoleRow ? (loginState.paymentsRole || 'none') : 'none');
+
+  if (loginState?.hasRoleRow && !isActive) {
+    return sendJson(res, 403, { error: 'Your account has been deactivated. Contact an administrator.' });
+  }
+  if (!loginState?.hasRoleRow && !isPrimary) {
+    return sendJson(res, 403, { error: 'Your account does not have an assigned role yet. Contact an administrator.' });
+  }
+  if (paymentsRole === 'none') {
+    return sendJson(res, 403, {
+      error: 'Your account has access to Finance A/R only and does not have access to Student Payments Database. Contact an administrator.'
+    });
+  }
+
+  if (isLegacyBcryptHash(dbUser.password_hash)) {
+    const upgraded = await hashPasswordAsync(password);
+    await withDbRetry(() => db.execute({
+      sql: "UPDATE app_users SET password_hash = ?, last_sign_in_at = datetime('now') WHERE id = ?",
+      args: [upgraded, dbUser.id]
+    })).catch(() => {});
+  } else {
+    await withDbRetry(() => db.execute({
+      sql: "UPDATE app_users SET last_sign_in_at = datetime('now') WHERE id = ?",
+      args: [dbUser.id]
+    })).catch(() => {});
+  }
+
+  const tv = loginState?.tv ?? (await withDbRetry(() => getTokenVersion(db, email))) ?? 0;
+  const token = createJwt({ sub: dbUser.id, email, tv });
+  const userObj = buildSessionUser(dbUser.id, email, {
+    paymentsRole,
+    arRole: loginState?.arRole || paymentsRole,
+    pgRole: loginState?.pgRole || paymentsRole,
+    ugRole: loginState?.ugRole || paymentsRole
+  });
+  res.setHeader('Set-Cookie', buildSessionCookie(token, req));
+  return sendJson(res, 200, {
+    session: cookieOnly
+      ? { cookie_auth: true, user: userObj }
+      : { access_token: token, user: userObj }
+  });
+}
+
+async function handleLogout(req, res, db) {
+  // Revokes every outstanding token of this login (all devices), not just this one.
+  const user = await getAuthUser(req, db);
+  if (user) {
+    await bumpTokenVersion(db, user.email);
+    clearRoleCache(user.email);
+  }
+  res.setHeader('Set-Cookie', buildSessionCookie('', req, { clear: true }));
+  return sendJson(res, 200, { ok: true });
+}
+
+async function handleSession({ req, res, db, cookieOnly }) {
+  const user = await getAuthUser(req, db);
+  if (!user || !user.isActive || user.role === 'none' || user.role === 'deactivated') {
+    return sendJson(res, 200, { session: null });
+  }
+  const userObj = buildSessionUser(user.id, user.email, user);
+  if (cookieOnly) {
+    return sendJson(res, 200, {
+      session: {
+        cookie_auth: true,
+        user: userObj
+      }
+    });
+  }
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
+  const token = String(authHeader).replace(/^Bearer\s+/i, '').trim();
+  return sendJson(res, 200, {
+    session: {
+      access_token: token,
+      user: userObj
+    }
+  });
 }
 

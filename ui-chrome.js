@@ -103,99 +103,103 @@
         initNotifOriginAnchor();
 
         if (!globalListenersBound && !window.__spdbChromeListenersBound) {
-            globalListenersBound = true;
-            window.__spdbChromeListenersBound = true;
-            bindModalManager();
-            window.addEventListener('resize', () => syncSegmentedPills());
-            document.addEventListener('change', (e) => {
-                const t = e.target;
-                if (t && t.classList && t.classList.contains('ui-switch')) {
-                    const cls = t.checked ? 'is-toggling-on' : 'is-toggling-off';
-                    t.classList.remove('is-toggling-on', 'is-toggling-off');
-                    void t.offsetWidth;
-                    t.classList.add(cls);
-                    setTimeout(() => t.classList.remove(cls), 280);
-                }
-            });
-            document.addEventListener('click', (e) => {
-                if (e.target && e.target.closest && e.target.closest('#btn-theme-toggle')) {
-                    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-                    const themeBtn = document.getElementById('btn-theme-toggle');
-                    if (themeBtn && !reduceMotion && typeof document.startViewTransition !== 'function') {
-                        themeBtn.classList.remove('is-spinning');
-                        void themeBtn.offsetWidth;
-                        themeBtn.classList.add('is-spinning');
-                        setTimeout(() => themeBtn.classList.remove('is-spinning'), 360);
-                    }
-                }
-                document.querySelectorAll('.action-dropdown-menu.open').forEach(m => m.classList.remove('open'));
-                const target = e.target;
-                if (!target || !target.closest) return;
-                const fileTrigger = target.closest('[data-trigger-file]');
-                if (fileTrigger) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const inputId = fileTrigger.getAttribute('data-trigger-file');
-                    if (inputId) document.getElementById(inputId)?.click();
-                    return;
-                }
-                // Explicit close controls: x buttons and Cancel buttons carry data-close-modal="<id>"
-                const closer = target.closest('[data-close-modal]');
-                if (closer) {
-                    closeModal(closer.getAttribute('data-close-modal'));
-                    return;
-                }
-                // Click on the backdrop (the .modal element itself) of a non-alert modal closes it
-                if (target.classList && target.classList.contains('modal') && !target.classList.contains('hidden')) {
-                    if (target.id === 'modal-custom-confirm') {
-                        document.getElementById('btn-custom-confirm-cancel')?.click();
-                    } else if (!target.classList.contains('modal-dialog-alert')) {
-                        closeModal(target.id);
-                    }
-                }
-            });
-
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape') {
-                    document.querySelectorAll('.action-dropdown-menu.open').forEach(m => m.classList.remove('open'));
-                    // Another layer (global search, column filter popover) already consumed this Escape
-                    if (e.defaultPrevented || e.__spdbEscapeHandled) return;
-                    const searchOverlay = document.getElementById('global-search-overlay');
-                    if (searchOverlay && searchOverlay.classList.contains('active')) return;
-                    // If customConfirm is open, let its own Escape handler resolve(false)
-                    const customConfirmModal = document.getElementById('modal-custom-confirm');
-                    if (customConfirmModal && !customConfirmModal.classList.contains('hidden')) return;
-                    const top = getTopModal();
-                    if (top) {
-                        e.preventDefault();
-                        closeModal(top.id);
-                    }
-                } else if (e.key === 'Tab') {
-                    trapFocus(e);
-                } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    // Ctrl+Enter submits the active edit modal
-                    const modalSubmitMap = [
-                        ['modal-fix', e.shiftKey ? 'btn-save-fix-next' : 'btn-save-fix'],
-                        ['modal-foreign-fix', e.shiftKey ? 'btn-save-foreign-fix-next' : 'btn-save-foreign-fix'],
-                        ['modal-mapping', 'btn-save-mapping'],
-                        ['modal-student', 'btn-save-student'],
-                        ['modal-link', 'btn-save-link']
-                    ];
-                    for (const [modalId, btnId] of modalSubmitMap) {
-                        const modal = document.getElementById(modalId);
-                        if (modal && !modal.classList.contains('hidden')) {
-                            const btn = document.getElementById(btnId);
-                            // Never click a disabled, hidden or role-hidden button
-                            if (btn && !btn.disabled && isElementShown(btn)) {
-                                e.preventDefault();
-                                btn.click();
-                            }
-                            break;
-                        }
-                    }
-                }
-            });
+            bindGlobalChromeListeners();
         }
+    }
+
+    function bindGlobalChromeListeners() {
+        globalListenersBound = true;
+        window.__spdbChromeListenersBound = true;
+        bindModalManager();
+        window.addEventListener('resize', () => syncSegmentedPills());
+        document.addEventListener('change', (e) => {
+            const t = e.target;
+            if (t && t.classList && t.classList.contains('ui-switch')) {
+                const cls = t.checked ? 'is-toggling-on' : 'is-toggling-off';
+                t.classList.remove('is-toggling-on', 'is-toggling-off');
+                void t.offsetWidth;
+                t.classList.add(cls);
+                setTimeout(() => t.classList.remove(cls), 280);
+            }
+        });
+        document.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('#btn-theme-toggle')) {
+                const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const themeBtn = document.getElementById('btn-theme-toggle');
+                if (themeBtn && !reduceMotion && typeof document.startViewTransition !== 'function') {
+                    themeBtn.classList.remove('is-spinning');
+                    void themeBtn.offsetWidth;
+                    themeBtn.classList.add('is-spinning');
+                    setTimeout(() => themeBtn.classList.remove('is-spinning'), 360);
+                }
+            }
+            document.querySelectorAll('.action-dropdown-menu.open').forEach(m => m.classList.remove('open'));
+            const target = e.target;
+            if (!target || !target.closest) return;
+            const fileTrigger = target.closest('[data-trigger-file]');
+            if (fileTrigger) {
+                e.preventDefault();
+                e.stopPropagation();
+                const inputId = fileTrigger.getAttribute('data-trigger-file');
+                if (inputId) document.getElementById(inputId)?.click();
+                return;
+            }
+            // Explicit close controls: x buttons and Cancel buttons carry data-close-modal="<id>"
+            const closer = target.closest('[data-close-modal]');
+            if (closer) {
+                closeModal(closer.getAttribute('data-close-modal'));
+                return;
+            }
+            // Click on the backdrop (the .modal element itself) of a non-alert modal closes it
+            if (target.classList && target.classList.contains('modal') && !target.classList.contains('hidden')) {
+                if (target.id === 'modal-custom-confirm') {
+                    document.getElementById('btn-custom-confirm-cancel')?.click();
+                } else if (!target.classList.contains('modal-dialog-alert')) {
+                    closeModal(target.id);
+                }
+            }
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                document.querySelectorAll('.action-dropdown-menu.open').forEach(m => m.classList.remove('open'));
+                // Another layer (global search, column filter popover) already consumed this Escape
+                if (e.defaultPrevented || e.__spdbEscapeHandled) return;
+                const searchOverlay = document.getElementById('global-search-overlay');
+                if (searchOverlay && searchOverlay.classList.contains('active')) return;
+                // If customConfirm is open, let its own Escape handler resolve(false)
+                const customConfirmModal = document.getElementById('modal-custom-confirm');
+                if (customConfirmModal && !customConfirmModal.classList.contains('hidden')) return;
+                const top = getTopModal();
+                if (top) {
+                    e.preventDefault();
+                    closeModal(top.id);
+                }
+            } else if (e.key === 'Tab') {
+                trapFocus(e);
+            } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                // Ctrl+Enter submits the active edit modal
+                const modalSubmitMap = [
+                    ['modal-fix', e.shiftKey ? 'btn-save-fix-next' : 'btn-save-fix'],
+                    ['modal-foreign-fix', e.shiftKey ? 'btn-save-foreign-fix-next' : 'btn-save-foreign-fix'],
+                    ['modal-mapping', 'btn-save-mapping'],
+                    ['modal-student', 'btn-save-student'],
+                    ['modal-link', 'btn-save-link']
+                ];
+                for (const [modalId, btnId] of modalSubmitMap) {
+                    const modal = document.getElementById(modalId);
+                    if (modal && !modal.classList.contains('hidden')) {
+                        const btn = document.getElementById(btnId);
+                        // Never click a disabled, hidden or role-hidden button
+                        if (btn && !btn.disabled && isElementShown(btn)) {
+                            e.preventDefault();
+                            btn.click();
+                        }
+                        break;
+                    }
+                }
+            }
+        });
     }
 
     /* ------------------------------------------------------------------

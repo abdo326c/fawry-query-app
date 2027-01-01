@@ -2041,53 +2041,7 @@ export function matchTransactionToStudent(tx, {
     const origTxSid = tx.original_student_id ? String(tx.original_student_id).trim() : '';
     const customInput = link?.custom_input_value ? String(link.custom_input_value).trim() : '';
 
-    // Gather contextual signals for sibling/collision disambiguation
-    const nameCandidateStrings = [];
-    if (link?.customer_name) nameCandidateStrings.push({ text: String(link.customer_name).trim(), source: 'Link Info' });
-    if (rawTxSid && /[A-Za-z\u0600-\u06FF]/.test(rawTxSid) && !rawTxSid.includes('@')) {
-        nameCandidateStrings.push({ text: rawTxSid, source: 'Transaction data' });
-    }
-    if (origTxSid && origTxSid !== rawTxSid && /[A-Za-z\u0600-\u06FF]/.test(origTxSid) && !origTxSid.includes('@')) {
-        nameCandidateStrings.push({ text: origTxSid, source: 'Original Transaction ID' });
-    }
-    if (customInput && /[A-Za-z\u0600-\u06FF]/.test(customInput) && !customInput.includes('@')) {
-        nameCandidateStrings.push({ text: customInput, source: 'Link Info' });
-    }
-
-    const nameTokensSet = new Set();
-    for (const nc of nameCandidateStrings) {
-        const norm = normalizeAutoMatchName(nc.text);
-        if (norm) norm.split(' ').forEach(t => nameTokensSet.add(t));
-    }
-
-    const txEmailsSet = new Set();
-    const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-    for (const src of [link?.customer_email, tx.customer_email, customInput, rawTxSid, origTxSid]) {
-        if (!src) continue;
-        const matches = String(src).toLowerCase().match(emailRegex);
-        if (matches) {
-            matches.forEach(e => {
-                const trimmed = e.trim();
-                txEmailsSet.add(trimmed);
-                const fixed = normalizeEmailDomainTypo(trimmed);
-                if (fixed) txEmailsSet.add(fixed);
-            });
-        }
-    }
-
-    const txPhonesSet = new Set();
-    for (const p of [
-        normalizePhoneKey(link?.customer_mobile),
-        normalizePhoneKey(customInput, { strictMobile: true }),
-        normalizePhoneKey(rawTxSid, { strictMobile: true }),
-        normalizePhoneKey(origTxSid, { strictMobile: true }),
-        normalizePhoneKey(tx.customer_mobile)
-    ]) {
-        if (p) txPhonesSet.add(p);
-    }
-
-    const txCollegeCode = detectCollegeCode(`${tx.item_name || ''} ${tx.mapping || ''} ${tx.second_mapping || ''}`);
-    const context = { nameTokensSet, txPhonesSet, txEmailsSet, txCollegeCode };
+    const { nameCandidateStrings, nameTokensSet, emailRegex, txCollegeCode, context } = collectMatchSignals({ tx, link, rawTxSid, origTxSid, customInput });
 
     // Priority 0: Existing Manual Fix for Reference
     if (existingFix && existingFix.correct_id) {
@@ -2132,44 +2086,7 @@ export function matchTransactionToStudent(tx, {
         }
     }
 
-    // Priority 2a & 2b: Email in Link Info, stored Transaction metadata, or Transaction ID field
-    const tryEmailMatch = (rawStr, reasonLabel) => {
-        if (!rawStr) return null;
-        const foundEmails = String(rawStr).toLowerCase().match(emailRegex) || [];
-        for (const emRaw of foundEmails) {
-            const em = emRaw.trim();
-            const fixedEm = normalizeEmailDomainTypo(em);
-            const directCands = index.emailMap.get(em);
-            const typoFixed = (!directCands || directCands.length === 0) && fixedEm !== em;
-            const cands = typoFixed ? index.emailMap.get(fixedEm) : directCands;
-            const resolved = resolveCandidateGroup(cands, context);
-            if (resolved.student) {
-                const label = typoFixed ? `${reasonLabel} (Domain Corrected)` : reasonLabel;
-                return {
-                    proposedStudent: resolved.student,
-                    matchReason: resolved.disambiguatedBy ? `${label} (${resolved.disambiguatedBy})` : label,
-                    confidenceTier: 'high'
-                };
-            }
-            // Also check if university email local-part contains a 9-digit NU student ID
-            const checkEm = fixedEm.endsWith('@nu.edu.eg') ? fixedEm : em;
-            if (checkEm.endsWith('@nu.edu.eg')) {
-                const localPart = checkEm.split('@')[0];
-                for (const candId of extractCandidateStudentIds(localPart)) {
-                    const st = index.idMap.get(candId);
-                    if (st) {
-                        const label = fixedEm !== em ? `${reasonLabel} (Domain Corrected)` : reasonLabel;
-                        return {
-                            proposedStudent: st,
-                            matchReason: `${label} (ID in NU Email)`,
-                            confidenceTier: 'high'
-                        };
-                    }
-                }
-            }
-        }
-        return null;
-    };
+    const tryEmailMatch = createEmailMatcher(index, emailRegex, context);
 
     const emailLinkHit = tryEmailMatch(link?.customer_email, 'Email matched via Link Info') ||
         tryEmailMatch(tx.customer_email, 'Email matched via Transaction Info') ||
@@ -2180,37 +2097,7 @@ export function matchTransactionToStudent(tx, {
         tryEmailMatch(origTxSid, 'Email entered in Transaction ID field');
     if (emailTxHit) return emailTxHit;
 
-    // Priority 3a & 3b: National ID in Link Info, stored Transaction metadata, or Transaction ID field
-    const extractNationalIdCandidates = (rawStr) => {
-        if (!rawStr) return [];
-        const ascii = toAsciiDigits(String(rawStr));
-        const list = [];
-        const direct = normalizeNationalIdKey(ascii);
-        if (direct) list.push(direct);
-        const digitsOnly = ascii.replace(/[^0-9]/g, '');
-        if (digitsOnly.length === 14) list.push(digitsOnly);
-        const egNidRegex = /(?:^|\D)([23]\d{13})(?:\D|$)/g;
-        let m;
-        while ((m = egNidRegex.exec(ascii)) !== null) {
-            if (!list.includes(m[1])) list.push(m[1]);
-        }
-        return list;
-    };
-
-    const tryNationalIdMatch = (rawStr, reasonLabel) => {
-        for (const nid of extractNationalIdCandidates(rawStr)) {
-            const cands = index.nationalIdMap.get(nid);
-            const resolved = resolveCandidateGroup(cands, context);
-            if (resolved.student) {
-                return {
-                    proposedStudent: resolved.student,
-                    matchReason: resolved.disambiguatedBy ? `${reasonLabel} (${resolved.disambiguatedBy})` : reasonLabel,
-                    confidenceTier: 'high'
-                };
-            }
-        }
-        return null;
-    };
+    const tryNationalIdMatch = createNationalIdMatcher(index, context);
 
     const nidLinkHit = tryNationalIdMatch(link?.customer_national_id, 'National ID matched via Link Info') ||
         tryNationalIdMatch(tx.customer_national_id, 'National ID matched via Transaction Info') ||
@@ -2221,6 +2108,108 @@ export function matchTransactionToStudent(tx, {
         tryNationalIdMatch(origTxSid, 'National ID entered in Transaction ID field');
     if (nidTxHit) return nidTxHit;
 
+    const findBestNameMatch = createNameMatcher({ index, nameCandidateStrings, txCollegeCode, context });
+
+    const hit = matchByPhone({ tx, index, link, enableNameMatch, sharedMobileSet, rawTxSid, origTxSid, customInput, nameTokensSet, context, findBestNameMatch });
+    if (hit) return hit;
+
+    // Priority 5: Name Matching (when enabled)
+    if (enableNameMatch) {
+        const nameHit = findBestNameMatch();
+        if (nameHit) {
+            return {
+                proposedStudent: nameHit.student,
+                matchReason: nameHit.matchReason,
+                confidenceTier: 'name'
+            };
+        }
+    }
+
+    return { proposedStudent: null, matchReason: '', confidenceTier: 'unmatched' };
+}
+
+function matchByPhone({ tx, index, link, enableNameMatch, sharedMobileSet, rawTxSid, origTxSid, customInput, nameTokensSet, context, findBestNameMatch }) {
+    // Priority 4a, 4b, 4c: Phone number matching (Direct Student Mobile prioritized over Guardian Mobile)
+    const phoneSources = [
+        { key: normalizePhoneKey(link?.customer_mobile), label: 'Phone number matched via Link Info', isTerminalMobile: false },
+        { key: normalizePhoneKey(customInput, { strictMobile: true }), label: 'Phone number matched via Link Info', isTerminalMobile: false },
+        { key: normalizePhoneKey(rawTxSid, { strictMobile: true }), label: 'Phone number entered in Transaction ID field', isTerminalMobile: false },
+        { key: normalizePhoneKey(origTxSid, { strictMobile: true }), label: 'Phone number entered in Transaction ID field', isTerminalMobile: false },
+        { key: normalizePhoneKey(tx.customer_mobile), label: 'Phone number matched via Transaction data', isTerminalMobile: true }
+    ];
+
+    for (const src of phoneSources) {
+        if (!src.key) continue;
+
+        // Try direct student mobile first, then guardian mobile
+        const directCands = index.directMobileMap.get(src.key);
+        const guardianCands = index.guardianMobileMap.get(src.key);
+        let resolved = resolveCandidateGroup(directCands, context);
+        let isGuardian = false;
+        if (!resolved.student && !resolved.ambiguous && guardianCands && guardianCands.length > 0) {
+            resolved = resolveCandidateGroup(guardianCands, context);
+            isGuardian = true;
+        }
+
+        if (resolved.student) {
+            const matchedStudent = resolved.student;
+            let sTokenSet = matchedStudent._allNameTokenSet;
+            if (!sTokenSet) {
+                const sNorm = `${normalizeAutoMatchName(matchedStudent.full_name || '')} ${normalizeAutoMatchName(matchedStudent.arabic_name || '')} ${normalizeAutoMatchName(matchedStudent.guardian_name || '')}`.trim();
+                sTokenSet = new Set(sNorm ? sNorm.split(/\s+/) : []);
+                matchedStudent._allNameTokenSet = sTokenSet;
+            }
+            let hasNameOverlap = false;
+            if (nameTokensSet.size > 0) {
+                for (const t of nameTokensSet) {
+                    if (sTokenSet.has(t)) {
+                        hasNameOverlap = true;
+                        break;
+                    }
+                }
+            }
+
+            // Guard against Fawry Kiosk / Third-Party Terminal Mobile conflicts:
+            // If the match came from tx.customer_mobile AND rawTxSid contains a 3+ word student name
+            // that has ZERO overlap with the phone owner, check if that name belongs to another student!
+            if (src.isTerminalMobile && !hasNameOverlap && nameTokensSet.size >= 3) {
+                const nameHit = findBestNameMatch();
+                if (nameHit && (nameHit.student._normSidForIdx || normalizeStudentIdValue(nameHit.student.student_id)) !== (matchedStudent._normSidForIdx || normalizeStudentIdValue(matchedStudent.student_id))) {
+                    if (enableNameMatch) {
+                        return {
+                            proposedStudent: nameHit.student,
+                            matchReason: nameHit.matchReason,
+                            confidenceTier: 'name'
+                        };
+                    }
+                    // Do not assign Student B's named transaction to Student A's terminal phone
+                    continue;
+                }
+                if (sharedMobileSet && sharedMobileSet.has(src.key)) {
+                    continue;
+                }
+            }
+
+            let reason = src.label;
+            if (isGuardian && !reason.includes('Guardian')) {
+                reason = `${reason} (Guardian Mobile)`;
+            }
+            if (resolved.disambiguatedBy) {
+                reason = `${reason} — Disambiguated by ${resolved.disambiguatedBy}`;
+            } else if (hasNameOverlap && nameTokensSet.size >= 2) {
+                reason = `${reason} (Verified by Student Name)`;
+            }
+
+            return {
+                proposedStudent: matchedStudent,
+                matchReason: reason,
+                confidenceTier: 'phone'
+            };
+        }
+    }
+}
+
+function createNameMatcher({ index, nameCandidateStrings, txCollegeCode, context }) {
     // Helper: evaluate name candidates (memoized per transaction; used for Priority 5 and kiosk-phone conflict guard)
     let _nameMatchComputed = false;
     let _cachedNameMatch = null;
@@ -2355,99 +2344,135 @@ export function matchTransactionToStudent(tx, {
         }
         return null;
     };
+    return findBestNameMatch;
+}
 
-    // Priority 4a, 4b, 4c: Phone number matching (Direct Student Mobile prioritized over Guardian Mobile)
-    const phoneSources = [
-        { key: normalizePhoneKey(link?.customer_mobile), label: 'Phone number matched via Link Info', isTerminalMobile: false },
-        { key: normalizePhoneKey(customInput, { strictMobile: true }), label: 'Phone number matched via Link Info', isTerminalMobile: false },
-        { key: normalizePhoneKey(rawTxSid, { strictMobile: true }), label: 'Phone number entered in Transaction ID field', isTerminalMobile: false },
-        { key: normalizePhoneKey(origTxSid, { strictMobile: true }), label: 'Phone number entered in Transaction ID field', isTerminalMobile: false },
-        { key: normalizePhoneKey(tx.customer_mobile), label: 'Phone number matched via Transaction data', isTerminalMobile: true }
-    ];
-
-    for (const src of phoneSources) {
-        if (!src.key) continue;
-
-        // Try direct student mobile first, then guardian mobile
-        const directCands = index.directMobileMap.get(src.key);
-        const guardianCands = index.guardianMobileMap.get(src.key);
-        let resolved = resolveCandidateGroup(directCands, context);
-        let isGuardian = false;
-        if (!resolved.student && !resolved.ambiguous && guardianCands && guardianCands.length > 0) {
-            resolved = resolveCandidateGroup(guardianCands, context);
-            isGuardian = true;
+function createNationalIdMatcher(index, context) {
+    // Priority 3a & 3b: National ID in Link Info, stored Transaction metadata, or Transaction ID field
+    const extractNationalIdCandidates = (rawStr) => {
+        if (!rawStr) return [];
+        const ascii = toAsciiDigits(String(rawStr));
+        const list = [];
+        const direct = normalizeNationalIdKey(ascii);
+        if (direct) list.push(direct);
+        const digitsOnly = ascii.replace(/[^0-9]/g, '');
+        if (digitsOnly.length === 14) list.push(digitsOnly);
+        const egNidRegex = /(?:^|\D)([23]\d{13})(?:\D|$)/g;
+        let m;
+        while ((m = egNidRegex.exec(ascii)) !== null) {
+            if (!list.includes(m[1])) list.push(m[1]);
         }
+        return list;
+    };
 
-        if (resolved.student) {
-            const matchedStudent = resolved.student;
-            let sTokenSet = matchedStudent._allNameTokenSet;
-            if (!sTokenSet) {
-                const sNorm = `${normalizeAutoMatchName(matchedStudent.full_name || '')} ${normalizeAutoMatchName(matchedStudent.arabic_name || '')} ${normalizeAutoMatchName(matchedStudent.guardian_name || '')}`.trim();
-                sTokenSet = new Set(sNorm ? sNorm.split(/\s+/) : []);
-                matchedStudent._allNameTokenSet = sTokenSet;
+    const tryNationalIdMatch = (rawStr, reasonLabel) => {
+        for (const nid of extractNationalIdCandidates(rawStr)) {
+            const cands = index.nationalIdMap.get(nid);
+            const resolved = resolveCandidateGroup(cands, context);
+            if (resolved.student) {
+                return {
+                    proposedStudent: resolved.student,
+                    matchReason: resolved.disambiguatedBy ? `${reasonLabel} (${resolved.disambiguatedBy})` : reasonLabel,
+                    confidenceTier: 'high'
+                };
             }
-            let hasNameOverlap = false;
-            if (nameTokensSet.size > 0) {
-                for (const t of nameTokensSet) {
-                    if (sTokenSet.has(t)) {
-                        hasNameOverlap = true;
-                        break;
-                    }
-                }
-            }
+        }
+        return null;
+    };
+    return tryNationalIdMatch;
+}
 
-            // Guard against Fawry Kiosk / Third-Party Terminal Mobile conflicts:
-            // If the match came from tx.customer_mobile AND rawTxSid contains a 3+ word student name
-            // that has ZERO overlap with the phone owner, check if that name belongs to another student!
-            if (src.isTerminalMobile && !hasNameOverlap && nameTokensSet.size >= 3) {
-                const nameHit = findBestNameMatch();
-                if (nameHit && (nameHit.student._normSidForIdx || normalizeStudentIdValue(nameHit.student.student_id)) !== (matchedStudent._normSidForIdx || normalizeStudentIdValue(matchedStudent.student_id))) {
-                    if (enableNameMatch) {
+function createEmailMatcher(index, emailRegex, context) {
+    // Priority 2a & 2b: Email in Link Info, stored Transaction metadata, or Transaction ID field
+    const tryEmailMatch = (rawStr, reasonLabel) => {
+        if (!rawStr) return null;
+        const foundEmails = String(rawStr).toLowerCase().match(emailRegex) || [];
+        for (const emRaw of foundEmails) {
+            const em = emRaw.trim();
+            const fixedEm = normalizeEmailDomainTypo(em);
+            const directCands = index.emailMap.get(em);
+            const typoFixed = (!directCands || directCands.length === 0) && fixedEm !== em;
+            const cands = typoFixed ? index.emailMap.get(fixedEm) : directCands;
+            const resolved = resolveCandidateGroup(cands, context);
+            if (resolved.student) {
+                const label = typoFixed ? `${reasonLabel} (Domain Corrected)` : reasonLabel;
+                return {
+                    proposedStudent: resolved.student,
+                    matchReason: resolved.disambiguatedBy ? `${label} (${resolved.disambiguatedBy})` : label,
+                    confidenceTier: 'high'
+                };
+            }
+            // Also check if university email local-part contains a 9-digit NU student ID
+            const checkEm = fixedEm.endsWith('@nu.edu.eg') ? fixedEm : em;
+            if (checkEm.endsWith('@nu.edu.eg')) {
+                const localPart = checkEm.split('@')[0];
+                for (const candId of extractCandidateStudentIds(localPart)) {
+                    const st = index.idMap.get(candId);
+                    if (st) {
+                        const label = fixedEm !== em ? `${reasonLabel} (Domain Corrected)` : reasonLabel;
                         return {
-                            proposedStudent: nameHit.student,
-                            matchReason: nameHit.matchReason,
-                            confidenceTier: 'name'
+                            proposedStudent: st,
+                            matchReason: `${label} (ID in NU Email)`,
+                            confidenceTier: 'high'
                         };
                     }
-                    // Do not assign Student B's named transaction to Student A's terminal phone
-                    continue;
-                }
-                if (sharedMobileSet && sharedMobileSet.has(src.key)) {
-                    continue;
                 }
             }
+        }
+        return null;
+    };
+    return tryEmailMatch;
+}
 
-            let reason = src.label;
-            if (isGuardian && !reason.includes('Guardian')) {
-                reason = `${reason} (Guardian Mobile)`;
-            }
-            if (resolved.disambiguatedBy) {
-                reason = `${reason} — Disambiguated by ${resolved.disambiguatedBy}`;
-            } else if (hasNameOverlap && nameTokensSet.size >= 2) {
-                reason = `${reason} (Verified by Student Name)`;
-            }
+function collectMatchSignals({ tx, link, rawTxSid, origTxSid, customInput }) {
+    // Gather contextual signals for sibling/collision disambiguation
+    const nameCandidateStrings = [];
+    if (link?.customer_name) nameCandidateStrings.push({ text: String(link.customer_name).trim(), source: 'Link Info' });
+    if (rawTxSid && /[A-Za-z\u0600-\u06FF]/.test(rawTxSid) && !rawTxSid.includes('@')) {
+        nameCandidateStrings.push({ text: rawTxSid, source: 'Transaction data' });
+    }
+    if (origTxSid && origTxSid !== rawTxSid && /[A-Za-z\u0600-\u06FF]/.test(origTxSid) && !origTxSid.includes('@')) {
+        nameCandidateStrings.push({ text: origTxSid, source: 'Original Transaction ID' });
+    }
+    if (customInput && /[A-Za-z\u0600-\u06FF]/.test(customInput) && !customInput.includes('@')) {
+        nameCandidateStrings.push({ text: customInput, source: 'Link Info' });
+    }
 
-            return {
-                proposedStudent: matchedStudent,
-                matchReason: reason,
-                confidenceTier: 'phone'
-            };
+    const nameTokensSet = new Set();
+    for (const nc of nameCandidateStrings) {
+        const norm = normalizeAutoMatchName(nc.text);
+        if (norm) norm.split(' ').forEach(t => nameTokensSet.add(t));
+    }
+
+    const txEmailsSet = new Set();
+    const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+    for (const src of [link?.customer_email, tx.customer_email, customInput, rawTxSid, origTxSid]) {
+        if (!src) continue;
+        const matches = String(src).toLowerCase().match(emailRegex);
+        if (matches) {
+            matches.forEach(e => {
+                const trimmed = e.trim();
+                txEmailsSet.add(trimmed);
+                const fixed = normalizeEmailDomainTypo(trimmed);
+                if (fixed) txEmailsSet.add(fixed);
+            });
         }
     }
 
-    // Priority 5: Name Matching (when enabled)
-    if (enableNameMatch) {
-        const nameHit = findBestNameMatch();
-        if (nameHit) {
-            return {
-                proposedStudent: nameHit.student,
-                matchReason: nameHit.matchReason,
-                confidenceTier: 'name'
-            };
-        }
+    const txPhonesSet = new Set();
+    for (const p of [
+        normalizePhoneKey(link?.customer_mobile),
+        normalizePhoneKey(customInput, { strictMobile: true }),
+        normalizePhoneKey(rawTxSid, { strictMobile: true }),
+        normalizePhoneKey(origTxSid, { strictMobile: true }),
+        normalizePhoneKey(tx.customer_mobile)
+    ]) {
+        if (p) txPhonesSet.add(p);
     }
 
-    return { proposedStudent: null, matchReason: '', confidenceTier: 'unmatched' };
+    const txCollegeCode = detectCollegeCode(`${tx.item_name || ''} ${tx.mapping || ''} ${tx.second_mapping || ''}`);
+    const context = { nameTokensSet, txPhonesSet, txEmailsSet, txCollegeCode };
+    return { nameCandidateStrings, nameTokensSet, emailRegex, txCollegeCode, context };
 }
 
 const PERIOD_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

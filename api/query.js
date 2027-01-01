@@ -577,459 +577,19 @@ export default async function handler(req, res) {
     }
 
     if (operation === 'select') {
-      const extraClauses = [];
-      const extraArgs = [];
-      // Viewers/operators (and deactivated users) only see their own role row; the staff list
-      // (emails + roles) is for accountant+ (the Users & Roles screen is admin-only anyway).
-      if (table === 'user_roles' && !hasMinRole(user.role, 'accountant')) {
-        extraClauses.push('LOWER(TRIM("email")) = ?');
-        extraArgs.push(user.email);
-      }
-
-      const { whereSql, args } = buildWhereClause(table, body.filters, extraClauses);
-      const allArgs = [...extraArgs, ...args];
-      const orderSql = buildOrderClause(table, body.orders);
-      // Optional totals over the whole filter (not just the page), computed in the count query.
-      // Only known columns of the table are accepted; anything else is ignored.
-      const allowedSumCols = TABLE_COLUMNS[table];
-      const sumCols = Array.isArray(body.sum) && body.count === 'exact' && allowedSumCols
-        ? [...new Set(body.sum.map(c => String(c || '').trim()))].filter(c => allowedSumCols.has(c)).slice(0, 5)
-        : [];
-      const sumSql = sumCols.map((c, i) => `, COALESCE(SUM(CAST(${quoteIdent(c)} AS REAL)), 0) AS "sum_${i}"`).join('');
-      const countSql = `SELECT COUNT(*) AS cnt${sumSql} FROM ${quoteIdent(table)} ${whereSql}`;
-      const readSums = (row) => {
-        if (sumCols.length === 0) return undefined;
-        const out = {};
-        sumCols.forEach((c, i) => { out[c] = Number(row?.[`sum_${i}`] || 0); });
-        return out;
-      };
-
-      if (body.head === true) {
-        let totalCount = null;
-        let sums;
-        if (body.count === 'exact') {
-          const canUseLiveStats = table === 'transactions'
-            && whereSql === ''
-            && allArgs.length === 0
-            && (sumCols.length === 0 || (sumCols.length === 1 && sumCols[0] === 'item_price'));
-          let usedFast = false;
-          if (canUseLiveStats) {
-            try {
-              const fastRes = await withDbRetry(() => db.execute({
-                sql: 'SELECT total_count, total_price_micros FROM transactions_live_stats WHERE id = 1'
-              }));
-              if (fastRes.rows.length > 0) {
-                totalCount = Number(fastRes.rows[0]?.total_count || 0);
-                if (sumCols.length === 1) {
-                  sums = { item_price: Number(fastRes.rows[0]?.total_price_micros || 0) / 1e6 };
-                }
-                usedFast = true;
-              }
-            } catch (err) {
-              if (!/no such table/i.test(String(err?.message || ''))) throw err;
-            }
-          }
-          if (!usedFast) {
-            const countRes = await withDbRetry(() => db.execute({ sql: countSql, args: allArgs }));
-            totalCount = Number(countRes.rows[0]?.cnt || 0);
-            sums = readSums(countRes.rows[0]);
-          }
-        }
-        return sendJson(res, 200, { data: null, count: totalCount, ...(sums ? { sums } : {}) });
-      }
-
-      const selectCols = parseColumns(table, body.columns);
-      // Every select is bounded: no limit/range means MAX_SELECT_ROWS, and larger ones are clamped
-      // (an unbounded "select *" of transactions could exhaust the function's memory).
-      let limitSql = `LIMIT ${MAX_SELECT_ROWS}`;
-      if (body.range && Number.isInteger(body.range.from) && Number.isInteger(body.range.to)) {
-        const offset = Math.max(0, body.range.from);
-        const limit = Math.min(MAX_SELECT_ROWS, Math.max(0, body.range.to - offset + 1));
-        limitSql = `LIMIT ${limit} OFFSET ${offset}`;
-      } else if (Number.isInteger(body.limit) && body.limit >= 0) {
-        limitSql = `LIMIT ${Math.min(MAX_SELECT_ROWS, body.limit)}`;
-      }
-
-      const selectSql = `SELECT ${selectCols} FROM ${quoteIdent(table)} ${whereSql} ${orderSql} ${limitSql}`;
-      let totalCount = null;
-      let sums;
-      let result;
-
-      if (body.count === 'exact') {
-        const canUseLiveStats = table === 'transactions'
-          && whereSql === ''
-          && allArgs.length === 0
-          && (sumCols.length === 0 || (sumCols.length === 1 && sumCols[0] === 'item_price'));
-        let usedFast = false;
-        if (canUseLiveStats) {
-          try {
-            const [fastRes, selectRes] = await withDbRetry(() => db.batch([
-              { sql: 'SELECT total_count, total_price_micros FROM transactions_live_stats WHERE id = 1', args: [] },
-              { sql: selectSql, args: allArgs }
-            ], 'read'));
-            if (fastRes.rows.length > 0) {
-              totalCount = Number(fastRes.rows[0]?.total_count || 0);
-              if (sumCols.length === 1) {
-                sums = { item_price: Number(fastRes.rows[0]?.total_price_micros || 0) / 1e6 };
-              }
-              result = selectRes;
-              usedFast = true;
-            }
-          } catch (err) {
-            if (!/no such table/i.test(String(err?.message || ''))) throw err;
-          }
-        }
-        if (!usedFast) {
-          const [countRes, selectRes] = await withDbRetry(() => db.batch([
-            { sql: countSql, args: allArgs },
-            { sql: selectSql, args: allArgs }
-          ], 'read'));
-          totalCount = Number(countRes.rows[0]?.cnt || 0);
-          sums = readSums(countRes.rows[0]);
-          result = selectRes;
-        }
-      } else {
-        result = await withDbRetry(() => db.execute({ sql: selectSql, args: allArgs }));
-      }
-      const rows = result.rows.map(r => normalizeRow(table, r));
-
-      if (body.single) {
-        if (rows.length !== 1) {
-          return sendJson(res, 406, {
-            error: rows.length === 0 ? 'JSON object requested, multiple (or no) rows returned' : 'Multiple rows returned for single()'
-          });
-        }
-        return sendJson(res, 200, { data: rows[0], count: totalCount });
-      }
-      if (body.maybeSingle) {
-        if (rows.length > 1) {
-          return sendJson(res, 406, { error: 'Multiple rows returned for maybeSingle()' });
-        }
-        return sendJson(res, 200, { data: rows[0] || null, count: totalCount });
-      }
-
-      return sendJson(res, 200, { data: rows, count: totalCount, ...(sums ? { sums } : {}) });
+      return await handleSelect({ res, db, user, body, table });
     }
 
     if (operation === 'insert' || operation === 'upsert') {
-      const rawRows = Array.isArray(body.values) ? body.values : [body.values];
-      if (rawRows.length > MAX_WRITE_ROWS) {
-        return sendJson(res, 413, { error: `Too many rows in one request (max ${MAX_WRITE_ROWS}). Send them in smaller chunks.` });
-      }
-      let rows = rawRows.filter(Boolean);
-      if (rows.length === 0) {
-        return sendJson(res, 200, { data: [] });
-      }
-      const attribution = ATTRIBUTION_COLUMNS[table];
-      if (attribution) {
-        // "Who did this" is whoever is signed in, never what the browser says (it names them in
-        // Import History, the settlement list, the rate history and the notifications).
-        rows = rows.map(r => ({ ...r, [attribution.column]: user.email }));
-      }
-
-      let levelMap = null;
-      if (table === 'transactions' || table === 'foreign_transactions') {
-        const missingIds = rows
-          .filter(r => r && r.student_id && !r.student_level)
-          .map(r => r.student_id);
-        if (missingIds.length > 0) {
-          levelMap = await resolveStudentLevelsBatch(db, missingIds);
-        }
-      }
-
-      let existingUserRoles = null;
-      if (table === 'user_roles') {
-        existingUserRoles = await fetchExistingUserRolesMap(db, rows.map(r => r?.email));
-      }
-
-      const processedRows = [];
-      for (const raw of rows) {
-        let row = { ...raw };
-        if (table === 'user_roles') {
-          const em = String(row.email || '').trim().toLowerCase();
-          row = sanitizeUserRolePayloadRow(row, existingUserRoles?.get(em) || null);
-        }
-        if (table === 'audit_logs') {
-          row = sanitizeAuditLogRow(user, row);
-        }
-        if ((table === 'import_batches' || table === 'payment_links') && !row.id) {
-          row.id = crypto.randomUUID();
-        }
-        if ((table === 'transactions' || table === 'foreign_transactions') && row.student_id && !row.student_level) {
-          const sid = String(row.student_id).trim();
-          row.student_level = levelMap ? (levelMap.get(sid) ?? null) : null;
-        }
-        if (table === 'student_master') {
-          // Old program and college names become the clean ones, whoever sends them.
-          row = cleanStudentRow(row);
-          row.updated_at = new Date().toISOString();
-        }
-        if (table === 'user_roles') {
-          const normEmail = String(row.email || '').trim().toLowerCase();
-          if (normEmail === PRIMARY_ADMIN_EMAIL) {
-            row.role = 'admin';
-            row.payments_role = 'admin';
-            row.ar_role = 'admin';
-            row.is_active = 1;
-          } else if (row.payments_role !== undefined || row.ar_role !== undefined) {
-            const effPay = row.payments_role !== undefined
-              ? normalizeAppRole(row.payments_role, '')
-              : normalizeAppRole(row.role || 'viewer', '');
-            const effAr = row.ar_role !== undefined
-              ? normalizeAppRole(row.ar_role, '')
-              : normalizeAppRole(row.role || 'viewer', '');
-            if (!VALID_APP_ROLES.includes(effPay) || !VALID_APP_ROLES.includes(effAr)) {
-              const err = new Error('Invalid app role value.');
-              err.status = 400;
-              throw err;
-            }
-            const willBeActive = row.is_active === undefined || (row.is_active !== false && row.is_active !== 0 && row.is_active !== 'false');
-            if (willBeActive && effPay === 'none' && effAr === 'none') {
-              const err = new Error('Assign at least one app role (Payments or Finance A/R).');
-              err.status = 400;
-              throw err;
-            }
-            row.payments_role = effPay;
-            row.ar_role = effAr;
-            row.role = computeLegacyRole(effPay, effAr);
-          } else if (row.role !== undefined) {
-            const baseRole = normalizeAppRole(row.role, '');
-            if (!['viewer', 'operator', 'accountant', 'admin'].includes(baseRole)) {
-              const err = new Error('Invalid role value.');
-              err.status = 400;
-              throw err;
-            }
-            row.role = baseRole;
-          }
-          denyUserRoleChange(user, normEmail, existingUserRoles?.get(normEmail) || null, row);
-        }
-        processedRows.push(row);
-      }
-
-      await checkPeriodLockForRows(db, table, processedRows);
-
-      const allowedCols = TABLE_COLUMNS[table];
-      const insertedRows = [];
-      const onConflictCols = body.onConflict
-        ? String(body.onConflict).split(',').map(c => c.trim()).filter(Boolean)
-        : (operation === 'upsert' ? (TABLE_DEFAULT_CONFLICT[table] || []) : []);
-      for (const c of onConflictCols) {
-        assertValidColumn(table, c);
-      }
-      if (operation === 'upsert' && !body.ignoreDuplicates) {
-        await checkPeriodLockForConflictTargets(db, table, onConflictCols, processedRows);
-      }
-
-      const writeStmts = [];
-      const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
-
-      for (const row of processedRows) {
-        const cols = Object.keys(row).filter(c => allowedCols.has(c) && row[c] !== undefined);
-        if (cols.length === 0) continue;
-
-        const colList = cols.map(quoteIdent).join(', ');
-        const placeholders = cols.map(() => '?').join(', ');
-        const args = cols.map(c => serializeValue(table, c, row[c]));
-
-        let conflictClause = '';
-        if (operation === 'upsert' && onConflictCols.length > 0) {
-          const conflictTarget = onConflictCols.map(quoteIdent).join(', ');
-          if (body.ignoreDuplicates) {
-            conflictClause = `ON CONFLICT(${conflictTarget}) DO NOTHING`;
-          } else {
-            const updateCols = cols.filter(c => !onConflictCols.includes(c));
-            if (updateCols.length > 0) {
-              const updates = updateCols.map(c => `${quoteIdent(c)} = excluded.${quoteIdent(c)}`).join(', ');
-              conflictClause = `ON CONFLICT(${conflictTarget}) DO UPDATE SET ${updates}`;
-            } else {
-              conflictClause = `ON CONFLICT(${conflictTarget}) DO NOTHING`;
-            }
-          }
-        }
-
-        const sql = `INSERT INTO ${quoteIdent(table)} (${colList}) VALUES (${placeholders}) ${conflictClause} ${returningClause}`;
-        writeStmts.push({ stmt: { sql, args }, collectReturn: Boolean(body.returning) });
-      }
-
-      if (table === 'student_master') {
-        for (const row of processedRows) {
-          // An edit of other fields (a mobile, say) says nothing about the level.
-          if (!row.student_id || (row.program === undefined && row.level === undefined)) continue;
-          const sid = String(row.student_id).trim();
-          for (const stmt of propagateLevelStatements(sid, studentLevel({ ...row, student_id: sid }))) {
-            writeStmts.push({ stmt, collectReturn: false });
-          }
-        }
-      }
-
-      // One batch = one transaction: the whole request is saved, or nothing is. (It used to be
-      // split into 200-statement batches, so a failure could leave an import half-written
-      // while the UI reported the whole chunk as failed.)
-      if (writeStmts.length > 0) {
-        const results = await withDbWriteRetry(() => db.batch(writeStmts.map(item => item.stmt), 'write'));
-        for (let j = 0; j < writeStmts.length; j++) {
-          if (writeStmts[j].collectReturn && results[j]?.rows?.length > 0) {
-            insertedRows.push(...results[j].rows.map(r => normalizeRow(table, r)));
-          }
-        }
-      }
-
-      await recordApiWrite(db, req, user, { table, operation, rowCount: processedRows.length });
-
-      if (table === 'user_roles') {
-        await bumpTokensForEmails(db, processedRows.map(r => r.email));
-        clearRoleCache();
-      }
-      invalidateReadCache();
-
-      if (body.single) {
-        return sendJson(res, 200, { data: insertedRows[0] || null });
-      }
-      return sendJson(res, 200, { data: body.returning ? insertedRows : null });
+      return await handleInsert({ req, res, db, user, body, table, operation });
     }
 
     if (operation === 'update') {
-      let updates = body.values && typeof body.values === 'object' ? { ...body.values } : {};
-      if (table === 'student_master') updates = cleanStudentRow(updates);
-      const attribution = ATTRIBUTION_COLUMNS[table];
-      if (attribution) {
-        // Set on insert and never rewritten ('keep'), or always the person making this change ('set').
-        if (attribution.onUpdate === 'keep') delete updates[attribution.column];
-        else updates[attribution.column] = user.email;
-      }
-      const allowedCols = TABLE_COLUMNS[table];
-      const setCols = Object.keys(updates).filter(c => allowedCols.has(c) && updates[c] !== undefined);
-      if (setCols.length === 0 || (attribution && setCols.every(c => c === attribution.column))) {
-        return sendJson(res, 400, { error: 'No valid columns provided for update.' });
-      }
-
-      if ((table === 'transactions' || table === 'foreign_transactions') && updates.student_id !== undefined && updates.student_level === undefined) {
-        updates.student_level = await resolveStudentLevel(db, updates.student_id);
-        if (!setCols.includes('student_level')) setCols.push('student_level');
-      }
-      if (table === 'student_master' && !setCols.includes('updated_at')) {
-        updates.updated_at = new Date().toISOString();
-        setCols.push('updated_at');
-      }
-
-      const { whereSql, args: whereArgs } = buildWhereClause(table, body.filters);
-      if (!whereSql) {
-        return sendJson(res, 400, { error: 'UPDATE requires at least one filter.' });
-      }
-
-      let affectedRoleEmails = [];
-      if (table === 'user_roles') {
-        const targetRes = await withDbRetry(() => db.execute({
-          sql: `SELECT LOWER(TRIM(email)) AS email FROM user_roles ${whereSql}`,
-          args: whereArgs
-        }));
-        affectedRoleEmails = targetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
-        const existingMap = await fetchExistingUserRolesMap(db, affectedRoleEmails);
-        if (affectedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
-          sanitizeUserRolePayloadRow({ ...updates, email: PRIMARY_ADMIN_EMAIL }, existingMap.get(PRIMARY_ADMIN_EMAIL));
-        }
-        // One user per request, so every change goes through the role checks below.
-        if (affectedRoleEmails.length > 1) {
-          return sendJson(res, 400, { error: 'Change one user at a time.' });
-        }
-        if (affectedRoleEmails.length === 1) {
-          const existingRow = existingMap.get(affectedRoleEmails[0]) || null;
-          const normalized = sanitizeUserRolePayloadRow(updates, existingRow);
-          for (const k of ['role', 'payments_role', 'ar_role', 'pg_role', 'ug_role', 'is_active']) {
-            if (normalized[k] !== undefined) {
-              updates[k] = normalized[k];
-              if (!setCols.includes(k) && allowedCols.has(k)) setCols.push(k);
-            }
-          }
-          denyUserRoleChange(user, affectedRoleEmails[0], existingRow, updates);
-        }
-      }
-
-      await checkPeriodLockForFilter(db, table, whereSql, whereArgs);
-      if (table === 'transactions' && updates.payment_date) {
-        await assertPeriodsUnlocked(db, [updates.payment_date]);
-      } else if (table === 'foreign_transactions' && (updates.value_date || updates.transaction_date)) {
-        await assertPeriodsUnlocked(db, [updates.value_date || updates.transaction_date]);
-      }
-
-      const setSql = setCols.map(c => `${quoteIdent(c)} = ?`).join(', ');
-      const setArgs = setCols.map(c => serializeValue(table, c, updates[c]));
-      const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
-
-      const sql = `UPDATE ${quoteIdent(table)} SET ${setSql} ${whereSql} ${returningClause}`;
-      const result = await withDbWriteRetry(() => db.execute({ sql, args: [...setArgs, ...whereArgs] }));
-      const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
-      await recordApiWrite(db, req, user, {
-        table, operation, rowCount: result.rowsAffected, filters: { filters: body.filters ?? null, columns: setCols }
-      });
-
-      if (table === 'user_roles') {
-        await bumpTokensForEmails(db, affectedRoleEmails);
-        clearRoleCache();
-      }
-
-      if (table === 'student_master' && (updates.program !== undefined || updates.level !== undefined)) {
-        const affected = await withDbRetry(() => db.execute({
-          sql: `SELECT student_id, program, level FROM student_master ${whereSql}`,
-          args: whereArgs
-        }));
-        const propStmts = [];
-        for (const st of affected.rows) {
-          const sid = String(st.student_id || '').trim();
-          if (!sid) continue;
-          propStmts.push(...propagateLevelStatements(sid, studentLevel({ ...st, student_id: sid })));
-        }
-        for (let i = 0; i < propStmts.length; i += 200) {
-          const slice = propStmts.slice(i, i + 200);
-          await withDbWriteRetry(() => db.batch(slice, 'write'));
-        }
-      }
-      invalidateReadCache();
-
-      if (body.single) {
-        return sendJson(res, 200, { data: rows[0] || null });
-      }
-      return sendJson(res, 200, { data: body.returning ? rows : null });
+      return await handleUpdate({ req, res, db, user, body, table, operation });
     }
 
     if (operation === 'delete') {
-      const { whereSql, args: whereArgs } = buildWhereClause(table, body.filters);
-      if (!whereSql) {
-        return sendJson(res, 400, { error: 'DELETE requires at least one filter.' });
-      }
-
-      await checkPeriodLockForFilter(db, table, whereSql, whereArgs);
-
-      let deletedRoleEmails = [];
-      if (table === 'user_roles') {
-        const targetRes = await withDbRetry(() => db.execute({
-          sql: `SELECT LOWER(TRIM(email)) AS email FROM user_roles ${whereSql}`,
-          args: whereArgs
-        }));
-        deletedRoleEmails = targetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
-        if (deletedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
-          return sendJson(res, 403, { error: 'Primary Admin role row cannot be deleted.' });
-        }
-        const existingMap = await fetchExistingUserRolesMap(db, deletedRoleEmails);
-        for (const em of deletedRoleEmails) {
-          const denial = userManagementDenial(user, appRolesOf(em, existingMap.get(em) || null), appRolesOf(em, null), { credentials: true });
-          if (denial) return sendJson(res, 403, { error: denial });
-        }
-      }
-
-      const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
-      const sql = `DELETE FROM ${quoteIdent(table)} ${whereSql} ${returningClause}`;
-      const result = await withDbWriteRetry(() => db.execute({ sql, args: whereArgs }));
-      const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
-      await recordApiWrite(db, req, user, { table, operation, rowCount: result.rowsAffected, filters: body.filters ?? null });
-
-      if (table === 'user_roles') {
-        await bumpTokensForEmails(db, deletedRoleEmails);
-        clearRoleCache();
-      }
-      invalidateReadCache();
-
-      return sendJson(res, 200, { data: body.returning ? rows : null });
+      return await handleDelete({ req, res, db, user, body, table, operation });
     }
 
     return sendJson(res, 400, { error: `Unsupported operation: ${operation}` });
@@ -1041,4 +601,470 @@ export default async function handler(req, res) {
     }
     return sendJson(res, status, { error: err.message || 'Database query error' });
   }
+}
+
+async function handleDelete({ req, res, db, user, body, table, operation }) {
+  const { whereSql, args: whereArgs } = buildWhereClause(table, body.filters);
+  if (!whereSql) {
+    return sendJson(res, 400, { error: 'DELETE requires at least one filter.' });
+  }
+
+  await checkPeriodLockForFilter(db, table, whereSql, whereArgs);
+
+  let deletedRoleEmails = [];
+  if (table === 'user_roles') {
+    const targetRes = await withDbRetry(() => db.execute({
+      sql: `SELECT LOWER(TRIM(email)) AS email FROM user_roles ${whereSql}`,
+      args: whereArgs
+    }));
+    deletedRoleEmails = targetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
+    if (deletedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
+      return sendJson(res, 403, { error: 'Primary Admin role row cannot be deleted.' });
+    }
+    const existingMap = await fetchExistingUserRolesMap(db, deletedRoleEmails);
+    for (const em of deletedRoleEmails) {
+      const denial = userManagementDenial(user, appRolesOf(em, existingMap.get(em) || null), appRolesOf(em, null), { credentials: true });
+      if (denial) return sendJson(res, 403, { error: denial });
+    }
+  }
+
+  const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
+  const sql = `DELETE FROM ${quoteIdent(table)} ${whereSql} ${returningClause}`;
+  const result = await withDbWriteRetry(() => db.execute({ sql, args: whereArgs }));
+  const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
+  await recordApiWrite(db, req, user, { table, operation, rowCount: result.rowsAffected, filters: body.filters ?? null });
+
+  if (table === 'user_roles') {
+    await bumpTokensForEmails(db, deletedRoleEmails);
+    clearRoleCache();
+  }
+  invalidateReadCache();
+
+  return sendJson(res, 200, { data: body.returning ? rows : null });
+}
+
+async function handleUpdate({ req, res, db, user, body, table, operation }) {
+  let updates = body.values && typeof body.values === 'object' ? { ...body.values } : {};
+  if (table === 'student_master') updates = cleanStudentRow(updates);
+  const attribution = ATTRIBUTION_COLUMNS[table];
+  if (attribution) {
+    // Set on insert and never rewritten ('keep'), or always the person making this change ('set').
+    if (attribution.onUpdate === 'keep') delete updates[attribution.column];
+    else updates[attribution.column] = user.email;
+  }
+  const allowedCols = TABLE_COLUMNS[table];
+  const setCols = Object.keys(updates).filter(c => allowedCols.has(c) && updates[c] !== undefined);
+  if (setCols.length === 0 || (attribution && setCols.every(c => c === attribution.column))) {
+    return sendJson(res, 400, { error: 'No valid columns provided for update.' });
+  }
+
+  if ((table === 'transactions' || table === 'foreign_transactions') && updates.student_id !== undefined && updates.student_level === undefined) {
+    updates.student_level = await resolveStudentLevel(db, updates.student_id);
+    if (!setCols.includes('student_level')) setCols.push('student_level');
+  }
+  if (table === 'student_master' && !setCols.includes('updated_at')) {
+    updates.updated_at = new Date().toISOString();
+    setCols.push('updated_at');
+  }
+
+  const { whereSql, args: whereArgs } = buildWhereClause(table, body.filters);
+  if (!whereSql) {
+    return sendJson(res, 400, { error: 'UPDATE requires at least one filter.' });
+  }
+
+  let affectedRoleEmails = [];
+  if (table === 'user_roles') {
+    const targetRes = await withDbRetry(() => db.execute({
+      sql: `SELECT LOWER(TRIM(email)) AS email FROM user_roles ${whereSql}`,
+      args: whereArgs
+    }));
+    affectedRoleEmails = targetRes.rows.map(r => String(r.email || '').trim().toLowerCase()).filter(Boolean);
+    const existingMap = await fetchExistingUserRolesMap(db, affectedRoleEmails);
+    if (affectedRoleEmails.includes(PRIMARY_ADMIN_EMAIL)) {
+      sanitizeUserRolePayloadRow({ ...updates, email: PRIMARY_ADMIN_EMAIL }, existingMap.get(PRIMARY_ADMIN_EMAIL));
+    }
+    // One user per request, so every change goes through the role checks below.
+    if (affectedRoleEmails.length > 1) {
+      return sendJson(res, 400, { error: 'Change one user at a time.' });
+    }
+    if (affectedRoleEmails.length === 1) {
+      const existingRow = existingMap.get(affectedRoleEmails[0]) || null;
+      const normalized = sanitizeUserRolePayloadRow(updates, existingRow);
+      for (const k of ['role', 'payments_role', 'ar_role', 'pg_role', 'ug_role', 'is_active']) {
+        if (normalized[k] !== undefined) {
+          updates[k] = normalized[k];
+          if (!setCols.includes(k) && allowedCols.has(k)) setCols.push(k);
+        }
+      }
+      denyUserRoleChange(user, affectedRoleEmails[0], existingRow, updates);
+    }
+  }
+
+  await checkPeriodLockForFilter(db, table, whereSql, whereArgs);
+  if (table === 'transactions' && updates.payment_date) {
+    await assertPeriodsUnlocked(db, [updates.payment_date]);
+  } else if (table === 'foreign_transactions' && (updates.value_date || updates.transaction_date)) {
+    await assertPeriodsUnlocked(db, [updates.value_date || updates.transaction_date]);
+  }
+
+  const setSql = setCols.map(c => `${quoteIdent(c)} = ?`).join(', ');
+  const setArgs = setCols.map(c => serializeValue(table, c, updates[c]));
+  const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
+
+  const sql = `UPDATE ${quoteIdent(table)} SET ${setSql} ${whereSql} ${returningClause}`;
+  const result = await withDbWriteRetry(() => db.execute({ sql, args: [...setArgs, ...whereArgs] }));
+  const rows = result.rows ? result.rows.map(r => normalizeRow(table, r)) : [];
+  await recordApiWrite(db, req, user, {
+    table, operation, rowCount: result.rowsAffected, filters: { filters: body.filters ?? null, columns: setCols }
+  });
+
+  if (table === 'user_roles') {
+    await bumpTokensForEmails(db, affectedRoleEmails);
+    clearRoleCache();
+  }
+
+  if (table === 'student_master' && (updates.program !== undefined || updates.level !== undefined)) {
+    const affected = await withDbRetry(() => db.execute({
+      sql: `SELECT student_id, program, level FROM student_master ${whereSql}`,
+      args: whereArgs
+    }));
+    const propStmts = [];
+    for (const st of affected.rows) {
+      const sid = String(st.student_id || '').trim();
+      if (!sid) continue;
+      propStmts.push(...propagateLevelStatements(sid, studentLevel({ ...st, student_id: sid })));
+    }
+    for (let i = 0; i < propStmts.length; i += 200) {
+      const slice = propStmts.slice(i, i + 200);
+      await withDbWriteRetry(() => db.batch(slice, 'write'));
+    }
+  }
+  invalidateReadCache();
+
+  if (body.single) {
+    return sendJson(res, 200, { data: rows[0] || null });
+  }
+  return sendJson(res, 200, { data: body.returning ? rows : null });
+}
+
+async function handleInsert({ req, res, db, user, body, table, operation }) {
+  const rawRows = Array.isArray(body.values) ? body.values : [body.values];
+  if (rawRows.length > MAX_WRITE_ROWS) {
+    return sendJson(res, 413, { error: `Too many rows in one request (max ${MAX_WRITE_ROWS}). Send them in smaller chunks.` });
+  }
+  let rows = rawRows.filter(Boolean);
+  if (rows.length === 0) {
+    return sendJson(res, 200, { data: [] });
+  }
+  const attribution = ATTRIBUTION_COLUMNS[table];
+  if (attribution) {
+    // "Who did this" is whoever is signed in, never what the browser says (it names them in
+    // Import History, the settlement list, the rate history and the notifications).
+    rows = rows.map(r => ({ ...r, [attribution.column]: user.email }));
+  }
+
+  let levelMap = null;
+  if (table === 'transactions' || table === 'foreign_transactions') {
+    const missingIds = rows
+      .filter(r => r && r.student_id && !r.student_level)
+      .map(r => r.student_id);
+    if (missingIds.length > 0) {
+      levelMap = await resolveStudentLevelsBatch(db, missingIds);
+    }
+  }
+
+  let existingUserRoles = null;
+  if (table === 'user_roles') {
+    existingUserRoles = await fetchExistingUserRolesMap(db, rows.map(r => r?.email));
+  }
+
+  const processedRows = prepareInsertRows({ user, table, rows, levelMap, existingUserRoles });
+
+  await checkPeriodLockForRows(db, table, processedRows);
+
+  const allowedCols = TABLE_COLUMNS[table];
+  const insertedRows = [];
+  const onConflictCols = body.onConflict
+    ? String(body.onConflict).split(',').map(c => c.trim()).filter(Boolean)
+    : (operation === 'upsert' ? (TABLE_DEFAULT_CONFLICT[table] || []) : []);
+  for (const c of onConflictCols) {
+    assertValidColumn(table, c);
+  }
+  if (operation === 'upsert' && !body.ignoreDuplicates) {
+    await checkPeriodLockForConflictTargets(db, table, onConflictCols, processedRows);
+  }
+
+  const writeStmts = buildInsertStatements({ body, table, operation, processedRows, allowedCols, onConflictCols });
+
+  if (table === 'student_master') {
+    for (const row of processedRows) {
+      // An edit of other fields (a mobile, say) says nothing about the level.
+      if (!row.student_id || (row.program === undefined && row.level === undefined)) continue;
+      const sid = String(row.student_id).trim();
+      for (const stmt of propagateLevelStatements(sid, studentLevel({ ...row, student_id: sid }))) {
+        writeStmts.push({ stmt, collectReturn: false });
+      }
+    }
+  }
+
+  // One batch = one transaction: the whole request is saved, or nothing is. (It used to be
+  // split into 200-statement batches, so a failure could leave an import half-written
+  // while the UI reported the whole chunk as failed.)
+  if (writeStmts.length > 0) {
+    const results = await withDbWriteRetry(() => db.batch(writeStmts.map(item => item.stmt), 'write'));
+    for (let j = 0; j < writeStmts.length; j++) {
+      if (writeStmts[j].collectReturn && results[j]?.rows?.length > 0) {
+        insertedRows.push(...results[j].rows.map(r => normalizeRow(table, r)));
+      }
+    }
+  }
+
+  await recordApiWrite(db, req, user, { table, operation, rowCount: processedRows.length });
+
+  if (table === 'user_roles') {
+    await bumpTokensForEmails(db, processedRows.map(r => r.email));
+    clearRoleCache();
+  }
+  invalidateReadCache();
+
+  if (body.single) {
+    return sendJson(res, 200, { data: insertedRows[0] || null });
+  }
+  return sendJson(res, 200, { data: body.returning ? insertedRows : null });
+}
+
+function buildInsertStatements({ body, table, operation, processedRows, allowedCols, onConflictCols }) {
+  const writeStmts = [];
+  const returningClause = body.returning ? `RETURNING ${parseColumns(table, body.returning)}` : '';
+
+  for (const row of processedRows) {
+    const cols = Object.keys(row).filter(c => allowedCols.has(c) && row[c] !== undefined);
+    if (cols.length === 0) continue;
+
+    const colList = cols.map(quoteIdent).join(', ');
+    const placeholders = cols.map(() => '?').join(', ');
+    const args = cols.map(c => serializeValue(table, c, row[c]));
+
+    let conflictClause = '';
+    if (operation === 'upsert' && onConflictCols.length > 0) {
+      const conflictTarget = onConflictCols.map(quoteIdent).join(', ');
+      if (body.ignoreDuplicates) {
+        conflictClause = `ON CONFLICT(${conflictTarget}) DO NOTHING`;
+      } else {
+        const updateCols = cols.filter(c => !onConflictCols.includes(c));
+        if (updateCols.length > 0) {
+          const updates = updateCols.map(c => `${quoteIdent(c)} = excluded.${quoteIdent(c)}`).join(', ');
+          conflictClause = `ON CONFLICT(${conflictTarget}) DO UPDATE SET ${updates}`;
+        } else {
+          conflictClause = `ON CONFLICT(${conflictTarget}) DO NOTHING`;
+        }
+      }
+    }
+
+    const sql = `INSERT INTO ${quoteIdent(table)} (${colList}) VALUES (${placeholders}) ${conflictClause} ${returningClause}`;
+    writeStmts.push({ stmt: { sql, args }, collectReturn: Boolean(body.returning) });
+  }
+  return writeStmts;
+}
+
+function prepareInsertRows({ user, table, rows, levelMap, existingUserRoles }) {
+  const processedRows = [];
+  for (const raw of rows) {
+    let row = { ...raw };
+    if (table === 'user_roles') {
+      const em = String(row.email || '').trim().toLowerCase();
+      row = sanitizeUserRolePayloadRow(row, existingUserRoles?.get(em) || null);
+    }
+    if (table === 'audit_logs') {
+      row = sanitizeAuditLogRow(user, row);
+    }
+    if ((table === 'import_batches' || table === 'payment_links') && !row.id) {
+      row.id = crypto.randomUUID();
+    }
+    if ((table === 'transactions' || table === 'foreign_transactions') && row.student_id && !row.student_level) {
+      const sid = String(row.student_id).trim();
+      row.student_level = levelMap ? (levelMap.get(sid) ?? null) : null;
+    }
+    if (table === 'student_master') {
+      // Old program and college names become the clean ones, whoever sends them.
+      row = cleanStudentRow(row);
+      row.updated_at = new Date().toISOString();
+    }
+    if (table === 'user_roles') {
+      const normEmail = String(row.email || '').trim().toLowerCase();
+      if (normEmail === PRIMARY_ADMIN_EMAIL) {
+        row.role = 'admin';
+        row.payments_role = 'admin';
+        row.ar_role = 'admin';
+        row.is_active = 1;
+      } else if (row.payments_role !== undefined || row.ar_role !== undefined) {
+        const effPay = row.payments_role !== undefined
+          ? normalizeAppRole(row.payments_role, '')
+          : normalizeAppRole(row.role || 'viewer', '');
+        const effAr = row.ar_role !== undefined
+          ? normalizeAppRole(row.ar_role, '')
+          : normalizeAppRole(row.role || 'viewer', '');
+        if (!VALID_APP_ROLES.includes(effPay) || !VALID_APP_ROLES.includes(effAr)) {
+          const err = new Error('Invalid app role value.');
+          err.status = 400;
+          throw err;
+        }
+        const willBeActive = row.is_active === undefined || (row.is_active !== false && row.is_active !== 0 && row.is_active !== 'false');
+        if (willBeActive && effPay === 'none' && effAr === 'none') {
+          const err = new Error('Assign at least one app role (Payments or Finance A/R).');
+          err.status = 400;
+          throw err;
+        }
+        row.payments_role = effPay;
+        row.ar_role = effAr;
+        row.role = computeLegacyRole(effPay, effAr);
+      } else if (row.role !== undefined) {
+        const baseRole = normalizeAppRole(row.role, '');
+        if (!['viewer', 'operator', 'accountant', 'admin'].includes(baseRole)) {
+          const err = new Error('Invalid role value.');
+          err.status = 400;
+          throw err;
+        }
+        row.role = baseRole;
+      }
+      denyUserRoleChange(user, normEmail, existingUserRoles?.get(normEmail) || null, row);
+    }
+    processedRows.push(row);
+  }
+  return processedRows;
+}
+
+async function handleSelect({ res, db, user, body, table }) {
+  const extraClauses = [];
+  const extraArgs = [];
+  // Viewers/operators (and deactivated users) only see their own role row; the staff list
+  // (emails + roles) is for accountant+ (the Users & Roles screen is admin-only anyway).
+  if (table === 'user_roles' && !hasMinRole(user.role, 'accountant')) {
+    extraClauses.push('LOWER(TRIM("email")) = ?');
+    extraArgs.push(user.email);
+  }
+
+  const { whereSql, args } = buildWhereClause(table, body.filters, extraClauses);
+  const allArgs = [...extraArgs, ...args];
+  const orderSql = buildOrderClause(table, body.orders);
+  // Optional totals over the whole filter (not just the page), computed in the count query.
+  // Only known columns of the table are accepted; anything else is ignored.
+  const allowedSumCols = TABLE_COLUMNS[table];
+  const sumCols = Array.isArray(body.sum) && body.count === 'exact' && allowedSumCols
+    ? [...new Set(body.sum.map(c => String(c || '').trim()))].filter(c => allowedSumCols.has(c)).slice(0, 5)
+    : [];
+  const sumSql = sumCols.map((c, i) => `, COALESCE(SUM(CAST(${quoteIdent(c)} AS REAL)), 0) AS "sum_${i}"`).join('');
+  const countSql = `SELECT COUNT(*) AS cnt${sumSql} FROM ${quoteIdent(table)} ${whereSql}`;
+  const readSums = (row) => {
+    if (sumCols.length === 0) return undefined;
+    const out = {};
+    sumCols.forEach((c, i) => { out[c] = Number(row?.[`sum_${i}`] || 0); });
+    return out;
+  };
+
+  if (body.head === true) {
+    let totalCount = null;
+    let sums;
+    if (body.count === 'exact') {
+      const canUseLiveStats = table === 'transactions'
+        && whereSql === ''
+        && allArgs.length === 0
+        && (sumCols.length === 0 || (sumCols.length === 1 && sumCols[0] === 'item_price'));
+      let usedFast = false;
+      if (canUseLiveStats) {
+        try {
+          const fastRes = await withDbRetry(() => db.execute({
+            sql: 'SELECT total_count, total_price_micros FROM transactions_live_stats WHERE id = 1'
+          }));
+          if (fastRes.rows.length > 0) {
+            totalCount = Number(fastRes.rows[0]?.total_count || 0);
+            if (sumCols.length === 1) {
+              sums = { item_price: Number(fastRes.rows[0]?.total_price_micros || 0) / 1e6 };
+            }
+            usedFast = true;
+          }
+        } catch (err) {
+          if (!/no such table/i.test(String(err?.message || ''))) throw err;
+        }
+      }
+      if (!usedFast) {
+        const countRes = await withDbRetry(() => db.execute({ sql: countSql, args: allArgs }));
+        totalCount = Number(countRes.rows[0]?.cnt || 0);
+        sums = readSums(countRes.rows[0]);
+      }
+    }
+    return sendJson(res, 200, { data: null, count: totalCount, ...(sums ? { sums } : {}) });
+  }
+
+  const selectCols = parseColumns(table, body.columns);
+  // Every select is bounded: no limit/range means MAX_SELECT_ROWS, and larger ones are clamped
+  // (an unbounded "select *" of transactions could exhaust the function's memory).
+  let limitSql = `LIMIT ${MAX_SELECT_ROWS}`;
+  if (body.range && Number.isInteger(body.range.from) && Number.isInteger(body.range.to)) {
+    const offset = Math.max(0, body.range.from);
+    const limit = Math.min(MAX_SELECT_ROWS, Math.max(0, body.range.to - offset + 1));
+    limitSql = `LIMIT ${limit} OFFSET ${offset}`;
+  } else if (Number.isInteger(body.limit) && body.limit >= 0) {
+    limitSql = `LIMIT ${Math.min(MAX_SELECT_ROWS, body.limit)}`;
+  }
+
+  const selectSql = `SELECT ${selectCols} FROM ${quoteIdent(table)} ${whereSql} ${orderSql} ${limitSql}`;
+  let totalCount = null;
+  let sums;
+  let result;
+
+  if (body.count === 'exact') {
+    const canUseLiveStats = table === 'transactions'
+      && whereSql === ''
+      && allArgs.length === 0
+      && (sumCols.length === 0 || (sumCols.length === 1 && sumCols[0] === 'item_price'));
+    let usedFast = false;
+    if (canUseLiveStats) {
+      try {
+        const [fastRes, selectRes] = await withDbRetry(() => db.batch([
+          { sql: 'SELECT total_count, total_price_micros FROM transactions_live_stats WHERE id = 1', args: [] },
+          { sql: selectSql, args: allArgs }
+        ], 'read'));
+        if (fastRes.rows.length > 0) {
+          totalCount = Number(fastRes.rows[0]?.total_count || 0);
+          if (sumCols.length === 1) {
+            sums = { item_price: Number(fastRes.rows[0]?.total_price_micros || 0) / 1e6 };
+          }
+          result = selectRes;
+          usedFast = true;
+        }
+      } catch (err) {
+        if (!/no such table/i.test(String(err?.message || ''))) throw err;
+      }
+    }
+    if (!usedFast) {
+      const [countRes, selectRes] = await withDbRetry(() => db.batch([
+        { sql: countSql, args: allArgs },
+        { sql: selectSql, args: allArgs }
+      ], 'read'));
+      totalCount = Number(countRes.rows[0]?.cnt || 0);
+      sums = readSums(countRes.rows[0]);
+      result = selectRes;
+    }
+  } else {
+    result = await withDbRetry(() => db.execute({ sql: selectSql, args: allArgs }));
+  }
+  const rows = result.rows.map(r => normalizeRow(table, r));
+
+  if (body.single) {
+    if (rows.length !== 1) {
+      return sendJson(res, 406, {
+        error: rows.length === 0 ? 'JSON object requested, multiple (or no) rows returned' : 'Multiple rows returned for single()'
+      });
+    }
+    return sendJson(res, 200, { data: rows[0], count: totalCount });
+  }
+  if (body.maybeSingle) {
+    if (rows.length > 1) {
+      return sendJson(res, 406, { error: 'Multiple rows returned for maybeSingle()' });
+    }
+    return sendJson(res, 200, { data: rows[0] || null, count: totalCount });
+  }
+
+  return sendJson(res, 200, { data: rows, count: totalCount, ...(sums ? { sums } : {}) });
 }

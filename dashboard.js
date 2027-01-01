@@ -1,6 +1,5 @@
 import { supabase } from './supabase.js';
 import {
-    getEffectiveIdStatus,
     isNonInvalidTransaction,
     fetchAll,
     escapeHTML,
@@ -22,71 +21,264 @@ import {
 } from './fx-rates.js';
 import { renderIcons, ensureXlsx, formatMoney, SUPABASE_EXEMPT_OR_FILTER, Toast } from './app-utils.js';
 import { setAnimatedNumber, animateBankSplitWidths, setStatProgressRing } from './motion-engine.js';
+import {
+    addCategoryAmount,
+    buildPivot,
+    buildPivotHead,
+    buildSummarySheet,
+    countKpiRows,
+    deriveInsights,
+    deriveKpis,
+    emptyKpiCounts,
+    formatAmount,
+    sumBankTotals
+} from './dashboard-pivot.js';
+
+const SUBSET_LABELS = {
+    all: 'All Transactions',
+    valid: 'Valid Student IDs Only',
+    invalid: 'Invalid / Missing IDs Only',
+    settled: 'Fawry Settled Only',
+    unsettled: 'Unsettled Only',
+    erp_recorded: 'ERP Recorded Only',
+    erp_unposted: 'ERP Unposted Only'
+};
+
+// ---- Small drawing helpers: each one skips an element that is not on the page
+const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+};
+const showMoney = (id, value, currency = 'EGP') => setAnimatedNumber(id, `${currency} ${formatAmount(value)}`, {
+    value, prefix: `${currency} `, format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+});
+const showCount = (id, value) => setAnimatedNumber(id, value.toLocaleString(), { value, format: { maximumFractionDigits: 0 } });
+/** `pct` is text such as "98.5", or the number 0 when there is nothing to divide. */
+const showPercent = (id, pct, tone) => {
+    setAnimatedNumber(id, `${pct}%`, {
+        value: Number(pct), suffix: '%', format: { minimumFractionDigits: pct === 0 ? 0 : 1, maximumFractionDigits: 1 }
+    });
+    setStatProgressRing(id, Number(pct), tone);
+};
+
+// ---- Counting queries on Fawry payments
+const fawryCountQuery = ({ dateFrom, dateTo, fawryBanks }) => supabase.from('transactions').select('*', { count: 'exact', head: true })
+    .gte('payment_date', dateFrom).lte('payment_date', dateTo).in('bank', fawryBanks);
+
+/** Narrows a query to settled / unsettled / ERP recorded / ERP unposted; other subsets are left as they are. */
+function applyPostingSubset(q, subset) {
+    if (subset === 'settled') return q.eq('is_settled', true);
+    if (subset === 'unsettled') return q.or('is_settled.is.null,is_settled.eq.false');
+    if (subset === 'erp_recorded') return q.not('erp_batch_number', 'is', null).neq('erp_batch_number', '');
+    if (subset === 'erp_unposted') return q.or('erp_batch_number.is.null,erp_batch_number.eq.');
+    return q;
+}
+
+/** Exempt payments under the chosen subset, like every other KPI. */
+const exemptCountQuery = (view) => applyPostingSubset(
+    fawryCountQuery(view).neq('id_status', 'Valid').or(SUPABASE_EXEMPT_OR_FILTER), view.statusFilter);
 
 class DashboardMixin {
     initDashboard() {
-        const now = new Date();
-        const dateFrom = document.getElementById('dashboard-date-from');
-        const dateTo = document.getElementById('dashboard-date-to');
-        const fmtLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        this.initDashboardFilters();
 
-        if (dateFrom && dateTo) {
-            dateFrom.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-            dateTo.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-            
-            dateFrom.addEventListener('change', () => this.loadDashboard());
-            dateTo.addEventListener('change', () => this.loadDashboard());
-        }
+        this.initDashboardFxControls();
 
-        // Date Range Presets
-        document.querySelectorAll('[data-dash-preset]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const preset = btn.getAttribute('data-dash-preset');
-                const today = new Date();
-                let start = new Date(today);
-                let end = new Date(today);
+        this.initDashboardActions();
 
-                if (preset === 'today') {
-                    // today to today
-                } else if (preset === 'yesterday') {
-                    start.setDate(today.getDate() - 1);
-                    end.setDate(today.getDate() - 1);
-                } else if (preset === '7d') {
-                    start.setDate(today.getDate() - 6);
-                } else if (preset === 'this_month') {
-                    start = new Date(today.getFullYear(), today.getMonth(), 1);
-                    end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-                } else if (preset === 'last_month') {
-                    start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-                    end = new Date(today.getFullYear(), today.getMonth(), 0);
-                } else if (preset === 'this_year') {
-                    start = new Date(today.getFullYear(), 0, 1);
-                    end = new Date(today.getFullYear(), 11, 31);
-                } else if (preset === 'all_time') {
-                    start = new Date(2020, 0, 1);
-                    end = new Date(today.getFullYear() + 1, 11, 31);
+        this.initDashboardTableClicks();
+
+        this.initDashboardCopyForEmail();
+    }
+
+    initDashboardCopyForEmail() {
+        // Copy Table for Email (preserves classic 4-column Outlook/Gmail format)
+        const btnCopy = document.getElementById('btn-copy-pivot');
+        if (btnCopy) {
+            btnCopy.addEventListener('click', () => {
+                const table = document.getElementById('dashboard-pivot-table');
+                if (!table) return;
+                
+                const clone = table.cloneNode(true);
+                // Collapsed daily rows must not end up in the pasted email
+                clone.querySelectorAll('tr').forEach(tr => {
+                    if (tr.style.display === 'none') tr.remove();
+                });
+                // Remove UI-only % Share column & drill-down icons so pasted email stays clean
+                clone.querySelectorAll('.pivot-share-col, .no-email-copy').forEach(el => el.remove());
+
+                const headerThCount = clone.querySelectorAll('thead tr:last-child th').length;
+                const titleTh = clone.querySelector('.pivot-title');
+                if (titleTh && headerThCount > 0) {
+                    titleTh.setAttribute('colspan', String(headerThCount));
                 }
 
-                if (dateFrom && dateTo) {
-                    dateFrom.value = fmtLocal(start);
-                    dateTo.value = fmtLocal(end);
-                    this.loadDashboard();
+                const cells = clone.querySelectorAll('th, td');
+                cells.forEach(c => {
+                    c.style.border = '1px solid black';
+                    c.style.padding = '5px 8px';
+                    c.style.color = '#000';
+                    if (c.classList.contains('pivot-title')) {
+                        c.style.backgroundColor = '#b4c6e7';
+                        c.style.borderBottom = '2px solid black';
+                        c.style.textAlign = 'center';
+                        c.style.fontWeight = 'bold';
+                    }
+                    if (c.classList.contains('pivot-header')) {
+                        c.style.backgroundColor = '#4472c4';
+                        c.style.color = '#ffffff';
+                        c.style.textAlign = 'center';
+                        c.style.fontWeight = 'bold';
+                    }
+                    if (c.classList.contains('pivot-row-label') || c.classList.contains('pivot-col-label')) {
+                        c.style.backgroundColor = '#e9e9e9';
+                        c.style.fontWeight = 'bold';
+                        if (c.classList.contains('pivot-row-label')) c.style.textAlign = 'left';
+                    }
+                    if (c.classList.contains('highlight-col') || c.classList.contains('highlight-cell')) {
+                        c.style.backgroundColor = '#ffff00';
+                    }
+                    if (c.parentNode.parentNode.tagName === 'TFOOT') {
+                        c.style.fontWeight = 'bold';
+                        c.style.borderTop = '2px solid black';
+                    }
+                    if (c.cellIndex === 0) {
+                        c.style.textAlign = 'left';
+                    } else {
+                        c.style.textAlign = 'right';
+                    }
+                });
+
+                const htmlStr = `<table style="border-collapse: collapse; font-family: Arial, sans-serif; font-size: 14px; width: 600px; border: 2px solid black;">${clone.innerHTML}</table>`;
+                
+                const blobHtml = new Blob([htmlStr], { type: "text/html" });
+                const blobText = new Blob([clone.innerText], { type: "text/plain" });
+                const data = [new ClipboardItem({
+                    "text/plain": blobText,
+                    "text/html": blobHtml,
+                })];
+
+                navigator.clipboard.write(data).then(() => {
+                    const orig = btnCopy.innerHTML;
+                    btnCopy.classList.add('is-copied');
+                    btnCopy.innerHTML = '<i data-lucide="check" class="copy-morph-check"></i> Copied!';
+                    renderIcons(btnCopy);
+                    setTimeout(() => {
+                        btnCopy.classList.remove('is-copied');
+                        btnCopy.innerHTML = orig;
+                        renderIcons(btnCopy);
+                    }, 1800);
+                }).catch(err => {
+                    Toast.show('Failed to copy: ' + err.message, 'error');
+                });
+            });
+        }
+    }
+
+    initDashboardTableClicks() {
+        // Add event delegation for expand/collapse month rows and row drill-down
+        const pivotBody = document.getElementById('dashboard-pivot-body');
+        if (pivotBody) {
+            pivotBody.addEventListener('click', (e) => {
+                const monthRow = e.target.closest('.month-row');
+                if (monthRow) {
+                    const monthKey = monthRow.getAttribute('data-month');
+                    const toggleContainer = monthRow.querySelector('.month-toggle');
+                    const dayRows = pivotBody.querySelectorAll(`.day-row.month-${monthKey}`);
+                    
+                    if (toggleContainer.classList.contains('expanded')) {
+                        toggleContainer.classList.remove('expanded');
+                        dayRows.forEach(r => r.style.display = 'none');
+                    } else {
+                        toggleContainer.classList.add('expanded');
+                        dayRows.forEach((r, idx) => {
+                            r.style.display = 'table-row';
+                            if (idx < 31) {
+                                r.classList.remove('is-expanding');
+                                void r.offsetWidth;
+                                r.classList.add('is-expanding');
+                                setTimeout(() => r.classList.remove('is-expanding'), 220);
+                            }
+                        });
+                    }
+                    const allToggles = Array.from(pivotBody.querySelectorAll('.month-toggle'));
+                    const anyCollapsed = allToggles.some(t => !t.classList.contains('expanded'));
+                    const labelEl = document.getElementById('dashboard-toggle-months-label');
+                    if (labelEl) labelEl.textContent = anyCollapsed ? 'Expand All Months' : 'Collapse All Months';
+                    return;
+                }
+
+                const drillRow = e.target.closest('tr[data-drill-key]');
+                if (drillRow) {
+                    const groupBy = drillRow.getAttribute('data-drill-group');
+                    const key = drillRow.getAttribute('data-drill-key');
+                    if (groupBy && key) {
+                        this.drillDownFromDashboard({ type: 'row', groupBy, key });
+                    }
                 }
             });
+        }
+    }
+
+    initDashboardActions() {
+        // Expand / Collapse All Months button
+        document.getElementById('btn-dashboard-toggle-months')?.addEventListener('click', () => {
+            const pivotBody = document.getElementById('dashboard-pivot-body');
+            if (!pivotBody) return;
+            const toggles = Array.from(pivotBody.querySelectorAll('.month-toggle'));
+            const dayRows = Array.from(pivotBody.querySelectorAll('.day-row'));
+            if (toggles.length === 0) return;
+
+            const anyCollapsed = toggles.some(t => !t.classList.contains('expanded'));
+            toggles.forEach(t => t.classList.toggle('expanded', anyCollapsed));
+            dayRows.forEach((r, idx) => {
+                r.style.display = anyCollapsed ? 'table-row' : 'none';
+                if (anyCollapsed && idx < 24) {
+                    r.classList.remove('is-expanding');
+                    void r.offsetWidth;
+                    r.classList.add('is-expanding');
+                    setTimeout(() => r.classList.remove('is-expanding'), 220);
+                }
+            });
+
+            const labelEl = document.getElementById('dashboard-toggle-months-label');
+            if (labelEl) {
+                labelEl.textContent = anyCollapsed ? 'Collapse All Months' : 'Expand All Months';
+            }
         });
 
-        ['dashboard-group-by', 'dashboard-sort-by', 'dashboard-status-filter', 'dashboard-show-share'].forEach(id => {
-            document.getElementById(id)?.addEventListener('change', () => this.loadDashboard());
+        // Export Pivot to Excel
+        document.getElementById('btn-export-pivot')?.addEventListener('click', () => {
+            this.exportDashboardPivotExcel();
         });
 
-        const checkboxes = document.querySelectorAll('#dashboard-bank-filters input[type="checkbox"]');
-        checkboxes.forEach(cb => {
-            cb.addEventListener('change', () => this.loadDashboard());
+        // KPI Stat Cards Drill-Down
+        document.getElementById('dashboard-stats-row')?.addEventListener('click', (e) => {
+            const card = e.target.closest('[data-dash-drill]');
+            if (!card) return;
+            const drillType = card.getAttribute('data-dash-drill');
+            this.drillDownFromDashboard({ type: drillType });
         });
 
-        document.getElementById('btn-refresh-dashboard')?.addEventListener('click', () => this.loadDashboard({ force: true }));
+        // Top Categories Bar Drill-Down
+        document.getElementById('dashboard-top-categories')?.addEventListener('click', (e) => {
+            const badge = e.target.closest('[data-dash-category]');
+            if (!badge) return;
+            const cat = badge.getAttribute('data-dash-category');
+            if (cat) {
+                this.drillDownFromDashboard({ type: 'row', groupBy: 'mapping', key: cat });
+            }
+        });
 
+        // Morning Checklist Action Pills
+        document.getElementById('dashboard-morning-checklist')?.addEventListener('click', (e) => {
+            const pill = e.target.closest('[data-checklist-action]');
+            if (!pill) return;
+            this.handleChecklistAction(pill.getAttribute('data-checklist-action'));
+        });
+    }
+
+    initDashboardFxControls() {
         // USD -> EGP Daily Exchange Rate Controls
         this.fxStore = loadFxStore();
         this.fxDbLoaded = false;
@@ -169,187 +361,70 @@ class DashboardMixin {
         }
 
         this.updateDashboardFxUI();
+    }
 
-        // Expand / Collapse All Months button
-        document.getElementById('btn-dashboard-toggle-months')?.addEventListener('click', () => {
-            const pivotBody = document.getElementById('dashboard-pivot-body');
-            if (!pivotBody) return;
-            const toggles = Array.from(pivotBody.querySelectorAll('.month-toggle'));
-            const dayRows = Array.from(pivotBody.querySelectorAll('.day-row'));
-            if (toggles.length === 0) return;
+    initDashboardFilters() {
+        const now = new Date();
+        const dateFrom = document.getElementById('dashboard-date-from');
+        const dateTo = document.getElementById('dashboard-date-to');
+        const fmtLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-            const anyCollapsed = toggles.some(t => !t.classList.contains('expanded'));
-            toggles.forEach(t => t.classList.toggle('expanded', anyCollapsed));
-            dayRows.forEach((r, idx) => {
-                r.style.display = anyCollapsed ? 'table-row' : 'none';
-                if (anyCollapsed && idx < 24) {
-                    r.classList.remove('is-expanding');
-                    void r.offsetWidth;
-                    r.classList.add('is-expanding');
-                    setTimeout(() => r.classList.remove('is-expanding'), 220);
-                }
-            });
-
-            const labelEl = document.getElementById('dashboard-toggle-months-label');
-            if (labelEl) {
-                labelEl.textContent = anyCollapsed ? 'Collapse All Months' : 'Expand All Months';
-            }
-        });
-
-        // Export Pivot to Excel
-        document.getElementById('btn-export-pivot')?.addEventListener('click', () => {
-            this.exportDashboardPivotExcel();
-        });
-
-        // KPI Stat Cards Drill-Down
-        document.getElementById('dashboard-stats-row')?.addEventListener('click', (e) => {
-            const card = e.target.closest('[data-dash-drill]');
-            if (!card) return;
-            const drillType = card.getAttribute('data-dash-drill');
-            this.drillDownFromDashboard({ type: drillType });
-        });
-
-        // Top Categories Bar Drill-Down
-        document.getElementById('dashboard-top-categories')?.addEventListener('click', (e) => {
-            const badge = e.target.closest('[data-dash-category]');
-            if (!badge) return;
-            const cat = badge.getAttribute('data-dash-category');
-            if (cat) {
-                this.drillDownFromDashboard({ type: 'row', groupBy: 'mapping', key: cat });
-            }
-        });
-
-        // Morning Checklist Action Pills
-        document.getElementById('dashboard-morning-checklist')?.addEventListener('click', (e) => {
-            const pill = e.target.closest('[data-checklist-action]');
-            if (!pill) return;
-            this.handleChecklistAction(pill.getAttribute('data-checklist-action'));
-        });
-
-        // Add event delegation for expand/collapse month rows and row drill-down
-        const pivotBody = document.getElementById('dashboard-pivot-body');
-        if (pivotBody) {
-            pivotBody.addEventListener('click', (e) => {
-                const monthRow = e.target.closest('.month-row');
-                if (monthRow) {
-                    const monthKey = monthRow.getAttribute('data-month');
-                    const toggleContainer = monthRow.querySelector('.month-toggle');
-                    const dayRows = pivotBody.querySelectorAll(`.day-row.month-${monthKey}`);
-                    
-                    if (toggleContainer.classList.contains('expanded')) {
-                        toggleContainer.classList.remove('expanded');
-                        dayRows.forEach(r => r.style.display = 'none');
-                    } else {
-                        toggleContainer.classList.add('expanded');
-                        dayRows.forEach((r, idx) => {
-                            r.style.display = 'table-row';
-                            if (idx < 31) {
-                                r.classList.remove('is-expanding');
-                                void r.offsetWidth;
-                                r.classList.add('is-expanding');
-                                setTimeout(() => r.classList.remove('is-expanding'), 220);
-                            }
-                        });
-                    }
-                    const allToggles = Array.from(pivotBody.querySelectorAll('.month-toggle'));
-                    const anyCollapsed = allToggles.some(t => !t.classList.contains('expanded'));
-                    const labelEl = document.getElementById('dashboard-toggle-months-label');
-                    if (labelEl) labelEl.textContent = anyCollapsed ? 'Expand All Months' : 'Collapse All Months';
-                    return;
-                }
-
-                const drillRow = e.target.closest('tr[data-drill-key]');
-                if (drillRow) {
-                    const groupBy = drillRow.getAttribute('data-drill-group');
-                    const key = drillRow.getAttribute('data-drill-key');
-                    if (groupBy && key) {
-                        this.drillDownFromDashboard({ type: 'row', groupBy, key });
-                    }
-                }
-            });
+        if (dateFrom && dateTo) {
+            dateFrom.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+            dateTo.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+            
+            dateFrom.addEventListener('change', () => this.loadDashboard());
+            dateTo.addEventListener('change', () => this.loadDashboard());
         }
 
-        // Copy Table for Email (preserves classic 4-column Outlook/Gmail format)
-        const btnCopy = document.getElementById('btn-copy-pivot');
-        if (btnCopy) {
-            btnCopy.addEventListener('click', () => {
-                const table = document.getElementById('dashboard-pivot-table');
-                if (!table) return;
-                
-                const clone = table.cloneNode(true);
-                // Collapsed daily rows must not end up in the pasted email
-                clone.querySelectorAll('tr').forEach(tr => {
-                    if (tr.style.display === 'none') tr.remove();
-                });
-                // Remove UI-only % Share column & drill-down icons so pasted email stays clean
-                clone.querySelectorAll('.pivot-share-col, .no-email-copy').forEach(el => el.remove());
+        // Date Range Presets
+        document.querySelectorAll('[data-dash-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const preset = btn.getAttribute('data-dash-preset');
+                const today = new Date();
+                let start = new Date(today);
+                let end = new Date(today);
 
-                const headerThCount = clone.querySelectorAll('thead tr:last-child th').length;
-                const titleTh = clone.querySelector('.pivot-title');
-                if (titleTh && headerThCount > 0) {
-                    titleTh.setAttribute('colspan', String(headerThCount));
+                if (preset === 'today') {
+                    // today to today
+                } else if (preset === 'yesterday') {
+                    start.setDate(today.getDate() - 1);
+                    end.setDate(today.getDate() - 1);
+                } else if (preset === '7d') {
+                    start.setDate(today.getDate() - 6);
+                } else if (preset === 'this_month') {
+                    start = new Date(today.getFullYear(), today.getMonth(), 1);
+                    end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+                } else if (preset === 'last_month') {
+                    start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+                    end = new Date(today.getFullYear(), today.getMonth(), 0);
+                } else if (preset === 'this_year') {
+                    start = new Date(today.getFullYear(), 0, 1);
+                    end = new Date(today.getFullYear(), 11, 31);
+                } else if (preset === 'all_time') {
+                    start = new Date(2020, 0, 1);
+                    end = new Date(today.getFullYear() + 1, 11, 31);
                 }
 
-                const cells = clone.querySelectorAll('th, td');
-                cells.forEach(c => {
-                    c.style.border = '1px solid black';
-                    c.style.padding = '5px 8px';
-                    c.style.color = '#000';
-                    if (c.classList.contains('pivot-title')) {
-                        c.style.backgroundColor = '#b4c6e7';
-                        c.style.borderBottom = '2px solid black';
-                        c.style.textAlign = 'center';
-                        c.style.fontWeight = 'bold';
-                    }
-                    if (c.classList.contains('pivot-header')) {
-                        c.style.backgroundColor = '#4472c4';
-                        c.style.color = '#ffffff';
-                        c.style.textAlign = 'center';
-                        c.style.fontWeight = 'bold';
-                    }
-                    if (c.classList.contains('pivot-row-label') || c.classList.contains('pivot-col-label')) {
-                        c.style.backgroundColor = '#e9e9e9';
-                        c.style.fontWeight = 'bold';
-                        if (c.classList.contains('pivot-row-label')) c.style.textAlign = 'left';
-                    }
-                    if (c.classList.contains('highlight-col') || c.classList.contains('highlight-cell')) {
-                        c.style.backgroundColor = '#ffff00';
-                    }
-                    if (c.parentNode.parentNode.tagName === 'TFOOT') {
-                        c.style.fontWeight = 'bold';
-                        c.style.borderTop = '2px solid black';
-                    }
-                    if (c.cellIndex === 0) {
-                        c.style.textAlign = 'left';
-                    } else {
-                        c.style.textAlign = 'right';
-                    }
-                });
-
-                const htmlStr = `<table style="border-collapse: collapse; font-family: Arial, sans-serif; font-size: 14px; width: 600px; border: 2px solid black;">${clone.innerHTML}</table>`;
-                
-                const blobHtml = new Blob([htmlStr], { type: "text/html" });
-                const blobText = new Blob([clone.innerText], { type: "text/plain" });
-                const data = [new ClipboardItem({
-                    "text/plain": blobText,
-                    "text/html": blobHtml,
-                })];
-
-                navigator.clipboard.write(data).then(() => {
-                    const orig = btnCopy.innerHTML;
-                    btnCopy.classList.add('is-copied');
-                    btnCopy.innerHTML = '<i data-lucide="check" class="copy-morph-check"></i> Copied!';
-                    renderIcons(btnCopy);
-                    setTimeout(() => {
-                        btnCopy.classList.remove('is-copied');
-                        btnCopy.innerHTML = orig;
-                        renderIcons(btnCopy);
-                    }, 1800);
-                }).catch(err => {
-                    Toast.show('Failed to copy: ' + err.message, 'error');
-                });
+                if (dateFrom && dateTo) {
+                    dateFrom.value = fmtLocal(start);
+                    dateTo.value = fmtLocal(end);
+                    this.loadDashboard();
+                }
             });
-        }
+        });
+
+        ['dashboard-group-by', 'dashboard-sort-by', 'dashboard-status-filter', 'dashboard-show-share'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => this.loadDashboard());
+        });
+
+        const checkboxes = document.querySelectorAll('#dashboard-bank-filters input[type="checkbox"]');
+        checkboxes.forEach(cb => {
+            cb.addEventListener('change', () => this.loadDashboard());
+        });
+
+        document.getElementById('btn-refresh-dashboard')?.addEventListener('click', () => this.loadDashboard({ force: true }));
     }
 
     drillDownFromDashboard({ type, groupBy, key } = {}) {
@@ -753,961 +828,430 @@ class DashboardMixin {
         return res;
     }
 
+    /** What the user chose on the dashboard, or null when a date is missing. */
+    readDashboardFilters() {
+        const valueOf = (id) => document.getElementById(id)?.value;
+        const dateFrom = valueOf('dashboard-date-from');
+        const dateTo = valueOf('dashboard-date-to');
+        if (!dateFrom || !dateTo) return null;
+
+        const shareBox = document.getElementById('dashboard-show-share');
+        const showShare = shareBox ? shareBox.checked : true;
+        const selectedBanks = Array.from(document.querySelectorAll('#dashboard-bank-filters input[type="checkbox"]:checked')).map(cb => cb.value);
+        const fawryBanks = selectedBanks.filter(b => b !== DEFAULT_FOREIGN_BANK);
+        const includeForeign = selectedBanks.includes(DEFAULT_FOREIGN_BANK);
+        return {
+            dateFrom,
+            dateTo,
+            groupBy: valueOf('dashboard-group-by') || 'date',
+            sortBy: valueOf('dashboard-sort-by') || 'default',
+            statusFilter: valueOf('dashboard-status-filter') || 'all',
+            showShare,
+            selectedBanks,
+            fawryBanks,
+            includeForeign,
+            totalColSpan: fawryBanks.length + (includeForeign ? 2 : 0) + 2 + (showShare ? 1 : 0)
+        };
+    }
+
+    /** Loads and draws the dashboard: filters → rows → totals → table → KPI cards. */
     async loadDashboard({ force = false } = {}) {
-        const dateFrom = document.getElementById('dashboard-date-from')?.value;
-        const dateTo = document.getElementById('dashboard-date-to')?.value;
-        const groupBy = document.getElementById('dashboard-group-by')?.value || 'date';
-        const sortBy = document.getElementById('dashboard-sort-by')?.value || 'default';
-        const statusFilter = document.getElementById('dashboard-status-filter')?.value || 'all';
-        const showShare = document.getElementById('dashboard-show-share') ? document.getElementById('dashboard-show-share').checked : true;
-        
-        if (!dateFrom || !dateTo) return;
+        const view = this.readDashboardFilters();
+        if (!view) return;
 
         // Only the newest request may draw: a slow older one must not overwrite it.
         const requestId = (this._dashboardRequestId = (this._dashboardRequestId || 0) + 1);
         const isStale = () => requestId !== this._dashboardRequestId;
 
-        const subtitleEl = document.getElementById('dashboard-period-subtitle');
-        if (subtitleEl) {
-            const subsetLabels = {
-                all: 'All Transactions',
-                valid: 'Valid Student IDs Only',
-                invalid: 'Invalid / Missing IDs Only',
-                settled: 'Fawry Settled Only',
-                unsettled: 'Unsettled Only',
-                erp_recorded: 'ERP Recorded Only',
-                erp_unposted: 'ERP Unposted Only'
-            };
-            subtitleEl.textContent = `Period: ${dateFrom} to ${dateTo} • Subset: ${subsetLabels[statusFilter] || 'All Transactions'}`;
-        }
-
-        const checkboxes = document.querySelectorAll('#dashboard-bank-filters input[type="checkbox"]:checked');
-        const selectedBanks = Array.from(checkboxes).map(cb => cb.value);
-        const fawryBanksSelected = selectedBanks.filter(b => b !== DEFAULT_FOREIGN_BANK);
-        const includeForeignBank = selectedBanks.includes(DEFAULT_FOREIGN_BANK);
+        setText('dashboard-period-subtitle', `Period: ${view.dateFrom} to ${view.dateTo} • Subset: ${SUBSET_LABELS[view.statusFilter] || 'All Transactions'}`);
 
         const tbody = document.getElementById('dashboard-pivot-body');
         const tfoot = document.getElementById('dashboard-pivot-foot');
         if (!tbody || !tfoot) return;
-
-        const formatMoney = (num) => Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        const bankColCount = fawryBanksSelected.length + (includeForeignBank ? 2 : 0);
-        const totalColSpan = bankColCount + 2 + (showShare ? 1 : 0);
-
-        if (selectedBanks.length === 0) {
-            this.lastDashboardExportRows = [];
-            this.lastDashboardReport = null;
-            tbody.innerHTML = '<tr><td colspan="2" style="text-align: center;">No bank selected</td></tr>';
-            tfoot.innerHTML = '<tr><td>Grand Total</td><td>0.00</td></tr>';
-            setAnimatedNumber('stat-total-collections', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
-            setAnimatedNumber('stat-total-transactions', '0', { value: 0, format: { maximumFractionDigits: 0 } });
-            setAnimatedNumber('stat-valid-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
-            setStatProgressRing('stat-valid-pct', 0, 'success');
-            setAnimatedNumber('stat-errors', '0', { value: 0, format: { maximumFractionDigits: 0 } });
-            const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-            setTxt('stat-avg-tx', 'Avg: EGP 0.00 / tx');
-            setTxt('stat-active-days', '0 active days');
-            setTxt('stat-valid-count', '0 valid tx');
-            setTxt('stat-unmapped-count', '0 unmapped item(s)');
-            setAnimatedNumber('stat-settled-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
-            setStatProgressRing('stat-settled-pct', 0, 'info');
-            setTxt('stat-settled-sub', '0 settled • 0 unsettled');
-            setAnimatedNumber('stat-erp-pct', '0%', { value: 0, suffix: '%', format: { maximumFractionDigits: 0 } });
-            setStatProgressRing('stat-erp-pct', 0, 'primary');
-            setTxt('stat-erp-sub', '0 posted • 0 unposted');
-            setTxt('dash-bank-badge-NUADCB136', '0.00');
-            setTxt('dash-bank-badge-NUADIB64', '0.00');
-            setTxt('dash-bank-badge-NuMisrUsd5', '0.00');
-            setAnimatedNumber('dashboard-split-cb136-val', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
-            setAnimatedNumber('dashboard-split-ib64-val', 'EGP 0.00', { value: 0, prefix: 'EGP ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
-            setAnimatedNumber('dashboard-split-misrusd5-val', 'USD 0.00', { value: 0, prefix: 'USD ', format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
-            setTxt('dashboard-split-misrusd5-egp', '(≈ EGP 0.00)');
-            setTxt('dashboard-bank-split-label', 'NUADCB136: 0% • NUADIB64: 0% • NuMisrUsd5: 0%');
-            const topCat = document.getElementById('dashboard-top-categories');
-            if (topCat) topCat.innerHTML = '<span style="color: var(--text-muted);">No bank selected</span>';
+        if (view.selectedBanks.length === 0) {
+            this.renderDashboardWithoutBanks(tbody, tfoot);
             return;
         }
-
-        tbody.innerHTML = `<tr><td colspan="${totalColSpan}" style="text-align: center;">Loading...</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="${view.totalColSpan}" style="text-align: center;">Loading...</td></tr>`;
         tfoot.innerHTML = '';
 
         try {
-            let allData = [];
-            let rpcSucceeded = false;
-            let summaryRpcData = null;
-            
-            // 1. Query Fawry transactions only when at least one Fawry bank is checked
-            if (fawryBanksSelected.length > 0) {
-                const rpcArgs = {
-                    start_date: dateFrom,
-                    end_date: dateTo,
-                    group_col: groupBy,
-                    banks: fawryBanksSelected
-                };
-                if (statusFilter !== 'all') {
-                    rpcArgs.status_filter = statusFilter;
-                }
-                const dashCacheKey = JSON.stringify(rpcArgs);
-                if (force) this._dashSummaryCache?.delete(dashCacheKey);
-                const cachedDash = !force ? this._dashSummaryCache?.get(dashCacheKey) : null;
-                let summaryRes = null;
-                let summaryErr = null;
-                if (cachedDash && (Date.now() - cachedDash.ts) < 30000) {
-                    summaryRes = cachedDash.data;
-                } else {
-                    const mutationAt = this._lastLocalTxMutationAt;
-                    ({ data: summaryRes, error: summaryErr } = await supabase.rpc('get_dashboard_summary', rpcArgs));
-                    if (isStale()) return;
-                    // Figures read before a change made meanwhile are not kept for later.
-                    if (mutationAt === this._lastLocalTxMutationAt && !summaryErr && summaryRes && summaryRes.kpis && Array.isArray(summaryRes.pivot)) {
-                        if (!this._dashSummaryCache) this._dashSummaryCache = new Map();
-                        if (this._dashSummaryCache.size > 16) {
-                            const oldestKey = this._dashSummaryCache.keys().next().value;
-                            if (oldestKey !== undefined) this._dashSummaryCache.delete(oldestKey);
-                        }
-                        this._dashSummaryCache.set(dashCacheKey, { ts: Date.now(), data: summaryRes });
-                    }
-                }
-                if (!summaryErr && summaryRes && summaryRes.kpis && Array.isArray(summaryRes.pivot)) {
-                    rpcSucceeded = true;
-                    summaryRpcData = summaryRes;
-                    allData = summaryRes.pivot
-                        .filter(row => fawryBanksSelected.includes(row.bank))
-                        .map(row => ({
-                            payment_date: groupBy === 'date' ? row.group_key : null,
-                            mapping: groupBy === 'mapping' ? row.group_key : null,
-                            second_mapping: groupBy === 'second_mapping' ? row.group_key : null,
-                            item_name: groupBy === 'item_name' ? row.group_key : null,
-                            bank: row.bank,
-                            item_price: row.total_amount
-                        }));
-                } else if (statusFilter === 'all') {
-                    const { data: pivotByData, error: pivotByErr } = await supabase.rpc('get_dashboard_pivot_by', {
-                        start_date: dateFrom,
-                        end_date: dateTo,
-                        group_col: groupBy
-                    });
-                    if (!pivotByErr && Array.isArray(pivotByData)) {
-                        rpcSucceeded = true;
-                        allData = pivotByData
-                            .filter(row => fawryBanksSelected.includes(row.bank))
-                            .map(row => ({
-                                payment_date: groupBy === 'date' ? row.group_key : null,
-                                mapping: groupBy === 'mapping' ? row.group_key : null,
-                                second_mapping: groupBy === 'second_mapping' ? row.group_key : null,
-                                item_name: groupBy === 'item_name' ? row.group_key : null,
-                                bank: row.bank,
-                                item_price: row.total_amount
-                            }));
-                    } else if (groupBy === 'date') {
-                        // 2. Fallback to legacy date-only RPC
-                        const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_pivot', { start_date: dateFrom, end_date: dateTo });
-                        rpcSucceeded = !rpcError && Array.isArray(rpcData);
-                        if (rpcSucceeded) {
-                            allData = rpcData
-                                .filter(row => fawryBanksSelected.includes(row.bank))
-                                .map(row => ({
-                                    payment_date: row.payment_date,
-                                    bank: row.bank,
-                                    item_price: row.daily_total
-                                }));
-                        }
-                    }
-                }
-                
-                // Fallback (RPC missing / failed, or a specific transaction subset filter is active)
-                if (!rpcSucceeded) {
-                    allData = await fetchAll(
-                        'transactions',
-                        'id, payment_date, bank, item_price, mapping, second_mapping, item_name, id_status, is_settled, erp_batch_number',
-                        q => {
-                            q = q.gte('payment_date', dateFrom)
-                                .lte('payment_date', dateTo)
-                                .in('bank', fawryBanksSelected);
-
-                            // "Valid" = not invalid: Valid OR Exempt (Dip / Workshop), same as get_dashboard_summary.
-                            if (statusFilter === 'valid') q = q.or(`id_status.eq.Valid,${SUPABASE_EXEMPT_OR_FILTER}`);
-                            else if (statusFilter === 'invalid') q = q.neq('id_status', 'Valid').neq('id_status', 'Exempt');
-                            else if (statusFilter === 'settled') q = q.eq('is_settled', true);
-                            else if (statusFilter === 'unsettled') q = q.or('is_settled.is.null,is_settled.eq.false');
-                            else if (statusFilter === 'erp_recorded') q = q.not('erp_batch_number', 'is', null).neq('erp_batch_number', '');
-                            else if (statusFilter === 'erp_unposted') q = q.or('erp_batch_number.is.null,erp_batch_number.eq.');
-                            return q;
-                        },
-                        'id'
-                    );
-                    if (statusFilter === 'invalid') {
-                        allData = allData.filter(tx => !isNonInvalidTransaction(tx));
-                    }
-                }
-            } else {
-                rpcSucceeded = true;
-            }
+            const fawry = await this.fetchFawryDashboardRows(view, { force, isStale });
+            if (isStale()) return;
+            const foreign = await this.fetchForeignDashboardRows(view);
             if (isStale()) return;
 
-            // Include Foreign Transactions (NuMisrUsd5) from both Supabase and local session
-            let foreignSourceRows = [];
-            if (includeForeignBank) {
-                try {
-                    foreignSourceRows = await this.fetchForeignRowsForErp(dateFrom, dateTo);
-                } catch (_) {
-                    foreignSourceRows = (this.foreignTransactions || []).map((r, i) => this.normalizeForeignTransactionRow(r, i));
-                }
-            }
+            const rows = [...fawry.rows, ...foreign.rows];
+            const totals = sumBankTotals(rows, view.selectedBanks);
+            this.renderDashboardBankSplit(view, totals, foreign.fxMissingCount);
 
-            const filteredForeignRaw = foreignSourceRows
-                .map((r, i) => this.normalizeForeignTransactionRow(r, i))
-                .filter(r => {
-                    const pDate = toDateOnly(r.value_date || r.payment_date || r.transaction_date);
-                    if (!pDate || pDate < dateFrom || pDate > dateTo) return false;
-                    const isSettledRow = r.is_settled !== undefined ? Boolean(r.is_settled) : true;
-                    if (statusFilter === 'valid') return isNonInvalidTransaction(r);
-                    if (statusFilter === 'invalid') return !isNonInvalidTransaction(r);
-                    if (statusFilter === 'settled') return isSettledRow;
-                    if (statusFilter === 'unsettled') return !isSettledRow;
-                    if (statusFilter === 'erp_recorded') return Boolean(r.erp_batch_number);
-                    if (statusFilter === 'erp_unposted') return !r.erp_batch_number;
-                    return true;
-                });
+            const pivot = buildPivot(rows, view, totals.bankTotals);
+            const colHeaders = this.renderDashboardPivot(view, pivot, tbody, tfoot);
 
-            if (includeForeignBank && filteredForeignRaw.length > 0) {
-                const neededDates = filteredForeignRaw
-                    .map(r => toDateOnly(r.value_date || r.payment_date || r.transaction_date))
-                    .filter(Boolean);
-                await this.syncDashboardFxRates({ dates: neededDates });
-            } else {
-                this.updateDashboardFxUI();
-            }
-            if (isStale()) return;
-
-            let fxMissingCount = 0;
-            const matchingForeignRows = filteredForeignRaw.map(r => {
-                const pDate = toDateOnly(r.value_date || r.payment_date || r.transaction_date);
-                const usdAmt = Number(r.amount ?? r.item_price) || 0;
-                const fx = convertUsdToEgp(usdAmt, pDate, this.fxStore);
-                const fxMissing = !(fx.rate > 0);
-                if (fxMissing && usdAmt) fxMissingCount++;
-                return {
-                    payment_date: pDate,
-                    bank: DEFAULT_FOREIGN_BANK,
-                    raw_usd: usdAmt,
-                    fx_rate: fx.rate,
-                    fx_date: fx.rateDate,
-                    fx_source: fx.source,
-                    // No FX rate: leave the deposit out of EGP totals (never add USD as if it were
-                    // EGP); the split label below warns how many deposits could not be converted.
-                    item_price: fxMissing ? 0 : fx.egpAmount,
-                    fx_missing: fxMissing,
-                    mapping: r.mapping || DEFAULT_FOREIGN_MAPPING,
-                    second_mapping: r.second_mapping || '',
-                    item_name: r.description || r.item_name || '',
-                    id_status: r.id_status,
-                    is_settled: r.is_settled !== undefined ? Boolean(r.is_settled) : true,
-                    erp_batch_number: r.erp_batch_number || null
-                };
-            });
-
-            if (includeForeignBank && matchingForeignRows.length > 0) {
-                allData = [...allData, ...matchingForeignRows];
-            }
-
-            const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-            let bankTotals = { Total: 0 };
-            let misrUsd5UsdTotal = 0;
-            ['NUADCB136', 'NUADIB64', DEFAULT_FOREIGN_BANK, ...selectedBanks].forEach(b => { if (bankTotals[b] === undefined) bankTotals[b] = 0; });
-
-            const activeDaysSet = new Set();
-            allData.forEach(tx => {
-                if (!selectedBanks.includes(tx.bank)) return;
-                const price = parseFloat(tx.item_price) || 0;
-                bankTotals[tx.bank] = (bankTotals[tx.bank] || 0) + price;
-                bankTotals.Total += price;
-                if (tx.bank === DEFAULT_FOREIGN_BANK) {
-                    misrUsd5UsdTotal += parseFloat(tx.raw_usd) || 0;
-                }
-                const pDate = toDateOnly(tx.payment_date);
-                if (pDate) activeDaysSet.add(pDate);
-            });
-
-            // Update Bank Filter live badges & Bank Split progress bar (all amounts compared in EGP)
-            ['NUADCB136', 'NUADIB64', DEFAULT_FOREIGN_BANK].forEach(b => {
-                const badgeEl = document.getElementById(`dash-bank-badge-${b}`);
-                if (badgeEl) badgeEl.textContent = formatMoney(bankTotals[b] || 0);
-            });
-
-            const cb136Val = bankTotals['NUADCB136'] || 0;
-            const ib64Val = bankTotals['NUADIB64'] || 0;
-            const misrUsd5EgpVal = bankTotals[DEFAULT_FOREIGN_BANK] || 0;
-            const combinedBankTotal = cb136Val + ib64Val + misrUsd5EgpVal;
-            const cb136Pct = combinedBankTotal > 0 ? ((cb136Val / combinedBankTotal) * 100) : 0;
-            const ib64Pct = combinedBankTotal > 0 ? ((ib64Val / combinedBankTotal) * 100) : 0;
-            const misrUsd5Pct = combinedBankTotal > 0 ? ((misrUsd5EgpVal / combinedBankTotal) * 100) : 0;
-
-            const splitLabelEl = document.getElementById('dashboard-bank-split-label');
-            if (splitLabelEl) splitLabelEl.textContent = `NUADCB136: ${cb136Pct.toFixed(1)}% • NUADIB64: ${ib64Pct.toFixed(1)}% • ${DEFAULT_FOREIGN_BANK}: ${misrUsd5Pct.toFixed(1)}%`;
-            const bar136 = document.getElementById('dashboard-bar-cb136');
-            const bar64 = document.getElementById('dashboard-bar-ib64');
-            const barMisr = document.getElementById('dashboard-bar-misrusd5');
-            if (bar136 && bar64) {
-                animateBankSplitWidths([
-                    { el: bar136, pct: combinedBankTotal > 0 ? cb136Pct : 34 },
-                    { el: bar64, pct: combinedBankTotal > 0 ? ib64Pct : 33 },
-                    ...(barMisr ? [{ el: barMisr, pct: combinedBankTotal > 0 ? misrUsd5Pct : 33 }] : [])
-                ]);
-            }
-            const split136El = document.getElementById('dashboard-split-cb136-val');
-            const split64El = document.getElementById('dashboard-split-ib64-val');
-            const splitMisrEl = document.getElementById('dashboard-split-misrusd5-val');
-            const splitMisrEgpEl = document.getElementById('dashboard-split-misrusd5-egp');
-            if (split136El) {
-                setAnimatedNumber(split136El, `EGP ${formatMoney(cb136Val)}`, {
-                    value: cb136Val,
-                    prefix: 'EGP ',
-                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-                });
-            }
-            if (split64El) {
-                setAnimatedNumber(split64El, `EGP ${formatMoney(ib64Val)}`, {
-                    value: ib64Val,
-                    prefix: 'EGP ',
-                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-                });
-            }
-            if (splitMisrEl) {
-                setAnimatedNumber(splitMisrEl, `USD ${formatMoney(misrUsd5UsdTotal)}`, {
-                    value: misrUsd5UsdTotal,
-                    prefix: 'USD ',
-                    format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-                });
-            }
-            if (splitMisrEgpEl) {
-                const resolvedFx = resolveUsdToEgpRate(dateTo, this.fxStore);
-                if (!(resolvedFx.rate > 0)) {
-                    splitMisrEgpEl.textContent = fxMissingCount > 0
-                        ? `(No FX rate synced — ${fxMissingCount} USD deposit(s) not included in EGP totals)`
-                        : `(No FX rate synced)`;
-                } else if (fxMissingCount > 0) {
-                    splitMisrEgpEl.textContent = `(≈ EGP ${formatMoney(misrUsd5EgpVal)}; ${fxMissingCount} deposit(s) without FX rate not included)`;
-                } else {
-                    splitMisrEgpEl.textContent = `(≈ EGP ${formatMoney(misrUsd5EgpVal)})`;
-                }
-            }
-
-            // Render separate numeric columns for NuMisrUsd5 (USD) and NuMisrUsd5 (EGP Eq.) so DOM, Email copy, and Excel exports have pure numbers
-            const renderBankTds = (rowObj, bankCode) => {
-                const egpVal = rowObj[bankCode] || 0;
-                const highlight = bankCode === 'NUADIB64' ? 'highlight-cell' : '';
-                if (bankCode === DEFAULT_FOREIGN_BANK) {
-                    const usdVal = rowObj._misrUsd || 0;
-                    return `<td style="color: #10b981;">${formatMoney(usdVal)}</td><td class="${highlight}">${formatMoney(egpVal)}</td>`;
-                }
-                return `<td class="${highlight}">${formatMoney(egpVal)}</td>`;
-            };
-
-            const appendBankExportCols = (exportObj, rowObj) => {
-                selectedBanks.forEach(b => {
-                    if (b === DEFAULT_FOREIGN_BANK) {
-                        exportObj['NuMisrUsd5 (USD)'] = Number((rowObj._misrUsd || 0).toFixed(2));
-                        exportObj['NuMisrUsd5 (EGP Eq.)'] = Number((rowObj[b] || 0).toFixed(2));
-                    } else {
-                        exportObj[`${b} (EGP)`] = Number((rowObj[b] || 0).toFixed(2));
-                    }
-                });
-            };
-
-            const buildRowAoaValues = (firstColLabel, rowObj, isGrandTotal = false) => {
-                const arr = [firstColLabel];
-                selectedBanks.forEach(b => {
-                    if (b === DEFAULT_FOREIGN_BANK) {
-                        arr.push(Number((rowObj._misrUsd || 0).toFixed(2)));
-                        arr.push(Number((rowObj[b] || 0).toFixed(2)));
-                    } else {
-                        arr.push(Number((rowObj[b] || 0).toFixed(2)));
-                    }
-                });
-                arr.push(Number((rowObj.Total || 0).toFixed(2)));
-                if (showShare) {
-                    if (isGrandTotal) {
-                        arr.push('100.0%');
-                    } else {
-                        const pct = bankTotals.Total > 0 ? `${((rowObj.Total / bankTotals.Total) * 100).toFixed(1)}%` : '0.0%';
-                        arr.push(pct);
-                    }
-                }
-                return arr;
-            };
-
-            const renderShareCell = (amount) => {
-                if (!showShare) return '';
-                const pct = bankTotals.Total > 0 ? ((amount / bankTotals.Total) * 100) : 0;
-                const widthPct = Math.min(100, Math.max(0, pct));
-                return `<td class="pivot-share-col" style="min-width: 110px;">
-                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 0.45rem;">
-                        <div style="width: 44px; height: 5px; background: rgba(255,255,255,0.07); border-radius: 999px; overflow: hidden;">
-                            <div style="width: ${widthPct.toFixed(1)}%; height: 100%; background: var(--primary);"></div>
-                        </div>
-                        <span style="font-size: 0.78rem; color: var(--text-muted); min-width: 40px; text-align: right;">${pct.toFixed(1)}%</span>
-                    </div>
-                </td>`;
-            };
-
-            let htmlOutput = '';
-            this.lastDashboardExportRows = [];
-            const reportDailyRows = [];
-            const reportMonthlyRows = [];
-            const reportGroupedRows = [];
-            const btnToggleMonths = document.getElementById('btn-dashboard-toggle-months');
-
-            bankTotals._misrUsd = misrUsd5UsdTotal;
-
-            if (groupBy === 'date') {
-                const monthlyPivot = {};
-                allData.forEach(tx => {
-                    if (!selectedBanks.includes(tx.bank)) return;
-                    const pDate = toDateOnly(tx.payment_date);
-                    if (!pDate) return;
-                    const monthKey = pDate.substring(0, 7); // YYYY-MM
-                    
-                    if (!monthlyPivot[monthKey]) {
-                        monthlyPivot[monthKey] = { Total: 0, _misrUsd: 0, days: {} };
-                        selectedBanks.forEach(b => monthlyPivot[monthKey][b] = 0);
-                    }
-                    if (!monthlyPivot[monthKey].days[pDate]) {
-                        monthlyPivot[monthKey].days[pDate] = { Total: 0, _misrUsd: 0 };
-                        selectedBanks.forEach(b => monthlyPivot[monthKey].days[pDate][b] = 0);
-                    }
-                    
-                    const price = parseFloat(tx.item_price) || 0;
-                    const rawUsd = tx.bank === DEFAULT_FOREIGN_BANK ? (parseFloat(tx.raw_usd) || 0) : 0;
-                    monthlyPivot[monthKey].days[pDate][tx.bank] += price;
-                    monthlyPivot[monthKey].days[pDate].Total += price;
-                    monthlyPivot[monthKey].days[pDate]._misrUsd += rawUsd;
-                    monthlyPivot[monthKey][tx.bank] += price;
-                    monthlyPivot[monthKey].Total += price;
-                    monthlyPivot[monthKey]._misrUsd += rawUsd;
-                });
-
-                const months = Object.keys(monthlyPivot).sort();
-                const multiMonth = months.length > 1 && sortBy === 'default';
-
-                if (btnToggleMonths) {
-                    btnToggleMonths.classList.toggle('hidden', !multiMonth);
-                    const labelEl = document.getElementById('dashboard-toggle-months-label');
-                    if (labelEl) labelEl.textContent = 'Expand All Months';
-                }
-
-                months.forEach(m => {
-                    const monthData = monthlyPivot[m];
-                    const parts = m.split('-');
-                    const monthLabel = `${monthNames[parseInt(parts[1]) - 1]} ${parts[0]}`;
-                    reportMonthlyRows.push(buildRowAoaValues(monthLabel, monthData));
-                });
-
-                if (sortBy !== 'default') {
-                    // Flat sorted daily rows when sorting by Grand Total
-                    const allDayEntries = [];
-                    months.forEach(m => {
-                        Object.keys(monthlyPivot[m].days).forEach(d => {
-                            allDayEntries.push({ date: d, row: monthlyPivot[m].days[d] });
-                        });
-                    });
-                    allDayEntries.sort((a, b) => sortBy === 'total_desc' ? (b.row.Total - a.row.Total) : (a.row.Total - b.row.Total));
-
-                    allDayEntries.forEach(({ date: d, row }) => {
-                        const dateParts = d.split('-');
-                        const dateLabel = `${parseInt(dateParts[2])}-${monthNames[parseInt(dateParts[1]) - 1]}-${dateParts[0]}`;
-                        htmlOutput += `<tr class="day-row" data-drill-group="date" data-drill-key="${d}" style="cursor: pointer;" title="Click to view transactions for ${dateLabel}">
-                            <td>${dateLabel}</td>`;
-                        const exportRow = { "Date": d }; // Excel exports use yyyy-mm-dd
-                        selectedBanks.forEach(b => {
-                            htmlOutput += renderBankTds(row, b);
-                        });
-                        appendBankExportCols(exportRow, row);
-                        htmlOutput += `<td>${formatMoney(row.Total)}</td>`;
-                        htmlOutput += renderShareCell(row.Total);
-                        htmlOutput += `</tr>`;
-                        exportRow["Grand Total (EGP)"] = Number((row.Total || 0).toFixed(2));
-                        if (showShare) exportRow["% Share"] = bankTotals.Total > 0 ? `${((row.Total / bankTotals.Total) * 100).toFixed(1)}%` : '0.0%';
-                        this.lastDashboardExportRows.push(exportRow);
-                        reportDailyRows.push(buildRowAoaValues(d, row));
-                    });
-                } else {
-                    months.forEach(m => {
-                        const monthData = monthlyPivot[m];
-                        const days = Object.keys(monthData.days).sort();
-                        
-                        if (multiMonth) {
-                            const parts = m.split('-');
-                            const monthLabel = `${monthNames[parseInt(parts[1]) - 1]} ${parts[0]}`;
-                            htmlOutput += `<tr class="month-row" data-month="${m}">
-                                <td><div class="month-toggle"><i data-lucide="chevron-right"></i><span>${monthLabel}</span></div></td>`;
-                            selectedBanks.forEach(b => {
-                                htmlOutput += renderBankTds(monthData, b);
-                            });
-                            htmlOutput += `<td>${formatMoney(monthData.Total)}</td>`;
-                            htmlOutput += renderShareCell(monthData.Total);
-                            htmlOutput += `</tr>`;
-                        }
-
-                        days.forEach(d => {
-                            const row = monthData.days[d];
-                            const dateParts = d.split('-');
-                            const dateLabel = `${parseInt(dateParts[2])}-${monthNames[parseInt(dateParts[1]) - 1]}-${dateParts[0]}`;
-                            htmlOutput += `<tr class="day-row month-${m}" data-drill-group="date" data-drill-key="${d}" style="${multiMonth ? 'display: none;' : ''} cursor: pointer;" title="Click to view transactions for ${dateLabel}">
-                                <td>${dateLabel}</td>`;
-                            const exportRow = { "Date": d }; // Excel exports use yyyy-mm-dd
-                            selectedBanks.forEach(b => {
-                                htmlOutput += renderBankTds(row, b);
-                            });
-                            appendBankExportCols(exportRow, row);
-                            htmlOutput += `<td>${formatMoney(row.Total)}</td>`;
-                            htmlOutput += renderShareCell(row.Total);
-                            htmlOutput += `</tr>`;
-                            exportRow["Grand Total (EGP)"] = Number((row.Total || 0).toFixed(2));
-                            if (showShare) exportRow["% Share"] = bankTotals.Total > 0 ? `${((row.Total / bankTotals.Total) * 100).toFixed(1)}%` : '0.0%';
-                            this.lastDashboardExportRows.push(exportRow);
-                            reportDailyRows.push(buildRowAoaValues(d, row));
-                        });
-                    });
-                }
-
-                if (months.length === 0) {
-                    htmlOutput = `<tr><td colspan="${totalColSpan}" style="text-align: center;">No data for selected period</td></tr>`;
-                }
-
-            } else {
-                if (btnToggleMonths) btnToggleMonths.classList.add('hidden');
-                // Group by Mapping, 2nd Mapping, or Item Name
-                const groupedData = {};
-                
-                allData.forEach(tx => {
-                    if (!selectedBanks.includes(tx.bank)) return;
-                    
-                    let key = 'Unknown';
-                    if (groupBy === 'mapping') {
-                        key = tx.mapping || 'Unmapped';
-                    } else if (groupBy === 'second_mapping') {
-                        key = tx.second_mapping || 'Unmapped';
-                    } else if (groupBy === 'item_name') {
-                        key = tx.item_name || 'Unknown Item';
-                    }
-                    
-                    if (!groupedData[key]) {
-                        groupedData[key] = { Total: 0, _misrUsd: 0 };
-                        selectedBanks.forEach(b => groupedData[key][b] = 0);
-                    }
-                    
-                    const price = parseFloat(tx.item_price) || 0;
-                    const rawUsd = tx.bank === DEFAULT_FOREIGN_BANK ? (parseFloat(tx.raw_usd) || 0) : 0;
-                    groupedData[key][tx.bank] += price;
-                    groupedData[key].Total += price;
-                    groupedData[key]._misrUsd += rawUsd;
-                });
-
-                const keys = Object.keys(groupedData);
-                if (sortBy === 'total_desc') {
-                    keys.sort((a, b) => groupedData[b].Total - groupedData[a].Total);
-                } else if (sortBy === 'total_asc') {
-                    keys.sort((a, b) => groupedData[a].Total - groupedData[b].Total);
-                } else {
-                    keys.sort();
-                }
-
-                const groupLabel = groupBy === 'mapping' ? 'Mapping' : (groupBy === 'second_mapping' ? '2nd Mapping' : 'Item Name');
-                
-                keys.forEach(k => {
-                    const row = groupedData[k];
-                    htmlOutput += `<tr data-drill-group="${groupBy}" data-drill-key="${escapeHTML(k)}" style="cursor: pointer;" title="Click to view transactions for ${escapeHTML(k)}">
-                        <td>${escapeHTML(k)}</td>`;
-                    const exportRow = { [groupLabel]: k };
-                    selectedBanks.forEach(b => {
-                        htmlOutput += renderBankTds(row, b);
-                    });
-                    appendBankExportCols(exportRow, row);
-                    htmlOutput += `<td>${formatMoney(row.Total)}</td>`;
-                    htmlOutput += renderShareCell(row.Total);
-                    htmlOutput += `</tr>`;
-                    exportRow["Grand Total (EGP)"] = Number((row.Total || 0).toFixed(2));
-                    if (showShare) exportRow["% Share"] = bankTotals.Total > 0 ? `${((row.Total / bankTotals.Total) * 100).toFixed(1)}%` : '0.0%';
-                    this.lastDashboardExportRows.push(exportRow);
-                    reportGroupedRows.push(buildRowAoaValues(k, row));
-                });
-
-                if (keys.length === 0) {
-                    htmlOutput = `<tr><td colspan="${totalColSpan}" style="text-align: center;">No data for selected period</td></tr>`;
-                }
-            }
-
-            if (this.lastDashboardExportRows.length > 0) {
-                const firstKey = Object.keys(this.lastDashboardExportRows[0])[0];
-                const totalExportRow = { [firstKey]: 'Grand Total' };
-                appendBankExportCols(totalExportRow, bankTotals);
-                totalExportRow["Grand Total (EGP)"] = Number((bankTotals.Total || 0).toFixed(2));
-                if (showShare) totalExportRow["% Share"] = '100.0%';
-                this.lastDashboardExportRows.push(totalExportRow);
-            }
-
-            tbody.innerHTML = htmlOutput;
-
-            let footHtml = `<tr><td>Grand Total</td>`;
-            selectedBanks.forEach(b => {
-                footHtml += renderBankTds(bankTotals, b);
-            });
-            footHtml += `<td>${formatMoney(bankTotals.Total)}</td>`;
-            if (showShare) {
-                footHtml += `<td class="pivot-share-col">100.0%</td>`;
-            }
-            footHtml += `</tr>`;
-            tfoot.innerHTML = footHtml;
-
-            const label = groupBy === 'date' ? 'Date' : (groupBy === 'mapping' ? 'Mapping' : (groupBy === 'second_mapping' ? '2nd Mapping' : 'Item Name'));
-            const colHeaders = [label];
-            selectedBanks.forEach(b => {
-                if (b === DEFAULT_FOREIGN_BANK) {
-                    colHeaders.push('NuMisrUsd5 (USD)', 'NuMisrUsd5 (EGP Eq.)');
-                } else {
-                    colHeaders.push(`${b} (EGP)`);
-                }
-            });
-            colHeaders.push('Grand Total (EGP)');
-            if (showShare) colHeaders.push('% Share');
-
-            const thead = document.querySelector('#dashboard-pivot-table thead');
-            if (thead) {
-                thead.innerHTML = `
-                    <tr><th colspan="${totalColSpan}" class="pivot-title">Total Collection (EGP Equivalent)</th></tr>
-                    <tr>
-                        <th class="pivot-row-label">${label}</th>
-                        ${selectedBanks.map(b => b === DEFAULT_FOREIGN_BANK
-                            ? `<th class="pivot-col-label" style="color: #10b981;">NuMisrUsd5 (USD)</th><th class="pivot-col-label">NuMisrUsd5 (EGP Eq.)</th>`
-                            : `<th class="pivot-col-label ${b === 'NUADIB64' ? 'highlight-col' : ''}">${b} (EGP)</th>`
-                        ).join('')}
-                        <th class="pivot-col-label">Grand Total (EGP)</th>
-                        ${showShare ? '<th class="pivot-col-label pivot-share-col">% Share</th>' : ''}
-                    </tr>
-                `;
-            }
-
-            // Update Stat Cards & Top Categories
-            const totalCollections = bankTotals.Total || 0;
-            setAnimatedNumber('stat-total-collections', `EGP ${formatMoney(totalCollections)}`, {
-                value: totalCollections,
-                prefix: 'EGP ',
-                format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-            });
-            
-            let validCount = 0;
-            let exemptCount = 0;
-            let totalCountAll = 0;
-            let settledCount = 0;
-            let erpRecordedCount = 0;
-            let unmappedCount = 0;
-            const categoryTotals = {};
-
-            if (rpcSucceeded) {
-                if (fawryBanksSelected.length > 0) {
-                    // Exempt count must respect the Transaction Subset filter like every other KPI
-                    // (it used to count all exempt rows of the period, even under "Invalid only").
-                    const exemptFilter = () => {
-                        let q = supabase.from('transactions').select('*', { count: 'exact', head: true })
-                            .gte('payment_date', dateFrom).lte('payment_date', dateTo).in('bank', fawryBanksSelected)
-                            .neq('id_status', 'Valid')
-                            .or(SUPABASE_EXEMPT_OR_FILTER);
-                        if (statusFilter === 'settled') q = q.eq('is_settled', true);
-                        else if (statusFilter === 'unsettled') q = q.or('is_settled.is.null,is_settled.eq.false');
-                        else if (statusFilter === 'erp_recorded') q = q.not('erp_batch_number', 'is', null).neq('erp_batch_number', '');
-                        else if (statusFilter === 'erp_unposted') q = q.or('erp_batch_number.is.null,erp_batch_number.eq.');
-                        return q;
-                    };
-
-                    if (summaryRpcData && summaryRpcData.kpis) {
-                        validCount = Number(summaryRpcData.kpis.valid_count) || 0;
-                        totalCountAll = Number(summaryRpcData.kpis.total_count) || 0;
-                        settledCount = Number(summaryRpcData.kpis.settled_count) || 0;
-                        erpRecordedCount = Number(summaryRpcData.kpis.erp_count) || 0;
-                        unmappedCount = Number(summaryRpcData.kpis.unmapped_count) || 0;
-                        if (summaryRpcData.kpis.exempt_count !== undefined) {
-                            // Computed by the RPC under the same filters (incl. the subset filter).
-                            exemptCount += Number(summaryRpcData.kpis.exempt_count) || 0;
-                        } else if (statusFilter !== 'invalid') {
-                            try {
-                                const { count: exCnt, error: exErr } = await exemptFilter();
-                                if (!exErr && exCnt !== null && exCnt !== undefined) exemptCount += Number(exCnt) || 0;
-                            } catch (_) {}
-                        }
-                        if (Array.isArray(summaryRpcData.categories)) {
-                            summaryRpcData.categories.forEach(r => {
-                                const k = r.group_key || 'Unmapped';
-                                categoryTotals[k] = (categoryTotals[k] || 0) + (parseFloat(r.total_amount) || 0);
-                            });
-                        }
-                    } else {
-                        // Fallback when get_dashboard_summary RPC is unavailable: fetch Fawry KPI counts + top categories in parallel
-                        const baseFilter = () => supabase.from('transactions').select('*', { count: 'exact', head: true })
-                            .gte('payment_date', dateFrom).lte('payment_date', dateTo).in('bank', fawryBanksSelected);
-
-                        const validQuery = baseFilter().eq('id_status', 'Valid');
-                        const totalQuery = baseFilter();
-                        const settledQuery = baseFilter().eq('is_settled', true);
-                        const erpQuery = baseFilter().not('erp_batch_number', 'is', null).neq('erp_batch_number', '');
-                        const unmappedQuery = baseFilter().or('mapping.is.null,mapping.eq.');
-                        const exemptQuery = exemptFilter();
-                        const catPromise = (groupBy === 'mapping')
-                            ? Promise.resolve({ data: null })
-                            : supabase.rpc('get_dashboard_pivot_by', { start_date: dateFrom, end_date: dateTo, group_col: 'mapping' });
-
-                        const [
-                            { count: vCnt, error: vErr },
-                            { count: tCnt, error: tErr },
-                            { count: sCnt },
-                            { count: eCnt },
-                            { count: uCnt },
-                            { count: exCnt },
-                            catRes
-                        ] = await Promise.all([validQuery, totalQuery, settledQuery, erpQuery, unmappedQuery, exemptQuery, catPromise]);
-                        if (isStale()) return;
-
-                        if (vErr) throw vErr;
-                        if (tErr) throw tErr;
-                        validCount = vCnt || 0;
-                        exemptCount += exCnt || 0;
-                        totalCountAll = tCnt || 0;
-                        settledCount = sCnt || 0;
-                        erpRecordedCount = eCnt || 0;
-                        unmappedCount = uCnt || 0;
-
-                        if (groupBy === 'mapping') {
-                            allData.forEach(tx => {
-                                if (!fawryBanksSelected.includes(tx.bank)) return;
-                                const k = tx.mapping || 'Unmapped';
-                                categoryTotals[k] = (categoryTotals[k] || 0) + (parseFloat(tx.item_price) || 0);
-                            });
-                        } else if (catRes && Array.isArray(catRes.data)) {
-                            catRes.data.forEach(r => {
-                                if (!fawryBanksSelected.includes(r.bank)) return;
-                                const k = r.group_key || 'Unmapped';
-                                categoryTotals[k] = (categoryTotals[k] || 0) + (parseFloat(r.total_amount) || 0);
-                            });
-                        }
-                    }
-                }
-
-                if (includeForeignBank && matchingForeignRows.length > 0) {
-                    totalCountAll += matchingForeignRows.length;
-                    validCount += matchingForeignRows.filter(tx => getEffectiveIdStatus(tx) === 'Valid').length;
-                    exemptCount += matchingForeignRows.filter(tx => getEffectiveIdStatus(tx) === 'Exempt').length;
-                    settledCount += matchingForeignRows.filter(tx => Boolean(tx.is_settled)).length;
-                    erpRecordedCount += matchingForeignRows.filter(tx => tx.erp_batch_number && String(tx.erp_batch_number).trim() !== '').length;
-                    unmappedCount += matchingForeignRows.filter(tx => !tx.mapping || String(tx.mapping).trim() === '').length;
-                    matchingForeignRows.forEach(tx => {
-                        const k = tx.mapping || DEFAULT_FOREIGN_MAPPING;
-                        categoryTotals[k] = (categoryTotals[k] || 0) + (parseFloat(tx.item_price) || 0);
-                    });
-                }
-            } else {
-                // Full rows were already fetched and filtered by selectedBanks – count in memory
-                totalCountAll = allData.length;
-                allData.forEach(tx => {
-                    if (!selectedBanks.includes(tx.bank)) return;
-                    const eff = getEffectiveIdStatus(tx);
-                    if (eff === 'Valid') validCount++;
-                    else if (eff === 'Exempt') exemptCount++;
-                    if (tx.is_settled) settledCount++;
-                    if (tx.erp_batch_number && String(tx.erp_batch_number).trim() !== '') erpRecordedCount++;
-                    if (!tx.mapping || String(tx.mapping).trim() === '') unmappedCount++;
-                    const k = tx.mapping || 'Unmapped';
-                    categoryTotals[k] = (categoryTotals[k] || 0) + (parseFloat(tx.item_price) || 0);
-                });
-            }
-            
-            setAnimatedNumber('stat-total-transactions', (totalCountAll || 0).toLocaleString(), {
-                value: totalCountAll || 0,
-                format: { maximumFractionDigits: 0 }
-            });
-            
-            const avgTx = totalCountAll > 0 ? (totalCollections / totalCountAll) : 0;
-            const avgEl = document.getElementById('stat-avg-tx');
-            if (avgEl) avgEl.textContent = `Avg: EGP ${formatMoney(avgTx)} / tx`;
-
-            const activeDaysEl = document.getElementById('stat-active-days');
-            if (activeDaysEl) {
-                activeDaysEl.textContent = activeDaysSet.size > 0
-                    ? `${activeDaysSet.size} active payment day(s)`
-                    : `${totalCountAll.toLocaleString()} matching record(s)`;
-            }
-
-            const checkableTotal = Math.max(0, (totalCountAll || 0) - (exemptCount || 0));
-            const validPct = checkableTotal > 0 ? ((validCount / checkableTotal) * 100).toFixed(1) : (totalCountAll > 0 ? '100.0' : 0);
-            const errorCount = Math.max(0, (totalCountAll || 0) - (validCount || 0) - (exemptCount || 0));
-            
-            setAnimatedNumber('stat-valid-pct', `${validPct}%`, {
-                value: Number(validPct),
-                suffix: '%',
-                format: { minimumFractionDigits: validPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
-            });
-            setStatProgressRing('stat-valid-pct', Number(validPct), 'success');
-            setAnimatedNumber('stat-errors', errorCount.toLocaleString(), {
-                value: errorCount,
-                format: { maximumFractionDigits: 0 }
-            });
-
-            const validCountEl = document.getElementById('stat-valid-count');
-            if (validCountEl) {
-                validCountEl.textContent = exemptCount > 0
-                    ? `${validCount.toLocaleString()} valid tx • ${exemptCount.toLocaleString()} exempt`
-                    : `${validCount.toLocaleString()} valid tx`;
-            }
-
-            const unmappedEl = document.getElementById('stat-unmapped-count');
-            if (unmappedEl) unmappedEl.textContent = `${unmappedCount.toLocaleString()} unmapped item(s)`;
-
-            const settledPct = totalCountAll > 0 ? ((settledCount / totalCountAll) * 100).toFixed(1) : 0;
-            const unsettledCount = Math.max(0, totalCountAll - settledCount);
-            const settledPctEl = document.getElementById('stat-settled-pct');
-            const settledSubEl = document.getElementById('stat-settled-sub');
-            if (settledPctEl) {
-                setAnimatedNumber(settledPctEl, `${settledPct}%`, {
-                    value: Number(settledPct),
-                    suffix: '%',
-                    format: { minimumFractionDigits: settledPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
-                });
-                setStatProgressRing(settledPctEl, Number(settledPct), 'info');
-            }
-            if (settledSubEl) settledSubEl.textContent = `${settledCount.toLocaleString()} settled • ${unsettledCount.toLocaleString()} unsettled`;
-
-            const erpPct = totalCountAll > 0 ? ((erpRecordedCount / totalCountAll) * 100).toFixed(1) : 0;
-            const erpUnpostedCount = Math.max(0, totalCountAll - erpRecordedCount);
-            const erpPctEl = document.getElementById('stat-erp-pct');
-            const erpSubEl = document.getElementById('stat-erp-sub');
-            if (erpPctEl) {
-                setAnimatedNumber(erpPctEl, `${erpPct}%`, {
-                    value: Number(erpPct),
-                    suffix: '%',
-                    format: { minimumFractionDigits: erpPct === 0 ? 0 : 1, maximumFractionDigits: 1 }
-                });
-                setStatProgressRing(erpPctEl, Number(erpPct), 'primary');
-            }
-            if (erpSubEl) erpSubEl.textContent = `${erpRecordedCount.toLocaleString()} posted • ${erpUnpostedCount.toLocaleString()} unposted`;
-
-            const fxRefInfo = resolveUsdToEgpRate(dateTo, this.fxStore);
-            const summaryAoa = [
-                ['Executive Collection Summary & KPIs', '', '', '', ''],
-                ['Period', `${dateFrom} to ${dateTo}`, 'Subset Filter', statusFilter, ''],
-                ['USD/EGP Exchange Rate Used', Number((fxRefInfo.rate || 0).toFixed(4)), 'Rate Date / Source', `${fxRefInfo.rateDate || dateTo} (${fxRefInfo.source})`, ''],
-                [],
-                ['Bank Split Breakdown', 'Native Currency', 'Native Amount', 'EGP Equivalent', '% Share of Total'],
-                ['NUADCB136', 'EGP', Number(cb136Val.toFixed(2)), Number(cb136Val.toFixed(2)), `${cb136Pct.toFixed(1)}%`],
-                ['NUADIB64', 'EGP', Number(ib64Val.toFixed(2)), Number(ib64Val.toFixed(2)), `${ib64Pct.toFixed(1)}%`],
-                [DEFAULT_FOREIGN_BANK, 'USD', Number(misrUsd5UsdTotal.toFixed(2)), Number(misrUsd5EgpVal.toFixed(2)), `${misrUsd5Pct.toFixed(1)}%`],
-                ['Combined Total (Selected Banks)', 'EGP', '', Number(totalCollections.toFixed(2)), '100.0%'],
-                [],
-                ['Operational KPI Metric', 'Value', 'Details', '', ''],
-                ['Total Collections (EGP Eq.)', Number(totalCollections.toFixed(2)), `Avg EGP ${formatMoney(avgTx)} / tx`, '', ''],
-                ['Total Transactions', totalCountAll, `${activeDaysSet.size} active payment day(s)`, '', ''],
-                ['Valid Student IDs', validCount, `${validPct}% valid (${errorCount} invalid/missing)`, '', ''],
-                ['Bank Settlement Coverage', settledCount, `${settledPct}% settled (${unsettledCount} unsettled)`, '', ''],
-                ['ERP Posting Coverage', erpRecordedCount, `${erpPct}% posted (${erpUnpostedCount} unposted)`, '', ''],
-                ['Unmapped Transactions', unmappedCount, '', '', '']
-            ];
-
-            const sortedAllCats = Object.entries(categoryTotals)
-                .filter(([, amt]) => amt > 0)
-                .sort((a, b) => b[1] - a[1]);
-            if (sortedAllCats.length > 0) {
-                summaryAoa.push([], ['Category Breakdown (Mapping)', 'Total (EGP Eq.)', '% Share', '', '']);
-                sortedAllCats.forEach(([cat, amt]) => {
-                    const pct = totalCollections > 0 ? `${((amt / totalCollections) * 100).toFixed(1)}%` : '0.0%';
-                    summaryAoa.push([cat, Number(amt.toFixed(2)), pct, '', '']);
-                });
-            }
+            const counts = await this.countDashboardKpis(view, fawry, foreign.rows, isStale);
+            if (!counts) return;
+            const kpis = deriveKpis(counts, totals.bankTotals.Total || 0);
+            const insights = deriveInsights(fawry.summary, totals.split);
+            this.renderDashboardKpis(kpis, totals.activeDayCount);
+            this.renderDashboardTopCategories(kpis);
+            this.renderDashboardInsights(insights);
 
             this.lastDashboardReport = {
                 titleText: 'Total Collection (EGP Equivalent)',
-                groupBy,
-                dateFrom,
-                dateTo,
+                groupBy: view.groupBy,
+                dateFrom: view.dateFrom,
+                dateTo: view.dateTo,
                 colHeaders,
-                dailyRows: reportDailyRows,
-                monthlyRows: reportMonthlyRows,
-                groupedRows: reportGroupedRows,
-                grandTotalRow: buildRowAoaValues('Grand Total', bankTotals, true),
-                summaryAoa
+                dailyRows: pivot.dailyRows,
+                monthlyRows: pivot.monthlyRows,
+                groupedRows: pivot.groupedRows,
+                grandTotalRow: pivot.grandTotalRow,
+                summaryAoa: buildSummarySheet({
+                    view, kpis, insights,
+                    split: totals.split,
+                    activeDayCount: totals.activeDayCount,
+                    fx: resolveUsdToEgpRate(view.dateTo, this.fxStore)
+                })
             };
-
-            // Render Top Categories badges
-            const topCatContainer = document.getElementById('dashboard-top-categories');
-            if (topCatContainer) {
-                const sortedCats = Object.entries(categoryTotals)
-                    .filter(([, amt]) => amt > 0)
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 4);
-                if (sortedCats.length === 0) {
-                    topCatContainer.innerHTML = '<span style="color: var(--text-muted);">No category breakdown for this period</span>';
-                } else {
-                    topCatContainer.innerHTML = sortedCats.map(([cat, amt]) => {
-                        const pct = totalCollections > 0 ? ((amt / totalCollections) * 100).toFixed(1) : '0.0';
-                        return `<button type="button" class="btn btn-outline btn-sm" data-dash-category="${escapeHTML(cat)}" style="padding: 0.2rem 0.6rem; font-size: 0.74rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.35rem;" title="Click to view ${escapeHTML(cat)} transactions">
-                            <strong style="color: var(--text-main);">${escapeHTML(cat)}</strong>
-                            <span style="color: var(--primary);">EGP ${formatMoney(amt)}</span>
-                            <span style="color: var(--text-muted); font-size: 0.7rem;">(${pct}%)</span>
-                        </button>`;
-                    }).join('');
-                }
-            }
-
-            // Render Executive Insights (UG vs PG Split & Prior Period Delta)
-            const execInsightsEl = document.getElementById('dashboard-exec-insights');
-            if (execInsightsEl) {
-                const pills = [];
-                const lvl = summaryRpcData?.levels;
-                if (lvl && (Number(lvl.ug_total || 0) > 0 || Number(lvl.pg_total || 0) > 0)) {
-                    const ugAmt = Number(lvl.ug_total || 0);
-                    const pgAmt = Number(lvl.pg_total || 0);
-                    const lvlTotal = ugAmt + pgAmt;
-                    const ugPct = lvlTotal > 0 ? ((ugAmt / lvlTotal) * 100).toFixed(0) : '0';
-                    const pgPct = lvlTotal > 0 ? ((pgAmt / lvlTotal) * 100).toFixed(0) : '0';
-                    pills.push(
-                        `<span class="badge" style="background: var(--primary-soft); color: var(--text-main); border: 1px solid var(--primary-border); padding: 0.22rem 0.6rem; font-size: 0.72rem; font-family: var(--font-mono);" title="Undergraduate vs Postgraduate Fawry collections in this period">` +
-                        `UG ${ugPct}% (EGP ${formatMoney(ugAmt)}) • PG ${pgPct}% (EGP ${formatMoney(pgAmt)})</span>`
-                    );
-                    summaryAoa.push(
-                        [],
-                        ['Student Level Mix (Fawry)', 'Transactions', 'Total (EGP)', '% Share', ''],
-                        ['Undergraduate (UG)', Number(lvl.ug_count || 0), Number(ugAmt.toFixed(2)), `${ugPct}%`, ''],
-                        ['Postgraduate (PG)', Number(lvl.pg_count || 0), Number(pgAmt.toFixed(2)), `${pgPct}%`, '']
-                    );
-                }
-                const prevPeriod = summaryRpcData?.prev_period;
-                if (prevPeriod && Number(prevPeriod.total_egp || 0) > 0) {
-                    const prevVal = Number(prevPeriod.total_egp);
-                    const curFawryVal = cb136Val + ib64Val;
-                    const deltaPct = ((curFawryVal - prevVal) / prevVal) * 100;
-                    const isUp = deltaPct >= 0;
-                    const arrow = isUp ? '▲' : '▼';
-                    const color = isUp ? 'var(--success)' : 'var(--danger)';
-                    pills.push(
-                        `<span class="badge" style="background: ${isUp ? 'var(--success-bg)' : 'var(--danger-bg)'}; color: ${color}; border: 1px solid ${isUp ? 'var(--success-border)' : 'var(--danger-border)'}; padding: 0.22rem 0.6rem; font-size: 0.72rem; font-family: var(--font-mono);" title="Compared to prior period (${escapeHTML(prevPeriod.start_date)} to ${escapeHTML(prevPeriod.end_date)}: EGP ${formatMoney(prevVal)})">` +
-                        `${arrow} ${Math.abs(deltaPct).toFixed(1)}% vs prior period</span>`
-                    );
-                    summaryAoa.push(
-                        [],
-                        ['Period-over-Period Comparison', 'Current Period (EGP)', 'Prior Period (EGP)', 'Change (%)', 'Prior Window'],
-                        ['Fawry Collections', Number(curFawryVal.toFixed(2)), Number(prevVal.toFixed(2)), `${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(1)}%`, `${prevPeriod.start_date} to ${prevPeriod.end_date}`]
-                    );
-                }
-                execInsightsEl.innerHTML = pills.join('');
-            }
 
             this.updateSidebarBadges();
             this.loadMorningChecklist({ force });
             this.markTabLoaded('dashboard');
             renderIcons(document.getElementById('view-dashboard'));
-
         } catch (err) {
             if (isStale()) return;
-            tbody.innerHTML = `<tr><td colspan="${totalColSpan}" style="color: var(--danger);">Error: ${escapeHTML(err.message)}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="${view.totalColSpan}" style="color: var(--danger);">Error: ${escapeHTML(err.message)}</td></tr>`;
         }
+    }
+
+    renderDashboardWithoutBanks(tbody, tfoot) {
+        this.lastDashboardExportRows = [];
+        this.lastDashboardReport = null;
+        tbody.innerHTML = '<tr><td colspan="2" style="text-align: center;">No bank selected</td></tr>';
+        tfoot.innerHTML = '<tr><td>Grand Total</td><td>0.00</td></tr>';
+        showMoney('stat-total-collections', 0);
+        showCount('stat-total-transactions', 0);
+        showPercent('stat-valid-pct', 0, 'success');
+        showCount('stat-errors', 0);
+        setText('stat-avg-tx', 'Avg: EGP 0.00 / tx');
+        setText('stat-active-days', '0 active days');
+        setText('stat-valid-count', '0 valid tx');
+        setText('stat-unmapped-count', '0 unmapped item(s)');
+        showPercent('stat-settled-pct', 0, 'info');
+        setText('stat-settled-sub', '0 settled • 0 unsettled');
+        showPercent('stat-erp-pct', 0, 'primary');
+        setText('stat-erp-sub', '0 posted • 0 unposted');
+        ['NUADCB136', 'NUADIB64', DEFAULT_FOREIGN_BANK].forEach(b => setText(`dash-bank-badge-${b}`, '0.00'));
+        showMoney('dashboard-split-cb136-val', 0);
+        showMoney('dashboard-split-ib64-val', 0);
+        showMoney('dashboard-split-misrusd5-val', 0, 'USD');
+        setText('dashboard-split-misrusd5-egp', '(≈ EGP 0.00)');
+        setText('dashboard-bank-split-label', 'NUADCB136: 0% • NUADIB64: 0% • NuMisrUsd5: 0%');
+        const topCat = document.getElementById('dashboard-top-categories');
+        if (topCat) topCat.innerHTML = '<span style="color: var(--text-muted);">No bank selected</span>';
+    }
+
+    /**
+     * Fawry rows for the pivot: server totals when available, otherwise every matching payment.
+     * `fullRows` says which of the two; `summary` is the get_dashboard_summary answer, if there was one.
+     */
+    async fetchFawryDashboardRows(view, { force, isStale }) {
+        const { dateFrom, dateTo, groupBy, statusFilter, fawryBanks } = view;
+        const result = { rows: [], summary: null, fullRows: false };
+        if (fawryBanks.length === 0) return result;
+
+        const ofChosenBanks = (rows) => rows.filter(row => fawryBanks.includes(row.bank));
+        const toPivotRows = (rows) => ofChosenBanks(rows).map(row => ({
+            payment_date: groupBy === 'date' ? row.group_key : null,
+            mapping: groupBy === 'mapping' ? row.group_key : null,
+            second_mapping: groupBy === 'second_mapping' ? row.group_key : null,
+            item_name: groupBy === 'item_name' ? row.group_key : null,
+            bank: row.bank,
+            item_price: row.total_amount
+        }));
+
+        const summary = await this.fetchDashboardSummary(view, { force, isStale });
+        if (isStale()) return result;
+        if (summary) return { ...result, summary, rows: toPivotRows(summary.pivot) };
+
+        // Older RPCs, kept as fallbacks. They know no subset filter.
+        if (statusFilter === 'all') {
+            const byGroup = await supabase.rpc('get_dashboard_pivot_by', { start_date: dateFrom, end_date: dateTo, group_col: groupBy });
+            if (!byGroup.error && Array.isArray(byGroup.data)) return { ...result, rows: toPivotRows(byGroup.data) };
+            if (groupBy === 'date') {
+                const byDate = await supabase.rpc('get_dashboard_pivot', { start_date: dateFrom, end_date: dateTo });
+                if (!byDate.error && Array.isArray(byDate.data)) {
+                    return {
+                        ...result,
+                        rows: ofChosenBanks(byDate.data).map(row => ({ payment_date: row.payment_date, bank: row.bank, item_price: row.daily_total }))
+                    };
+                }
+            }
+        }
+
+        let rows = await fetchAll(
+            'transactions',
+            'id, payment_date, bank, item_price, mapping, second_mapping, item_name, id_status, is_settled, erp_batch_number',
+            q => {
+                q = q.gte('payment_date', dateFrom).lte('payment_date', dateTo).in('bank', fawryBanks);
+                // "Valid" = not invalid: Valid OR Exempt (Dip / Workshop), same as get_dashboard_summary.
+                if (statusFilter === 'valid') return q.or(`id_status.eq.Valid,${SUPABASE_EXEMPT_OR_FILTER}`);
+                if (statusFilter === 'invalid') return q.neq('id_status', 'Valid').neq('id_status', 'Exempt');
+                return applyPostingSubset(q, statusFilter);
+            },
+            'id'
+        );
+        if (statusFilter === 'invalid') rows = rows.filter(tx => !isNonInvalidTransaction(tx));
+        return { ...result, rows, fullRows: true };
+    }
+
+    /** The get_dashboard_summary answer (kept for 30 seconds), or null when the server cannot give one. */
+    async fetchDashboardSummary({ dateFrom, dateTo, groupBy, statusFilter, fawryBanks }, { force, isStale }) {
+        const args = { start_date: dateFrom, end_date: dateTo, group_col: groupBy, banks: fawryBanks };
+        if (statusFilter !== 'all') args.status_filter = statusFilter;
+        const isUsable = (s) => Boolean(s && s.kpis && Array.isArray(s.pivot));
+
+        const key = JSON.stringify(args);
+        if (force) this._dashSummaryCache?.delete(key);
+        const cached = force ? null : this._dashSummaryCache?.get(key);
+        if (cached && (Date.now() - cached.ts) < 30000) return cached.data;
+
+        const mutationAt = this._lastLocalTxMutationAt;
+        const { data, error } = await supabase.rpc('get_dashboard_summary', args);
+        if (isStale() || error || !isUsable(data)) return null;
+        // Figures read before a change made meanwhile are not kept for later.
+        if (mutationAt === this._lastLocalTxMutationAt) {
+            const cache = (this._dashSummaryCache ??= new Map());
+            if (cache.size > 16) cache.delete(cache.keys().next().value);
+            cache.set(key, { ts: Date.now(), data });
+        }
+        return data;
+    }
+
+    /** Banque Misr deposits of the period, converted to EGP. Also refreshes the FX panel. */
+    async fetchForeignDashboardRows({ dateFrom, dateTo, statusFilter, includeForeign }) {
+        if (!includeForeign) {
+            this.updateDashboardFxUI();
+            return { rows: [], fxMissingCount: 0 };
+        }
+        let source;
+        try {
+            source = await this.fetchForeignRowsForErp(dateFrom, dateTo);
+        } catch (_) {
+            source = (this.foreignTransactions || []).map((r, i) => this.normalizeForeignTransactionRow(r, i));
+        }
+
+        const dateOf = (r) => toDateOnly(r.value_date || r.payment_date || r.transaction_date);
+        const isSettled = (r) => (r.is_settled !== undefined ? Boolean(r.is_settled) : true);
+        const inSubset = {
+            valid: isNonInvalidTransaction,
+            invalid: (r) => !isNonInvalidTransaction(r),
+            settled: isSettled,
+            unsettled: (r) => !isSettled(r),
+            erp_recorded: (r) => Boolean(r.erp_batch_number),
+            erp_unposted: (r) => !r.erp_batch_number
+        }[statusFilter] || (() => true);
+        const deposits = source
+            .map((r, i) => this.normalizeForeignTransactionRow(r, i))
+            .filter(r => {
+                const pDate = dateOf(r);
+                return pDate && pDate >= dateFrom && pDate <= dateTo && inSubset(r);
+            });
+
+        if (deposits.length > 0) await this.syncDashboardFxRates({ dates: deposits.map(dateOf) });
+        else this.updateDashboardFxUI();
+
+        let fxMissingCount = 0;
+        const rows = deposits.map(r => {
+            const pDate = dateOf(r);
+            const usd = Number(r.amount ?? r.item_price) || 0;
+            const fx = convertUsdToEgp(usd, pDate, this.fxStore);
+            const fxMissing = !(fx.rate > 0);
+            if (fxMissing && usd) fxMissingCount++;
+            return {
+                payment_date: pDate,
+                bank: DEFAULT_FOREIGN_BANK,
+                raw_usd: usd,
+                // No FX rate: leave the deposit out of EGP totals (never add USD as if it were EGP);
+                // the bank split label warns how many deposits could not be converted.
+                item_price: fxMissing ? 0 : fx.egpAmount,
+                mapping: r.mapping || DEFAULT_FOREIGN_MAPPING,
+                second_mapping: r.second_mapping || '',
+                item_name: r.description || r.item_name || '',
+                id_status: r.id_status,
+                is_settled: isSettled(r),
+                erp_batch_number: r.erp_batch_number || null
+            };
+        });
+        return { rows, fxMissingCount };
+    }
+
+    /** Bank badges, the split bar and its labels. All amounts are compared in EGP. */
+    renderDashboardBankSplit({ dateTo }, { bankTotals, split }, fxMissingCount) {
+        ['NUADCB136', 'NUADIB64', DEFAULT_FOREIGN_BANK].forEach(b => setText(`dash-bank-badge-${b}`, formatAmount(bankTotals[b] || 0)));
+        setText('dashboard-bank-split-label', `NUADCB136: ${split.cb136Pct.toFixed(1)}% • NUADIB64: ${split.ib64Pct.toFixed(1)}% • ${DEFAULT_FOREIGN_BANK}: ${split.misrPct.toFixed(1)}%`);
+
+        const bar136 = document.getElementById('dashboard-bar-cb136');
+        const bar64 = document.getElementById('dashboard-bar-ib64');
+        const barMisr = document.getElementById('dashboard-bar-misrusd5');
+        if (bar136 && bar64) {
+            const hasMoney = split.combined > 0;
+            animateBankSplitWidths([
+                { el: bar136, pct: hasMoney ? split.cb136Pct : 34 },
+                { el: bar64, pct: hasMoney ? split.ib64Pct : 33 },
+                ...(barMisr ? [{ el: barMisr, pct: hasMoney ? split.misrPct : 33 }] : [])
+            ]);
+        }
+        showMoney('dashboard-split-cb136-val', split.cb136);
+        showMoney('dashboard-split-ib64-val', split.ib64);
+        showMoney('dashboard-split-misrusd5-val', split.misrUsd, 'USD');
+
+        const egp = `≈ EGP ${formatAmount(split.misrEgp)}`;
+        let note = `(${egp})`;
+        if (!(resolveUsdToEgpRate(dateTo, this.fxStore).rate > 0)) {
+            note = fxMissingCount > 0
+                ? `(No FX rate synced — ${fxMissingCount} USD deposit(s) not included in EGP totals)`
+                : '(No FX rate synced)';
+        } else if (fxMissingCount > 0) {
+            note = `(${egp}; ${fxMissingCount} deposit(s) without FX rate not included)`;
+        }
+        setText('dashboard-split-misrusd5-egp', note);
+    }
+
+    /** Draws the pivot table and keeps its rows for export. Returns the column names. */
+    renderDashboardPivot(view, pivot, tbody, tfoot) {
+        this.lastDashboardExportRows = pivot.exportRows;
+        document.getElementById('btn-dashboard-toggle-months')?.classList.toggle('hidden', !pivot.multiMonth);
+        if (view.groupBy === 'date') setText('dashboard-toggle-months-label', 'Expand All Months');
+
+        tbody.innerHTML = pivot.html;
+        tfoot.innerHTML = pivot.footHtml;
+        const { colHeaders, headHtml } = buildPivotHead(view);
+        const thead = document.querySelector('#dashboard-pivot-table thead');
+        if (thead) thead.innerHTML = headHtml;
+        return colHeaders;
+    }
+
+    /** KPI counts and category totals, or null when a newer request has started. */
+    async countDashboardKpis(view, fawry, foreignRows, isStale) {
+        const counts = emptyKpiCounts();
+        if (fawry.fullRows) {
+            countKpiRows(counts, [...fawry.rows, ...foreignRows], 'Unmapped');
+            counts.total = fawry.rows.length + foreignRows.length;
+            return counts;
+        }
+        if (fawry.summary) await this.addSummaryKpis(counts, view, fawry.summary);
+        else if (view.fawryBanks.length > 0 && !(await this.addQueriedKpis(counts, view, fawry.rows, isStale))) return null;
+
+        counts.total += foreignRows.length;
+        countKpiRows(counts, foreignRows);
+        return counts;
+    }
+
+    /** KPI counts out of the get_dashboard_summary answer. */
+    async addSummaryKpis(counts, view, { kpis, categories }) {
+        counts.valid = Number(kpis.valid_count) || 0;
+        counts.total = Number(kpis.total_count) || 0;
+        counts.settled = Number(kpis.settled_count) || 0;
+        counts.erp = Number(kpis.erp_count) || 0;
+        counts.unmapped = Number(kpis.unmapped_count) || 0;
+        if (kpis.exempt_count !== undefined) {
+            // Computed by the RPC under the same filters (incl. the subset filter).
+            counts.exempt = Number(kpis.exempt_count) || 0;
+        } else if (view.statusFilter !== 'invalid') {
+            try {
+                const { count, error } = await exemptCountQuery(view);
+                if (!error) counts.exempt = Number(count) || 0;
+            } catch (_) { /* the card then shows no exempt payments */ }
+        }
+        if (Array.isArray(categories)) categories.forEach(r => addCategoryAmount(counts, r.group_key || 'Unmapped', r.total_amount));
+    }
+
+    /** KPI counts by separate queries, for a server without get_dashboard_summary. False when outdated. */
+    async addQueriedKpis(counts, view, fawryRows, isStale) {
+        const { dateFrom, dateTo, groupBy, fawryBanks } = view;
+        const [valid, total, settled, erp, unmapped, exempt, byMapping] = await Promise.all([
+            fawryCountQuery(view).eq('id_status', 'Valid'),
+            fawryCountQuery(view),
+            applyPostingSubset(fawryCountQuery(view), 'settled'),
+            applyPostingSubset(fawryCountQuery(view), 'erp_recorded'),
+            fawryCountQuery(view).or('mapping.is.null,mapping.eq.'),
+            exemptCountQuery(view),
+            groupBy === 'mapping'
+                ? Promise.resolve({ data: null })
+                : supabase.rpc('get_dashboard_pivot_by', { start_date: dateFrom, end_date: dateTo, group_col: 'mapping' })
+        ]);
+        if (isStale()) return false;
+        if (valid.error) throw valid.error;
+        if (total.error) throw total.error;
+        counts.valid = valid.count || 0;
+        counts.total = total.count || 0;
+        counts.settled = settled.count || 0;
+        counts.erp = erp.count || 0;
+        counts.unmapped = unmapped.count || 0;
+        counts.exempt = exempt.count || 0;
+
+        const ofChosenBanks = (r) => fawryBanks.includes(r.bank);
+        if (groupBy === 'mapping') {
+            fawryRows.filter(ofChosenBanks).forEach(tx => addCategoryAmount(counts, tx.mapping || 'Unmapped', tx.item_price));
+        } else if (Array.isArray(byMapping?.data)) {
+            byMapping.data.filter(ofChosenBanks).forEach(r => addCategoryAmount(counts, r.group_key || 'Unmapped', r.total_amount));
+        }
+        return true;
+    }
+
+    renderDashboardKpis(kpis, activeDayCount) {
+        const n = (v) => v.toLocaleString();
+        showMoney('stat-total-collections', kpis.totalCollections);
+        showCount('stat-total-transactions', kpis.total);
+        setText('stat-avg-tx', `Avg: EGP ${formatAmount(kpis.avg)} / tx`);
+        setText('stat-active-days', activeDayCount > 0 ? `${activeDayCount} active payment day(s)` : `${n(kpis.total)} matching record(s)`);
+        showPercent('stat-valid-pct', kpis.validPct, 'success');
+        showCount('stat-errors', kpis.errors);
+        setText('stat-valid-count', `${n(kpis.valid)} valid tx${kpis.exempt > 0 ? ` • ${n(kpis.exempt)} exempt` : ''}`);
+        setText('stat-unmapped-count', `${n(kpis.unmapped)} unmapped item(s)`);
+        showPercent('stat-settled-pct', kpis.settledPct, 'info');
+        setText('stat-settled-sub', `${n(kpis.settled)} settled • ${n(kpis.unsettled)} unsettled`);
+        showPercent('stat-erp-pct', kpis.erpPct, 'primary');
+        setText('stat-erp-sub', `${n(kpis.erp)} posted • ${n(kpis.unposted)} unposted`);
+    }
+
+    renderDashboardTopCategories({ categories, totalCollections }) {
+        const container = document.getElementById('dashboard-top-categories');
+        if (!container) return;
+        if (categories.length === 0) {
+            container.innerHTML = '<span style="color: var(--text-muted);">No category breakdown for this period</span>';
+            return;
+        }
+        container.innerHTML = categories.slice(0, 4).map(([cat, amt]) => {
+            const pct = totalCollections > 0 ? ((amt / totalCollections) * 100).toFixed(1) : '0.0';
+            return `<button type="button" class="btn btn-outline btn-sm" data-dash-category="${escapeHTML(cat)}" style="padding: 0.2rem 0.6rem; font-size: 0.74rem; border-radius: 999px; display: inline-flex; align-items: center; gap: 0.35rem;" title="Click to view ${escapeHTML(cat)} transactions">
+                            <strong style="color: var(--text-main);">${escapeHTML(cat)}</strong>
+                            <span style="color: var(--primary);">EGP ${formatAmount(amt)}</span>
+                            <span style="color: var(--text-muted); font-size: 0.7rem;">(${pct}%)</span>
+                        </button>`;
+        }).join('');
+    }
+
+    /** UG vs PG split and the change against the prior period. */
+    renderDashboardInsights({ levels, change }) {
+        const container = document.getElementById('dashboard-exec-insights');
+        if (!container) return;
+        const pill = (bg, color, border, title, text) =>
+            `<span class="badge" style="background: var(${bg}); color: var(${color}); border: 1px solid var(${border}); padding: 0.22rem 0.6rem; font-size: 0.72rem; font-family: var(--font-mono);" title="${title}">${text}</span>`;
+        const pills = [];
+        if (levels) {
+            pills.push(pill('--primary-soft', '--text-main', '--primary-border',
+                'Undergraduate vs Postgraduate Fawry collections in this period',
+                `UG ${levels.ugPct}% (EGP ${formatAmount(levels.ug)}) • PG ${levels.pgPct}% (EGP ${formatAmount(levels.pg)})`));
+        }
+        if (change) {
+            const tone = change.pct >= 0 ? '--success' : '--danger';
+            pills.push(pill(`${tone}-bg`, tone, `${tone}-border`,
+                `Compared to prior period (${escapeHTML(change.from)} to ${escapeHTML(change.to)}: EGP ${formatAmount(change.previous)})`,
+                `${change.pct >= 0 ? '▲' : '▼'} ${Math.abs(change.pct).toFixed(1)}% vs prior period`));
+        }
+        container.innerHTML = pills.join('');
     }
 
     async loadMorningChecklist({ force = false } = {}) {

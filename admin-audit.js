@@ -24,6 +24,59 @@ class AdminAuditMixin {
 
         this.initAdminSubtabs();
 
+        this.initSaveUserRole();
+
+        const btnRefresh = document.getElementById('btn-refresh-users-roles');
+        if (btnRefresh) {
+            btnRefresh.addEventListener('click', () => this.loadUsersAndRoles());
+        }
+
+        const btnSyncUsers = document.getElementById('btn-sync-auth-users');
+        if (btnSyncUsers) {
+            btnSyncUsers.addEventListener('click', async () => {
+                if (!this.requireRole('admin', 'sync user accounts')) return;
+                const origHtml = btnSyncUsers.innerHTML;
+                btnSyncUsers.innerHTML = '<i data-lucide="loader" class="spin"></i> Syncing...';
+                btnSyncUsers.disabled = true;
+                renderIcons(btnSyncUsers);
+
+                try {
+                    const { data, error } = await supabase.rpc('sync_auth_users');
+                    if (error) throw error;
+                    const inserted = data?.inserted || 0;
+                    const total = data?.total || (this.allUserRoles?.length || 0);
+                    Toast.show(inserted > 0
+                        ? `Synced ${inserted} new user(s) from User Directory (Total: ${total}).`
+                        : `All registered accounts are already in the directory (Total: ${total}).`, 'success');
+                    await this.loadUsersAndRoles({ skipSync: true });
+                } catch (err) {
+                    Toast.show('Sync error: ' + err.message, 'warning');
+                } finally {
+                    btnSyncUsers.innerHTML = origHtml;
+                    btnSyncUsers.disabled = false;
+                    renderIcons(btnSyncUsers);
+                }
+            });
+        }
+
+        const searchAudit = document.getElementById('audit-log-search');
+        if (searchAudit) {
+            let auditSearchTimer;
+            searchAudit.addEventListener('input', () => {
+                clearTimeout(auditSearchTimer);
+                auditSearchTimer = setTimeout(() => this.renderAuditLogsTable(), 200);
+            });
+        }
+
+        this.initAccountingPeriodLock();
+        this.initColdStorageArchive();
+
+        document.getElementById('btn-refresh-db-storage')?.addEventListener('click', () => {
+            this.loadDatabaseStorageStats({ silent: false });
+        });
+    }
+
+    initSaveUserRole() {
         const btnSaveRole = document.getElementById('btn-save-user-role');
         if (btnSaveRole) {
             const roleWeight = { none: 0, viewer: 1, operator: 2, accountant: 3, admin: 4 };
@@ -131,55 +184,6 @@ class AdminAuditMixin {
                 }
             });
         }
-
-        const btnRefresh = document.getElementById('btn-refresh-users-roles');
-        if (btnRefresh) {
-            btnRefresh.addEventListener('click', () => this.loadUsersAndRoles());
-        }
-
-        const btnSyncUsers = document.getElementById('btn-sync-auth-users');
-        if (btnSyncUsers) {
-            btnSyncUsers.addEventListener('click', async () => {
-                if (!this.requireRole('admin', 'sync user accounts')) return;
-                const origHtml = btnSyncUsers.innerHTML;
-                btnSyncUsers.innerHTML = '<i data-lucide="loader" class="spin"></i> Syncing...';
-                btnSyncUsers.disabled = true;
-                renderIcons(btnSyncUsers);
-
-                try {
-                    const { data, error } = await supabase.rpc('sync_auth_users');
-                    if (error) throw error;
-                    const inserted = data?.inserted || 0;
-                    const total = data?.total || (this.allUserRoles?.length || 0);
-                    Toast.show(inserted > 0
-                        ? `Synced ${inserted} new user(s) from User Directory (Total: ${total}).`
-                        : `All registered accounts are already in the directory (Total: ${total}).`, 'success');
-                    await this.loadUsersAndRoles({ skipSync: true });
-                } catch (err) {
-                    Toast.show('Sync error: ' + err.message, 'warning');
-                } finally {
-                    btnSyncUsers.innerHTML = origHtml;
-                    btnSyncUsers.disabled = false;
-                    renderIcons(btnSyncUsers);
-                }
-            });
-        }
-
-        const searchAudit = document.getElementById('audit-log-search');
-        if (searchAudit) {
-            let auditSearchTimer;
-            searchAudit.addEventListener('input', () => {
-                clearTimeout(auditSearchTimer);
-                auditSearchTimer = setTimeout(() => this.renderAuditLogsTable(), 200);
-            });
-        }
-
-        this.initAccountingPeriodLock();
-        this.initColdStorageArchive();
-
-        document.getElementById('btn-refresh-db-storage')?.addEventListener('click', () => {
-            this.loadDatabaseStorageStats({ silent: false });
-        });
     }
 
     initAdminSubtabs() {
@@ -588,54 +592,7 @@ class AdminAuditMixin {
             this.loadPeriodCloseReadiness(monthInput.value);
         });
 
-        const readinessBox = document.getElementById('period-readiness-checklist');
-        if (readinessBox && !readinessBox.dataset.bound) {
-            readinessBox.dataset.bound = '1';
-            readinessBox.addEventListener('click', (e) => {
-                const btn = e.target.closest('[data-readiness-jump]');
-                if (!btn) return;
-                const jump = btn.getAttribute('data-readiness-jump');
-                const m = toPeriodMonth(monthInput.value);
-                const from = m ? `${m}-01` : '';
-                const to = m ? `${m}-${String(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate()).padStart(2, '0')}` : '';
-                if (jump === 'invalid_ids') {
-                    const amFrom = document.getElementById('automatcher-date-from');
-                    const amTo = document.getElementById('automatcher-date-to');
-                    if (amFrom && from) amFrom.value = from;
-                    if (amTo && to) amTo.value = to;
-                    document.querySelector('.nav-link[data-tab="automatcher"]')?.click();
-                    this.runAutoMatcher?.();
-                } else if (jump === 'unmapped') {
-                    const fFrom = document.getElementById('filter-date-from');
-                    const fTo = document.getElementById('filter-date-to');
-                    if (fFrom && from) fFrom.value = from;
-                    if (fTo && to) fTo.value = to;
-                    this._txPinnedApplied = true;
-                    this.txQuickFilter = 'unmapped';
-                    document.querySelectorAll('[data-tx-quick-filter]').forEach(b => {
-                        const active = b.getAttribute('data-tx-quick-filter') === 'unmapped';
-                        b.classList.toggle('btn-primary', active);
-                        b.classList.toggle('btn-outline', !active);
-                    });
-                    this.invalidateTabs?.('transactions');
-                    document.querySelector('.nav-link[data-tab="transactions"]')?.click();
-                } else if (jump === 'unsettled') {
-                    document.querySelector('.nav-link[data-tab="settlement"]')?.click();
-                } else if (jump === 'unposted') {
-                    const eFrom = document.getElementById('erp-filter-date-from');
-                    const eTo = document.getElementById('erp-filter-date-to');
-                    if (eFrom && from) eFrom.value = from;
-                    if (eTo && to) eTo.value = to;
-                    this._erpPinnedApplied = true;
-                    this.erpStatusFilter = 'unposted';
-                    document.querySelectorAll('[data-erp-filter]').forEach(b => {
-                        b.classList.toggle('active', b.getAttribute('data-erp-filter') === 'unposted');
-                    });
-                    this.invalidateTabs?.('erp-export');
-                    document.querySelector('.nav-link[data-tab="erp-export"]')?.click();
-                }
-            });
-        }
+        this.initPeriodReadiness(monthInput);
 
         this._pendingUnlockMonth = null;
 
@@ -735,6 +692,10 @@ class AdminAuditMixin {
             }
         });
 
+        this.bindClosedPeriodsTable({ unlockPanel, unlockTargetLabel, unlockReasonInput, tbody, hideUnlockPanel, togglePeriod });
+    }
+
+    bindClosedPeriodsTable({ unlockPanel, unlockTargetLabel, unlockReasonInput, tbody, hideUnlockPanel, togglePeriod }) {
         if (tbody && !tbody.dataset.periodLockBound) {
             tbody.dataset.periodLockBound = '1';
             tbody.addEventListener('click', async (e) => {
@@ -770,6 +731,57 @@ class AdminAuditMixin {
                     } finally {
                         btn.disabled = false;
                     }
+                }
+            });
+        }
+    }
+
+    initPeriodReadiness(monthInput) {
+        const readinessBox = document.getElementById('period-readiness-checklist');
+        if (readinessBox && !readinessBox.dataset.bound) {
+            readinessBox.dataset.bound = '1';
+            readinessBox.addEventListener('click', (e) => {
+                const btn = e.target.closest('[data-readiness-jump]');
+                if (!btn) return;
+                const jump = btn.getAttribute('data-readiness-jump');
+                const m = toPeriodMonth(monthInput.value);
+                const from = m ? `${m}-01` : '';
+                const to = m ? `${m}-${String(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate()).padStart(2, '0')}` : '';
+                if (jump === 'invalid_ids') {
+                    const amFrom = document.getElementById('automatcher-date-from');
+                    const amTo = document.getElementById('automatcher-date-to');
+                    if (amFrom && from) amFrom.value = from;
+                    if (amTo && to) amTo.value = to;
+                    document.querySelector('.nav-link[data-tab="automatcher"]')?.click();
+                    this.runAutoMatcher?.();
+                } else if (jump === 'unmapped') {
+                    const fFrom = document.getElementById('filter-date-from');
+                    const fTo = document.getElementById('filter-date-to');
+                    if (fFrom && from) fFrom.value = from;
+                    if (fTo && to) fTo.value = to;
+                    this._txPinnedApplied = true;
+                    this.txQuickFilter = 'unmapped';
+                    document.querySelectorAll('[data-tx-quick-filter]').forEach(b => {
+                        const active = b.getAttribute('data-tx-quick-filter') === 'unmapped';
+                        b.classList.toggle('btn-primary', active);
+                        b.classList.toggle('btn-outline', !active);
+                    });
+                    this.invalidateTabs?.('transactions');
+                    document.querySelector('.nav-link[data-tab="transactions"]')?.click();
+                } else if (jump === 'unsettled') {
+                    document.querySelector('.nav-link[data-tab="settlement"]')?.click();
+                } else if (jump === 'unposted') {
+                    const eFrom = document.getElementById('erp-filter-date-from');
+                    const eTo = document.getElementById('erp-filter-date-to');
+                    if (eFrom && from) eFrom.value = from;
+                    if (eTo && to) eTo.value = to;
+                    this._erpPinnedApplied = true;
+                    this.erpStatusFilter = 'unposted';
+                    document.querySelectorAll('[data-erp-filter]').forEach(b => {
+                        b.classList.toggle('active', b.getAttribute('data-erp-filter') === 'unposted');
+                    });
+                    this.invalidateTabs?.('erp-export');
+                    document.querySelector('.nav-link[data-tab="erp-export"]')?.click();
                 }
             });
         }
@@ -1136,6 +1148,10 @@ class AdminAuditMixin {
         }).join('');
         renderIcons(tbody);
 
+        this.bindUserRoleActions(tbody);
+    }
+
+    bindUserRoleActions(tbody) {
         tbody.querySelectorAll('[data-edit-user-role]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const email = btn.getAttribute('data-edit-user-role');

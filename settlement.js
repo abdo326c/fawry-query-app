@@ -367,26 +367,7 @@ class SettlementProcessor {
             return;
         }
 
-        // Group settlement data by ORDER_REF_NUMBER
-        const stlGrouped = {};
-        let skippedNoRef = 0;
-        for (const row of this.settlementData) {
-            const rawRef = row['ORDER_REF_NUMBER'];
-            const ref = rawRef === null || rawRef === undefined ? '' : String(rawRef).trim();
-            if (!ref) { skippedNoRef++; continue; }
-
-            if (!stlGrouped[ref]) {
-                stlGrouped[ref] = {
-                    ORDER_REF_NUMBER: ref,
-                    SETTLEMENTNO: row['SETTLEMENTNO'] != null ? String(row['SETTLEMENTNO']).trim() : '',
-                    SETTLEMENT_DATE: SettlementProcessor.toDateOnly(row['SETTLEMENT_DATE']) || row['SETTLEMENT_DATE'] || null,
-                    TRXDATE: SettlementProcessor.toDateOnly(row['TRXDATE']) || row['TRXDATE'] || null,
-                    SOURCE_FILE: row['SOURCE_FILE'] || '',
-                    NETAMOUNT: 0
-                };
-            }
-            stlGrouped[ref].NETAMOUNT = Math.round((stlGrouped[ref].NETAMOUNT + (row['NETAMOUNT'] || 0)) * 100) / 100;
-        }
+        const { stlGrouped, skippedNoRef } = this.groupSettlementRows();
 
         const settlementRefs = Object.keys(stlGrouped);
 
@@ -460,39 +441,90 @@ class SettlementProcessor {
 
         this.systemTransactions = Array.from(txMap.values());
 
-        // Group DB transactions by reference_number (essential for multi-item NUADIB64 orders)
-        const dbGrouped = {};
-        for (const tx of this.systemTransactions) {
-            const ref = tx.reference_number == null ? '' : String(tx.reference_number).trim();
-            if (!ref) continue;
-            const cleanTxDate = SettlementProcessor.toDateOnly(tx.payment_date) || tx.payment_date;
-            if (!dbGrouped[ref]) {
-                dbGrouped[ref] = {
-                    reference_number: ref,
-                    payment_date: cleanTxDate,
-                    bank: tx.bank || '',
-                    student_id: tx.student_id || '',
-                    student_level: tx.student_level || null,
-                    item_price: 0,
-                    is_settled: !!tx.is_settled,
-                    settlement_batch: tx.settlement_batch || null,
-                    items: []
-                };
-            }
-            dbGrouped[ref].item_price = Math.round((dbGrouped[ref].item_price + (parseFloat(tx.item_price) || 0)) * 100) / 100;
-            // A reference counts as settled only when ALL of its items are settled
-            dbGrouped[ref].is_settled = dbGrouped[ref].is_settled && !!tx.is_settled;
-            if (!dbGrouped[ref].bank && tx.bank) dbGrouped[ref].bank = tx.bank;
-            if (!dbGrouped[ref].student_id && tx.student_id) dbGrouped[ref].student_id = tx.student_id;
-            if (!dbGrouped[ref].student_level && tx.student_level) dbGrouped[ref].student_level = tx.student_level;
-            if (!dbGrouped[ref].settlement_batch && tx.settlement_batch) dbGrouped[ref].settlement_batch = tx.settlement_batch;
-            dbGrouped[ref].items.push(tx);
-        }
+        const dbGrouped = this.groupSystemTransactions();
 
         // Reconcile each settlement reference against DB
         this.reconciliationResults = [];
         const processedRefs = new Set();
 
+        this.compareSettlementRefs({ stlGrouped, settlementRefs, detectedBanks, dbGrouped, processedRefs });
+
+        this.addMissingInSettlement({ settlementDatesSet, minTrxDateStr, maxTrxDateStr, dbGrouped, processedRefs });
+
+        this.sortReconciliationResults();
+
+        // Populate Settlement Batch filter dropdown
+        if (this.batchSelect) {
+            const batches = [...new Set(this.reconciliationResults.map(r => r.settlement_no).filter(Boolean))].sort();
+            this.batchSelect.innerHTML = '<option value="">All Settlement Nos</option>' +
+                batches.map(b => `<option value="${settlementEsc(b)}">${settlementEsc(b)}</option>`).join('');
+            this.batchFilter = '';
+        }
+
+        this.currentPage = 1;
+        this.renderResults();
+
+        const includeMissingStl = !this.checkMissingStlToggle || this.checkMissingStlToggle.checked;
+        const activeResults = includeMissingStl
+            ? this.reconciliationResults
+            : this.reconciliationResults.filter(r => r.status !== 'Missing in Settlement');
+        const matchCount = activeResults.filter(r => r.status === 'Matched').length;
+        const issueCount = activeResults.length - matchCount;
+        const noRefNote = skippedNoRef > 0 ? ` (${skippedNoRef} row(s) without ORDER_REF_NUMBER skipped)` : '';
+        this.setStatus(`<i data-lucide="check-circle"></i> Reconciliation complete! Matches: ${matchCount.toLocaleString()}, Discrepancies: ${issueCount.toLocaleString()}${noRefNote}`);
+        if (window.lucide) lucide.createIcons();
+    }
+
+    sortReconciliationResults() {
+        // Sort: Discrepancies first (Amount Mismatch -> Missing in System -> Missing in Settlement -> Matched)
+        const statusOrder = {
+            'Amount Mismatch': 1,
+            'Missing in System': 2,
+            'Missing in Settlement': 3,
+            'Matched': 4
+        };
+        this.reconciliationResults.sort((a, b) => {
+            const oa = statusOrder[a.status] || 99;
+            const ob = statusOrder[b.status] || 99;
+            if (oa !== ob) return oa - ob;
+            return String(b.payment_date || '').localeCompare(String(a.payment_date || ''));
+        });
+    }
+
+    addMissingInSettlement({ settlementDatesSet, minTrxDateStr, maxTrxDateStr, dbGrouped, processedRefs }) {
+        // Check for "Missing in Settlement": unsettled DB transactions on the actual TRXDATE dates present in the uploaded settlement file(s)
+        for (const ref in dbGrouped) {
+            if (!processedRefs.has(ref)) {
+                const dData = dbGrouped[ref];
+                const dDate = SettlementProcessor.toDateOnly(dData.payment_date);
+                const matchesSettlementDate = settlementDatesSet.size > 0
+                    ? (dDate && settlementDatesSet.has(dDate))
+                    : (dDate && dDate >= minTrxDateStr && dDate <= maxTrxDateStr);
+
+                if (!dData.is_settled && matchesSettlementDate) {
+                    this.reconciliationResults.push({
+                        reference: ref,
+                        status: 'Missing in Settlement',
+                        bank: dData.bank || '',
+                        student_id: dData.student_id || '',
+                        student_level: dData.student_level || null,
+                        sys_amount: dData.item_price,
+                        stl_amount: 0,
+                        variance: Math.round((0 - dData.item_price) * 100) / 100,
+                        settlement_no: null,
+                        payment_date: dData.payment_date,
+                        settlement_date: null,
+                        source_file: '',
+                        is_settled: dData.is_settled,
+                        db_settlement_batch: dData.settlement_batch,
+                        in_db: true
+                    });
+                }
+            }
+        }
+    }
+
+    compareSettlementRefs({ stlGrouped, settlementRefs, detectedBanks, dbGrouped, processedRefs }) {
         for (const ref of settlementRefs) {
             processedRefs.add(ref);
             const sData = stlGrouped[ref];
@@ -542,72 +574,62 @@ class SettlementProcessor {
                 });
             }
         }
+    }
 
-        // Check for "Missing in Settlement": unsettled DB transactions on the actual TRXDATE dates present in the uploaded settlement file(s)
-        for (const ref in dbGrouped) {
-            if (!processedRefs.has(ref)) {
-                const dData = dbGrouped[ref];
-                const dDate = SettlementProcessor.toDateOnly(dData.payment_date);
-                const matchesSettlementDate = settlementDatesSet.size > 0
-                    ? (dDate && settlementDatesSet.has(dDate))
-                    : (dDate && dDate >= minTrxDateStr && dDate <= maxTrxDateStr);
-
-                if (!dData.is_settled && matchesSettlementDate) {
-                    this.reconciliationResults.push({
-                        reference: ref,
-                        status: 'Missing in Settlement',
-                        bank: dData.bank || '',
-                        student_id: dData.student_id || '',
-                        student_level: dData.student_level || null,
-                        sys_amount: dData.item_price,
-                        stl_amount: 0,
-                        variance: Math.round((0 - dData.item_price) * 100) / 100,
-                        settlement_no: null,
-                        payment_date: dData.payment_date,
-                        settlement_date: null,
-                        source_file: '',
-                        is_settled: dData.is_settled,
-                        db_settlement_batch: dData.settlement_batch,
-                        in_db: true
-                    });
-                }
+    groupSystemTransactions() {
+        // Group DB transactions by reference_number (essential for multi-item NUADIB64 orders)
+        const dbGrouped = {};
+        for (const tx of this.systemTransactions) {
+            const ref = tx.reference_number == null ? '' : String(tx.reference_number).trim();
+            if (!ref) continue;
+            const cleanTxDate = SettlementProcessor.toDateOnly(tx.payment_date) || tx.payment_date;
+            if (!dbGrouped[ref]) {
+                dbGrouped[ref] = {
+                    reference_number: ref,
+                    payment_date: cleanTxDate,
+                    bank: tx.bank || '',
+                    student_id: tx.student_id || '',
+                    student_level: tx.student_level || null,
+                    item_price: 0,
+                    is_settled: !!tx.is_settled,
+                    settlement_batch: tx.settlement_batch || null,
+                    items: []
+                };
             }
+            dbGrouped[ref].item_price = Math.round((dbGrouped[ref].item_price + (parseFloat(tx.item_price) || 0)) * 100) / 100;
+            // A reference counts as settled only when ALL of its items are settled
+            dbGrouped[ref].is_settled = dbGrouped[ref].is_settled && !!tx.is_settled;
+            if (!dbGrouped[ref].bank && tx.bank) dbGrouped[ref].bank = tx.bank;
+            if (!dbGrouped[ref].student_id && tx.student_id) dbGrouped[ref].student_id = tx.student_id;
+            if (!dbGrouped[ref].student_level && tx.student_level) dbGrouped[ref].student_level = tx.student_level;
+            if (!dbGrouped[ref].settlement_batch && tx.settlement_batch) dbGrouped[ref].settlement_batch = tx.settlement_batch;
+            dbGrouped[ref].items.push(tx);
         }
+        return dbGrouped;
+    }
 
-        // Sort: Discrepancies first (Amount Mismatch -> Missing in System -> Missing in Settlement -> Matched)
-        const statusOrder = {
-            'Amount Mismatch': 1,
-            'Missing in System': 2,
-            'Missing in Settlement': 3,
-            'Matched': 4
-        };
-        this.reconciliationResults.sort((a, b) => {
-            const oa = statusOrder[a.status] || 99;
-            const ob = statusOrder[b.status] || 99;
-            if (oa !== ob) return oa - ob;
-            return String(b.payment_date || '').localeCompare(String(a.payment_date || ''));
-        });
+    groupSettlementRows() {
+        // Group settlement data by ORDER_REF_NUMBER
+        const stlGrouped = {};
+        let skippedNoRef = 0;
+        for (const row of this.settlementData) {
+            const rawRef = row['ORDER_REF_NUMBER'];
+            const ref = rawRef === null || rawRef === undefined ? '' : String(rawRef).trim();
+            if (!ref) { skippedNoRef++; continue; }
 
-        // Populate Settlement Batch filter dropdown
-        if (this.batchSelect) {
-            const batches = [...new Set(this.reconciliationResults.map(r => r.settlement_no).filter(Boolean))].sort();
-            this.batchSelect.innerHTML = '<option value="">All Settlement Nos</option>' +
-                batches.map(b => `<option value="${settlementEsc(b)}">${settlementEsc(b)}</option>`).join('');
-            this.batchFilter = '';
+            if (!stlGrouped[ref]) {
+                stlGrouped[ref] = {
+                    ORDER_REF_NUMBER: ref,
+                    SETTLEMENTNO: row['SETTLEMENTNO'] != null ? String(row['SETTLEMENTNO']).trim() : '',
+                    SETTLEMENT_DATE: SettlementProcessor.toDateOnly(row['SETTLEMENT_DATE']) || row['SETTLEMENT_DATE'] || null,
+                    TRXDATE: SettlementProcessor.toDateOnly(row['TRXDATE']) || row['TRXDATE'] || null,
+                    SOURCE_FILE: row['SOURCE_FILE'] || '',
+                    NETAMOUNT: 0
+                };
+            }
+            stlGrouped[ref].NETAMOUNT = Math.round((stlGrouped[ref].NETAMOUNT + (row['NETAMOUNT'] || 0)) * 100) / 100;
         }
-
-        this.currentPage = 1;
-        this.renderResults();
-
-        const includeMissingStl = !this.checkMissingStlToggle || this.checkMissingStlToggle.checked;
-        const activeResults = includeMissingStl
-            ? this.reconciliationResults
-            : this.reconciliationResults.filter(r => r.status !== 'Missing in Settlement');
-        const matchCount = activeResults.filter(r => r.status === 'Matched').length;
-        const issueCount = activeResults.length - matchCount;
-        const noRefNote = skippedNoRef > 0 ? ` (${skippedNoRef} row(s) without ORDER_REF_NUMBER skipped)` : '';
-        this.setStatus(`<i data-lucide="check-circle"></i> Reconciliation complete! Matches: ${matchCount.toLocaleString()}, Discrepancies: ${issueCount.toLocaleString()}${noRefNote}`);
-        if (window.lucide) lucide.createIcons();
+        return { stlGrouped, skippedNoRef };
     }
 
     getFilteredResults() {
@@ -830,6 +852,10 @@ class SettlementProcessor {
             });
         });
 
+        this.renderSettlementPager({ pageSize, total, totalPages, startIdx });
+    }
+
+    renderSettlementPager({ pageSize, total, totalPages, startIdx }) {
         // Render or update pagination bar for large settlement batches
         const tableContainer = this.resultsTable.closest('.table-container');
         if (tableContainer) {

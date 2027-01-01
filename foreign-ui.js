@@ -419,6 +419,105 @@ class ForeignUiMixin {
 
         this.initForeignImport();
 
+        this.initForeignFilters();
+
+        // Pagination
+        document.getElementById('foreign-page-size')?.addEventListener('change', (e) => {
+            this.foreignPageSize = parseInt(e.target.value, 10) || 50;
+            this.foreignPage = 1;
+            this.renderForeignTransactionsTable();
+        });
+        document.getElementById('foreign-btn-prev')?.addEventListener('click', () => {
+            if (this.foreignPage > 1) {
+                this.foreignPage--;
+                this.renderForeignTransactionsTable();
+            }
+        });
+        document.getElementById('foreign-btn-next')?.addEventListener('click', () => {
+            const totalPages = Math.max(1, Math.ceil(this.filteredForeignTransactions.length / this.foreignPageSize));
+            if (this.foreignPage < totalPages) {
+                this.foreignPage++;
+                this.renderForeignTransactionsTable();
+            }
+        });
+        this.pageJump.bind('foreign', () => Math.max(1, Math.ceil(this.filteredForeignTransactions.length / this.foreignPageSize)), (target) => {
+            this.foreignPage = target;
+            this.renderForeignTransactionsTable();
+        });
+
+        // Action Buttons: Detect Duplicates, Double Payments, Auto-Match Names, Export ERP, Copy Email, Export Excel
+        document.getElementById('btn-foreign-detect-duplicates')?.addEventListener('click', () => {
+            this.detectForeignDuplicates();
+        });
+        document.getElementById('btn-foreign-double-payments')?.addEventListener('click', () => {
+            this.openForeignDoublePaymentsModal();
+        });
+        document.getElementById('btn-foreign-automatch')?.addEventListener('click', () => {
+            this.runForeignAutoMatchNames();
+        });
+        document.getElementById('btn-foreign-export-excel')?.addEventListener('click', () => {
+            this.exportForeignTransactionsExcel();
+        });
+
+        // Student Directory Live Search inside #modal-foreign-fix
+        const searchInput = document.getElementById('foreign-fix-student-search');
+        const resultsBox = document.getElementById('foreign-fix-search-results');
+        if (searchInput && resultsBox) {
+            searchInput.addEventListener('input', () => {
+                const q = normalizePersonName(searchInput.value);
+                if (!q || q.length < 2) {
+                    resultsBox.style.display = 'none';
+                    resultsBox.innerHTML = '';
+                    return;
+                }
+                const students = this.allStudents || [];
+                const matches = students.filter(s => {
+                    const idStr = String(s.student_id || '').toLowerCase();
+                    const en = normalizePersonName(s.full_name || '');
+                    const ar = normalizePersonName(s.arabic_name || '');
+                    const g = normalizePersonName(s.guardian_name || '');
+                    return idStr.includes(q) || en.includes(q) || ar.includes(q) || g.includes(q);
+                }).slice(0, 12);
+
+                if (matches.length === 0) {
+                    resultsBox.style.display = 'block';
+                    resultsBox.innerHTML = `<div style="padding: 0.6rem 0.8rem; color: var(--text-muted); font-size: 0.8rem;">No matching students in directory</div>`;
+                    return;
+                }
+                resultsBox.style.display = 'block';
+                resultsBox.innerHTML = matches.map((s, idx) => `
+                    <div class="foreign-student-pick-item" data-idx="${idx}" style="padding: 0.55rem 0.8rem; border-bottom: 1px solid rgba(148,163,184,0.12); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                        <div>
+                            <div style="font-weight: 600; font-size: 0.84rem; color: var(--text-main);">${escapeHTML(s.full_name || s.arabic_name || '')}</div>
+                            ${s.arabic_name ? `<div style="font-size: 0.78rem; color: #38bdf8;">${escapeHTML(s.arabic_name)}</div>` : ''}
+                        </div>
+                        <span class="badge" style="font-family: monospace; font-weight: 700; background: rgba(16,185,129,0.15); color: #10b981;">${escapeHTML(s.student_id)}</span>
+                    </div>
+                `).join('');
+
+                resultsBox.querySelectorAll('.foreign-student-pick-item').forEach(el => {
+                    el.addEventListener('click', () => {
+                        const s = matches[parseInt(el.getAttribute('data-idx'), 10)];
+                        if (!s) return;
+                        const idInput = document.getElementById('foreign-fix-student-id');
+                        const nameInput = document.getElementById('foreign-fix-student-name');
+                        if (idInput) idInput.value = s.student_id || '';
+                        if (nameInput) nameInput.value = s.full_name || s.arabic_name || '';
+                        resultsBox.style.display = 'none';
+                    });
+                });
+            });
+        }
+
+        document.getElementById('btn-save-foreign-fix')?.addEventListener('click', () => {
+            this.saveForeignTransactionFix({ advanceToNext: false });
+        });
+        document.getElementById('btn-save-foreign-fix-next')?.addEventListener('click', () => {
+            this.saveForeignTransactionFix({ advanceToNext: true });
+        });
+    }
+
+    initForeignFilters() {
         // Filters & Search
         document.getElementById('btn-foreign-apply-filters')?.addEventListener('click', () => {
             this.foreignPage = 1;
@@ -532,101 +631,6 @@ class ForeignUiMixin {
                 if (ind) ind.textContent = this.foreignSortAsc ? '▲' : '▼';
                 this.applyForeignFilters();
             });
-        });
-
-        // Pagination
-        document.getElementById('foreign-page-size')?.addEventListener('change', (e) => {
-            this.foreignPageSize = parseInt(e.target.value, 10) || 50;
-            this.foreignPage = 1;
-            this.renderForeignTransactionsTable();
-        });
-        document.getElementById('foreign-btn-prev')?.addEventListener('click', () => {
-            if (this.foreignPage > 1) {
-                this.foreignPage--;
-                this.renderForeignTransactionsTable();
-            }
-        });
-        document.getElementById('foreign-btn-next')?.addEventListener('click', () => {
-            const totalPages = Math.max(1, Math.ceil(this.filteredForeignTransactions.length / this.foreignPageSize));
-            if (this.foreignPage < totalPages) {
-                this.foreignPage++;
-                this.renderForeignTransactionsTable();
-            }
-        });
-        this.pageJump.bind('foreign', () => Math.max(1, Math.ceil(this.filteredForeignTransactions.length / this.foreignPageSize)), (target) => {
-            this.foreignPage = target;
-            this.renderForeignTransactionsTable();
-        });
-
-        // Action Buttons: Detect Duplicates, Double Payments, Auto-Match Names, Export ERP, Copy Email, Export Excel
-        document.getElementById('btn-foreign-detect-duplicates')?.addEventListener('click', () => {
-            this.detectForeignDuplicates();
-        });
-        document.getElementById('btn-foreign-double-payments')?.addEventListener('click', () => {
-            this.openForeignDoublePaymentsModal();
-        });
-        document.getElementById('btn-foreign-automatch')?.addEventListener('click', () => {
-            this.runForeignAutoMatchNames();
-        });
-        document.getElementById('btn-foreign-export-excel')?.addEventListener('click', () => {
-            this.exportForeignTransactionsExcel();
-        });
-
-        // Student Directory Live Search inside #modal-foreign-fix
-        const searchInput = document.getElementById('foreign-fix-student-search');
-        const resultsBox = document.getElementById('foreign-fix-search-results');
-        if (searchInput && resultsBox) {
-            searchInput.addEventListener('input', () => {
-                const q = normalizePersonName(searchInput.value);
-                if (!q || q.length < 2) {
-                    resultsBox.style.display = 'none';
-                    resultsBox.innerHTML = '';
-                    return;
-                }
-                const students = this.allStudents || [];
-                const matches = students.filter(s => {
-                    const idStr = String(s.student_id || '').toLowerCase();
-                    const en = normalizePersonName(s.full_name || '');
-                    const ar = normalizePersonName(s.arabic_name || '');
-                    const g = normalizePersonName(s.guardian_name || '');
-                    return idStr.includes(q) || en.includes(q) || ar.includes(q) || g.includes(q);
-                }).slice(0, 12);
-
-                if (matches.length === 0) {
-                    resultsBox.style.display = 'block';
-                    resultsBox.innerHTML = `<div style="padding: 0.6rem 0.8rem; color: var(--text-muted); font-size: 0.8rem;">No matching students in directory</div>`;
-                    return;
-                }
-                resultsBox.style.display = 'block';
-                resultsBox.innerHTML = matches.map((s, idx) => `
-                    <div class="foreign-student-pick-item" data-idx="${idx}" style="padding: 0.55rem 0.8rem; border-bottom: 1px solid rgba(148,163,184,0.12); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
-                        <div>
-                            <div style="font-weight: 600; font-size: 0.84rem; color: var(--text-main);">${escapeHTML(s.full_name || s.arabic_name || '')}</div>
-                            ${s.arabic_name ? `<div style="font-size: 0.78rem; color: #38bdf8;">${escapeHTML(s.arabic_name)}</div>` : ''}
-                        </div>
-                        <span class="badge" style="font-family: monospace; font-weight: 700; background: rgba(16,185,129,0.15); color: #10b981;">${escapeHTML(s.student_id)}</span>
-                    </div>
-                `).join('');
-
-                resultsBox.querySelectorAll('.foreign-student-pick-item').forEach(el => {
-                    el.addEventListener('click', () => {
-                        const s = matches[parseInt(el.getAttribute('data-idx'), 10)];
-                        if (!s) return;
-                        const idInput = document.getElementById('foreign-fix-student-id');
-                        const nameInput = document.getElementById('foreign-fix-student-name');
-                        if (idInput) idInput.value = s.student_id || '';
-                        if (nameInput) nameInput.value = s.full_name || s.arabic_name || '';
-                        resultsBox.style.display = 'none';
-                    });
-                });
-            });
-        }
-
-        document.getElementById('btn-save-foreign-fix')?.addEventListener('click', () => {
-            this.saveForeignTransactionFix({ advanceToNext: false });
-        });
-        document.getElementById('btn-save-foreign-fix-next')?.addEventListener('click', () => {
-            this.saveForeignTransactionFix({ advanceToNext: true });
         });
     }
 
