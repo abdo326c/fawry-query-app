@@ -125,6 +125,28 @@ test.each([
     expect(body().textContent).toContain('Mon 14 Dec 2026');
 });
 
+test('says it is checking until the answer arrives, also when trying again', async () => {
+    const app = await startApp();
+    const waiting = [];
+    h.rpc = () => new Promise(resolve => waiting.push(resolve));
+    const first = app.loadMissingImports();
+    pill().click();
+    expect(body().textContent).toContain('Checking…');
+    expect(body().textContent).not.toContain('could not be checked');
+    waiting[0]({ data: null, error: { message: 'down' } });
+    await first;
+    expect(body().textContent).toContain('The imports could not be checked.');
+
+    body().querySelector('[data-missing-retry]').click();
+    expect(body().textContent).toContain('Checking…');
+    waiting[1]({ data: missing, error: null });
+    await tick();
+    expect(body().textContent).toContain('Mon 14 Dec 2026');
+
+    void app.loadMissingImports();
+    expect(body().textContent).toContain('Mon 14 Dec 2026');
+});
+
 test('a slow check does not hold up the other items', async () => {
     const app = await startApp();
     h.rpc = fn => (fn === 'get_missing_imports' ? new Promise(() => {}) : Promise.resolve({ data: { erp_ready_count: 9 }, error: null }));

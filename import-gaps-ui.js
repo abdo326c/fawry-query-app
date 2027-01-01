@@ -48,6 +48,11 @@ class ImportGapsUiMixin {
     async loadMissingImports() {
         const askedFor = this.currentUser?.email;
         const request = this._missingImportsRequest = {};
+        // null is a failed check, undefined one without an answer yet. An earlier list stays on screen.
+        if (!this._missingImports) {
+            this._missingImports = undefined;
+            this.renderMissingImports();
+        }
         let data = null;
         try {
             const res = await supabase.rpc('get_missing_imports');
@@ -88,6 +93,10 @@ class ImportGapsUiMixin {
         const body = byId('missing-imports-body');
         if (!body) return;
         const data = this._missingImports;
+        if (data === undefined) {
+            body.innerHTML = '<p>Checking…</p>';
+            return;
+        }
         if (!data) {
             body.innerHTML = `<p>The imports could not be checked.</p>
                 <button type="button" class="btn btn-outline btn-sm" data-missing-retry>Try again</button>`;
