@@ -274,3 +274,27 @@ test('Deep-link hash routing, selected rows sum, drawer prev/next nav, and Morni
         supabase.rpc = origRpc;
     }
 }, 20000);
+
+test('The address follows the dashboard dates and filters, and only while the dashboard is open', async () => {
+    const app = await bootApp();
+    const setActive = tab => document.querySelectorAll('.nav-link[data-tab]').forEach(l => l.classList.toggle('active', l.dataset.tab === tab));
+    const params = () => new URLSearchParams(window.location.hash.split('?')[1] || '');
+    setActive('dashboard');
+    window.history.replaceState(null, '', '#dashboard?from=2020-01-01&to=2020-01-31');
+
+    document.querySelector('[data-dash-preset="last_month"]').click();
+    expect(params().get('from')).toBe(document.getElementById('dashboard-date-from').value);
+    expect(params().get('to')).toBe(document.getElementById('dashboard-date-to').value);
+    expect(params().get('from')).not.toBe('2020-01-01');
+
+    const group = document.getElementById('dashboard-group-by');
+    group.value = 'mapping';
+    group.dispatchEvent(new Event('change'));
+    expect(params().get('group')).toBe('mapping');
+
+    // A background refresh must not change another screen's address.
+    setActive('transactions');
+    window.history.replaceState(null, '', '#transactions?q=231000123');
+    app.loadDashboard();
+    expect(window.location.hash).toBe('#transactions?q=231000123');
+}, 20000);

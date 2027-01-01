@@ -859,6 +859,9 @@ class DashboardMixin {
         const view = this.readDashboardFilters();
         if (!view) return;
 
+        // Keep the address on the dates and filters shown, so a refresh or a copied link matches them.
+        if (document.querySelector('.nav-link.active[data-tab="dashboard"]')) this.syncRouteToUrl?.();
+
         // Only the newest request may draw: a slow older one must not overwrite it.
         const requestId = (this._dashboardRequestId = (this._dashboardRequestId || 0) + 1);
         const isStale = () => requestId !== this._dashboardRequestId;
