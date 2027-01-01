@@ -622,7 +622,7 @@ class PaymentLinksUiMixin {
             const expDateStr = toDateOnly(link.expiry_date);
             let statusBadgeStyle = 'background: rgba(16, 185, 129, 0.14); color: var(--success);';
             if (st.isExpired) statusBadgeStyle = 'background: rgba(239, 68, 68, 0.15); color: var(--danger);';
-            else if (st.isExpiringSoon) statusBadgeStyle = 'background: rgba(245, 158, 11, 0.16); color: var(--warning);';
+            else if (st.isExpiringSoon) statusBadgeStyle = 'background: var(--warning-bg); color: var(--warning);';
 
             return `
                 <tr>
@@ -634,7 +634,7 @@ class PaymentLinksUiMixin {
                     </td>
                     <td style="white-space: nowrap;">
                         <div style="display: inline-flex; gap: 0.35rem; align-items: center;">
-                            <span class="badge badge-gray" style="font-family: monospace;">${escapeHTML(link.invoice_number || '-')}</span>
+                            <span class="badge badge-gray" style="font-family: var(--font-mono);">${escapeHTML(link.invoice_number || '-')}</span>
                             ${link.invoice_number ? `<button type="button" class="action-icon-btn copy-invoice-btn" data-invoice="${escapeHTML(link.invoice_number)}" title="Copy Invoice Number" aria-label="Copy Invoice Number"><i data-lucide="copy"></i></button>` : ''}
                         </div>
                     </td>

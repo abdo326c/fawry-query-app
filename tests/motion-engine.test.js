@@ -23,7 +23,6 @@ describe('Pack 3 Motion Engine & Tactile UI Integrations', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = '';
-    delete window.__spdbSpotlightBound;
     delete window.__spdbSyncNavPill;
     delete window.matchMedia;
     delete document.startViewTransition;

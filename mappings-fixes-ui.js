@@ -472,7 +472,7 @@ class MappingsFixesUiMixin {
             const { statusClass, statusText } = formatIdStatusMeta(t, { defaultStatus: 'Unknown' });
             const extraCount = txRows.length > 1 ? ` <span class="text-muted">(${txRows.length} items in order)</span>` : '';
             const multiItemItemsHtml = txRows.length > 1
-                ? `<div style="grid-column: 1 / -1; margin-top: 0.25rem; padding: 0.4rem 0.55rem; border-radius: 6px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warning); font-size: 0.79rem;">
+                ? `<div style="grid-column: 1 / -1; margin-top: 0.25rem; padding: 0.4rem 0.55rem; border-radius: 6px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning); font-size: 0.79rem;">
                     <strong>Multi-Item Order (${txRows.length} lines):</strong> ${txRows.map(r => `${escapeHTML(r.item_name || '-')} (EGP ${formatMoney(r.item_price)})`).join(' • ')}<br>
                     <span style="opacity: 0.9;">Tip: Leave Item Name &amp; Mapping blank to fix only the Student ID while preserving each item's own mapping rule.</span>
                    </div>`
@@ -1654,7 +1654,7 @@ class MappingsFixesUiMixin {
                     tbody.innerHTML = proposals.map((p, idx) => {
                         const { tx, diff, periodClosed } = p;
                         const lockBadge = diff.locked
-                            ? ` <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning);">${tx.erp_batch_number ? 'In ERP' : 'Settled'}</span>`
+                            ? ` <span class="badge" style="background: var(--warning-bg); color: var(--warning);">${tx.erp_batch_number ? 'In ERP' : 'Settled'}</span>`
                             : '';
                         const closedBadge = periodClosed
                             ? ` <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger);">Closed ${escapeHTML(toPeriodMonth(tx.payment_date))}</span>`

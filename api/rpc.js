@@ -18,7 +18,7 @@ import {
   roleLevel
 } from './_lib/rbac.js';
 import { EXEMPT_MAPPING_SQL, INVALID_ID_SQL } from './_lib/id-status-sql.js';
-import { getMissingImports, isDay, setImportDayCheck } from './_lib/import-gaps.js';
+import { addDays, getMissingImports, isDay, setImportDayCheck } from './_lib/import-gaps.js';
 import { ensureNotificationsSchema, notificationStatement } from './_lib/notifications.js';
 import { applyProgramCleanup, previewProgramCleanup, undoProgramCleanup } from './_lib/student-programs.js';
 import {
@@ -301,6 +301,10 @@ export default async function handler(req, res) {
 
       case 'get_dashboard_summary': {
         return await rpcGetDashboardSummary({ res, db, user, args });
+      }
+
+      case 'get_dashboard_days': {
+        return await rpcGetDashboardDays({ res, db, user, args });
       }
 
       case 'get_distinct_transaction_values': {
@@ -1867,6 +1871,48 @@ async function rpcGetDashboardSummary({ res, db, user, args }) {
     } : null
   };
   return sendJson(res, 200, { data: dashPayload });
+}
+
+/** Per day and account, for the month strip: money, how much of it is finished, and payments without a valid ID. */
+async function rpcGetDashboardDays({ res, db, user, args }) {
+  requireRole(user, 'viewer', 'view dashboard days');
+  const { start_date: from, end_date: to } = args;
+  if (!isDay(from) || !isDay(to) || to < from || to > addDays(from, 31)) {
+    return sendJson(res, 400, { error: 'Choose a start and end day at most one month apart.' });
+  }
+  const range = [from, addDays(to, 1)];
+  const [fawry, foreign] = await withDbRetry(() => db.batch([
+    {
+      sql: `SELECT substr(payment_date, 1, 10) AS day, bank,
+                   ROUND(COALESCE(SUM(item_price), 0), 2) AS total,
+                   ROUND(COALESCE(SUM(CASE WHEN COALESCE(is_settled, 0) = 1 THEN item_price END), 0), 2) AS settled_total,
+                   SUM(CASE WHEN ${INVALID_ID_SQL} THEN 1 ELSE 0 END) AS invalid_count
+            FROM transactions
+            WHERE payment_date >= ? AND payment_date < ?
+            GROUP BY 1, 2`,
+      args: range
+    },
+    {
+      sql: `SELECT substr(value_date, 1, 10) AS day,
+                   ROUND(COALESCE(SUM(amount), 0), 2) AS total_usd,
+                   ROUND(COALESCE(SUM(CASE WHEN TRIM(COALESCE(erp_batch_number, '')) != '' THEN amount END), 0), 2) AS erp_total_usd,
+                   SUM(CASE WHEN COALESCE(id_status, '') NOT IN ('Valid', 'Exempt') THEN 1 ELSE 0 END) AS invalid_count
+            FROM foreign_transactions
+            WHERE value_date >= ? AND value_date < ?
+            GROUP BY 1`,
+      args: range
+    }
+  ], 'read'));
+  return sendJson(res, 200, {
+    data: {
+      fawry: fawry.rows.map(r => ({
+        day: r.day, bank: r.bank, total: Number(r.total), settled_total: Number(r.settled_total), invalid_count: Number(r.invalid_count)
+      })),
+      foreign: foreign.rows.map(r => ({
+        day: r.day, total_usd: Number(r.total_usd), erp_total_usd: Number(r.erp_total_usd), invalid_count: Number(r.invalid_count)
+      }))
+    }
+  });
 }
 
 async function rpcGetDashboardPivotBy({ res, db, user, args }) {

@@ -481,7 +481,7 @@ class ForeignUiMixin {
                             <div style="font-weight: 600; font-size: 0.84rem; color: var(--text-main);">${escapeHTML(s.full_name || s.arabic_name || '')}</div>
                             ${s.arabic_name ? `<div style="font-size: 0.79rem; color: var(--info);">${escapeHTML(s.arabic_name)}</div>` : ''}
                         </div>
-                        <span class="badge" style="font-family: monospace; font-weight: 700; background: rgba(16,185,129,0.15); color: var(--success);">${escapeHTML(s.student_id)}</span>
+                        <span class="badge" style="font-family: var(--font-mono); font-weight: 700; background: rgba(16,185,129,0.15); color: var(--success);">${escapeHTML(s.student_id)}</span>
                     </div>
                 `).join('');
 
@@ -1010,14 +1010,14 @@ class ForeignUiMixin {
                     <span class="badge ${statusClass}">${escapeHTML(statusText)}</span>
                     <span class="badge" style="background: rgba(56, 189, 248, 0.14); color: var(--info);">${escapeHTML(matchLabel)}</span>
                     ${row.erp_batch_number
-                        ? `<span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning);">ERP: ${escapeHTML(row.erp_batch_number)}</span>`
+                        ? `<span class="badge" style="background: var(--warning-bg); color: var(--warning);">ERP: ${escapeHTML(row.erp_batch_number)}</span>`
                         : `<span class="badge" style="background: rgba(148, 163, 184, 0.18); color: var(--text-muted);">Same-Day Settlement</span>`}
                 </div>
             </div>
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem;">
                 <div class="glass-card" style="padding: 0.85rem; margin: 0;">
-                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase;">Student &amp; Depositor</h4>
+                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted);">Student &amp; Depositor</h4>
                     <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.3rem;">
                         <div>Student ID: <strong>${escapeHTML(row.student_id || 'Missing')}</strong>${this.renderStudentLevelBadge(this.getTransactionStudentLevel(row))}</div>
                         <div id="tx-detail-student-lookup" style="color: var(--text-muted); font-size: 0.8rem;">Looking up Student Master...</div>
@@ -1028,7 +1028,7 @@ class ForeignUiMixin {
                 </div>
 
                 <div class="glass-card" style="padding: 0.85rem; margin: 0;">
-                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase;">Bank &amp; Amount Breakdown</h4>
+                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted);">Bank &amp; Amount Breakdown</h4>
                     <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.3rem;">
                         <div>Amount: <strong style="color: var(--primary);">${escapeHTML(currency)} ${formatMoney(row.amount ?? row.item_price)}</strong></div>
                         <div>Bank Code: <strong>${escapeHTML(row.bank || DEFAULT_FOREIGN_BANK)}</strong></div>
@@ -1041,7 +1041,7 @@ class ForeignUiMixin {
             </div>
 
             <div class="glass-card" style="padding: 0.85rem; margin: 0;">
-                <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase;">Description, Mapping &amp; ERP Status</h4>
+                <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted);">Description, Mapping &amp; ERP Status</h4>
                 <div style="font-size: 0.85rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 1rem;">
                     <div style="grid-column: 1 / -1;">Bank Statement Description:<br><strong dir="auto" style="display: inline-block; margin-top: 0.2rem; line-height: 1.45;">${escapeHTML(row.description || '-')}</strong></div>
                     <div>Mapping: <strong>${escapeHTML(row.mapping || DEFAULT_FOREIGN_MAPPING)}</strong></div>

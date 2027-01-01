@@ -616,10 +616,10 @@ class AutoMatcherMixin {
             const statusShort = isMissing ? 'Missing ID' : (rawStatus.includes('Error') ? rawStatus.replace(/^Error:\s*/i, '') : (rawStatus || 'Invalid'));
             const contactMetaHtml = [
                 proposal.customer_email ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 2px; word-break: break-all;" title="Email from Invoice Report">${escapeHTML(proposal.customer_email)}</div>` : '',
-                proposal.customer_national_id ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 1px; font-family: monospace;" title="National ID from Invoice Report">NID: ${escapeHTML(proposal.customer_national_id)}</div>` : ''
+                proposal.customer_national_id ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 1px; font-family: var(--font-mono);" title="National ID from Invoice Report">NID: ${escapeHTML(proposal.customer_national_id)}</div>` : ''
             ].join('');
             const currentIdHtml = `
-                <div style="font-family: monospace; font-weight: 600; font-size: 0.84rem; color: ${proposal.original_student_id ? 'var(--text-main)' : 'var(--text-muted)'};">
+                <div style="font-family: var(--font-mono); font-weight: 600; font-size: 0.84rem; color: ${proposal.original_student_id ? 'var(--text-main)' : 'var(--text-muted)'};">
                     ${proposal.original_student_id ? escapeHTML(proposal.original_student_id) : '<span style="font-style: italic; font-weight: 400;">(Empty)</span>'}
                 </div>
                 <span class="status-badge ${isMissing ? 'missing-id' : 'invalid-id'}" style="font-size: 0.79rem; padding: 0.1rem 0.45rem; margin-top: 2px; display: inline-block;" title="${escapeHTML(rawStatus)}">
@@ -649,7 +649,7 @@ class AutoMatcherMixin {
                 html += `
                     <tr>
                         <td>${canApplyFixes ? `<input type="checkbox" class="automatch-checkbox" value="${escapeHTML(proposal.tx_id)}" ${proposal.selected ? 'checked' : ''}>` : ''}</td>
-                        <td style="font-family: monospace; font-weight: 500;">${escapeHTML(proposal.original_ref)}</td>
+                        <td style="font-family: var(--font-mono); font-weight: 500;">${escapeHTML(proposal.original_ref)}</td>
                         <td class="nowrap">${escapeHTML(proposal.original_date)}</td>
                         <td>${currentIdHtml}</td>
                         <td>${escapeHTML(proposal.original_mapping || '-')}</td>
@@ -675,7 +675,7 @@ class AutoMatcherMixin {
                 html += `
                     <tr>
                         <td></td>
-                        <td style="font-family: monospace; font-weight: 500;">${escapeHTML(proposal.original_ref)}</td>
+                        <td style="font-family: var(--font-mono); font-weight: 500;">${escapeHTML(proposal.original_ref)}</td>
                         <td class="nowrap">${escapeHTML(proposal.original_date)}</td>
                         <td>${currentIdHtml}</td>
                         <td>${escapeHTML(proposal.original_mapping || '-')}</td>

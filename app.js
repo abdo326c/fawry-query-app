@@ -56,6 +56,7 @@ import {
 import { applyDashboardMixin } from './dashboard.js';
 import { applyNotificationsMixin } from './notifications-ui.js';
 import { applyImportGapsUiMixin } from './import-gaps-ui.js';
+import { applyMonthStripMixin } from './month-strip.js';
 import { applyAutoMatcherMixin } from './auto-matcher.js';
 import { applyErpExportMixin } from './erp-export.js';
 import { applyAdminAuditMixin } from './admin-audit.js';
@@ -1618,7 +1619,7 @@ class App {
                 });
                 
                 let skippedHtml = `
-                    <div class="alert alert-warning" style="margin-top: 1rem; border-radius: 8px; padding: 1rem; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warning);">
+                    <div class="alert alert-warning" style="margin-top: 1rem; border-radius: 8px; padding: 1rem; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning);">
                         <strong>⚠️ Notice: Skipped ${processor.skippedTransactions.length} transaction(s) with non-payable status:</strong>
                         <ul style="margin: 0.5rem 0 0 1.25rem; font-size: 0.85rem;">
                 `;
@@ -2993,7 +2994,7 @@ class App {
             const mappingCell = t.mapping
                 ? escapeHTML(t.mapping)
                 : (origItem && canEditRules
-                    ? `<button type="button" class="btn btn-outline btn-sm" data-quick-map-item="${escapeHTML(origItem)}" title="Map '${escapeHTML(origItem)}'" style="padding: 0.12rem 0.45rem; font-size: 0.79rem; color: var(--warning); border-color: rgba(245, 158, 11, 0.4);">+ Map</button>`
+                    ? `<button type="button" class="btn btn-outline btn-sm" data-quick-map-item="${escapeHTML(origItem)}" title="Map '${escapeHTML(origItem)}'" style="padding: 0.12rem 0.45rem; font-size: 0.79rem; color: var(--warning); border-color: var(--warning-border);">+ Map</button>`
                     : '-');
 
             const stuLevelBadge = this.renderStudentLevelBadge(this.getTransactionStudentLevel(t));
@@ -3279,20 +3280,20 @@ class App {
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem;">
                 <div class="glass-card" style="padding: 0.85rem; margin: 0;">
-                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase;">Student &amp; Customer</h4>
+                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted);">Student &amp; Customer</h4>
                     <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.3rem;">
                         <div>Student ID: <strong>${escapeHTML(tx.student_id || 'Empty')}</strong>${this.renderStudentLevelBadge(this.getTransactionStudentLevel(tx))}</div>
                         <div id="tx-detail-student-lookup" style="color: var(--text-muted); font-size: 0.8rem;">Looking up Student Master...</div>
                         <div id="tx-detail-ar-360" class="tx-detail-ar-360"></div>
                         <div>Customer Mobile: <strong>${escapeHTML(tx.customer_mobile || '-')}</strong></div>
                         ${tx.customer_email ? `<div>Customer Email: <strong style="word-break: break-all;">${escapeHTML(tx.customer_email)}</strong></div>` : ''}
-                        ${tx.customer_national_id ? `<div>National ID: <strong style="font-family: monospace;">${escapeHTML(tx.customer_national_id)}</strong></div>` : ''}
+                        ${tx.customer_national_id ? `<div>National ID: <strong style="font-family: var(--font-mono);">${escapeHTML(tx.customer_national_id)}</strong></div>` : ''}
                         <div>Payment Date: <strong>${escapeHTML(toDateOnly(tx.payment_date) || '-')}</strong></div>
                     </div>
                 </div>
 
                 <div class="glass-card" style="padding: 0.85rem; margin: 0;">
-                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase;">Financial Breakdown</h4>
+                    <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted);">Financial Breakdown</h4>
                     <div style="font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.3rem;">
                         <div>Item Price: <strong style="color: var(--primary);">EGP ${formatMoney(tx.item_price)}</strong></div>
                         <div>Fawry Fees: <strong>EGP ${formatMoney(tx.fawry_fees)}</strong></div>
@@ -3303,7 +3304,7 @@ class App {
             </div>
 
             <div class="glass-card" style="padding: 0.85rem; margin: 0;">
-                <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted); text-transform: uppercase;">Item, Mapping &amp; Settlement</h4>
+                <h4 style="margin: 0 0 0.5rem 0; font-size: 0.82rem; color: var(--text-muted);">Item, Mapping &amp; Settlement</h4>
                 <div style="font-size: 0.85rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 1rem;">
                     <div style="grid-column: 1 / -1;">Current Item Name: <strong>${escapeHTML(tx.item_name || '-')}</strong></div>
                     <div style="grid-column: 1 / -1; color: var(--text-muted); font-size: 0.8rem;">Original Fawry Item: <strong>${escapeHTML(origItem)}</strong></div>
@@ -3804,6 +3805,7 @@ class App {
 applyDashboardMixin(App);
 applyNotificationsMixin(App);
 applyImportGapsUiMixin(App);
+applyMonthStripMixin(App);
 applyAutoMatcherMixin(App);
 applyErpExportMixin(App);
 applyAdminAuditMixin(App);

@@ -4,6 +4,12 @@
 
 No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_import_rows`, `client_errors`, `import_day_checks`) are created on first use and are also in `turso/schema.sql`.
 
+### New look and the month strip
+- **Month strip** at the top of the Dashboard: one column per day, Fawry above the line and Banque Misr below it, on one scale. Solid is settled (Fawry) or in ERP (Banque Misr), pale is not yet, a dot marks a missing or wrong student ID, and a dashed box marks a day that was not imported.
+- **Drag across days** to set the Dashboard's dates. The buttons under the strip light the days with open work and open the matching screen for that month. It also works by keyboard.
+- **Colours and fonts**: the green theme stays. Gold is always Fawry and wine is always Banque Misr. Alexandria and Cairo cover Arabic and English. Glass, glows, gradients and labels in capitals are gone.
+- The checklist is below the strip, and the page is called Dashboard.
+
 ### Easier to read and use
 - **Light theme**: faint green, blue and purple text is now dark enough to read. Status colours come from the shared theme colours in both themes.
 - **Laptop screens**: the Dashboard, Fawry, Banque Misr and Auto Matcher tables fit at 1366 pixels. A table that still has more columns fades at its right edge.

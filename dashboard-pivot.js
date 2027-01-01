@@ -65,7 +65,7 @@ function createRowBuilders({ selectedBanks, showShare }, bankTotals) {
     const bankCells = (row) => selectedBanks.map(b => {
         const highlight = b === 'NUADIB64' ? 'highlight-cell' : '';
         const egpCell = `<td class="${highlight}">${formatAmount(row[b] || 0)}</td>`;
-        return b === DEFAULT_FOREIGN_BANK ? `<td style="color: var(--success);">${formatAmount(row._misrUsd || 0)}</td>${egpCell}` : egpCell;
+        return b === DEFAULT_FOREIGN_BANK ? `<td style="color: var(--misr);">${formatAmount(row._misrUsd || 0)}</td>${egpCell}` : egpCell;
     }).join('');
 
     const shareCell = (amount) => {
@@ -237,7 +237,7 @@ export function buildPivotHead({ groupBy, selectedBanks, showShare, totalColSpan
                     <tr>
                         <th class="pivot-row-label">${label}</th>
                         ${selectedBanks.map(b => b === DEFAULT_FOREIGN_BANK
-                            ? `<th class="pivot-col-label" style="color: var(--success);">NuMisrUsd5 (USD)</th><th class="pivot-col-label">NuMisrUsd5 (EGP Eq.)</th>`
+                            ? `<th class="pivot-col-label" style="color: var(--misr);">NuMisrUsd5 (USD)</th><th class="pivot-col-label">NuMisrUsd5 (EGP Eq.)</th>`
                             : `<th class="pivot-col-label ${b === 'NUADIB64' ? 'highlight-col' : ''}">${b} (EGP)</th>`
                         ).join('')}
                         <th class="pivot-col-label">Grand Total (EGP)</th>

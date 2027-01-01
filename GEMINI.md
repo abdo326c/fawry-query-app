@@ -33,6 +33,7 @@ Gemini loads this file directly; Claude loads it through `CLAUDE.md`. Edit only 
 | Bulk ID assignment, import history, Fawry duplicates | `tx-bulk-history-ui.js` |
 | Fawry order and link imports | `csv-processor.js`, `handleFiles` in `app.js` |
 | Dashboard totals, morning checklist | `dashboard-pivot.js` (calculations), `dashboard.js` (loading, display), `get_dashboard_*` in `api/rpc.js` |
+| Month strip (days of the month, drag to choose dates) | `month-strip.js`, `rpcGetDashboardDays` in `api/rpc.js` |
 | Missing Imports (checklist item, "No payments, checked") | `import-gaps-ui.js`, `api/_lib/import-gaps.js` |
 | USD rates | `fx-rates.js`, `scripts/update_fx_rate.js` |
 | Banque Misr: list, fixes, Auto-Match | `foreign-ui.js`, `bm-suggestions.js` |
@@ -62,6 +63,8 @@ Gemini loads this file directly; Claude loads it through `CLAUDE.md`. Edit only 
 - Use canonical classes and CSS custom properties from `styles.css`:
   - Inputs/selects: `.input-text`, `.input-select` (never invent `form-control`).
   - Modals: inherit `.modal`, `.modal-content` (`var(--bg-elevated)`, `var(--border-strong)`, `var(--radius-xl)`), header icon badge + `<h2>`, and `<i data-lucide="x"></i>` inside `.btn-close`.
+  - Money sources: `--fawry*` (gold) is only for Fawry and `--misr*` (wine) only for Banque Misr. Anything one can press is `--primary` (green).
+  - Surfaces are flat: no gradients, glass, glows, or labels in capitals. Fonts are Alexandria (headings, big figures) and Cairo (text, tables); both cover Arabic.
   - Colors: use semantic theme tokens (`--primary`, `--primary-soft`, `--primary-border`, `--info-*`, `--warning-*`, `--danger-*`, `--success-*`) so both Dark and Light themes stay consistent. Never hardcode Tailwind blues/slates.
   - Icons: use Lucide icons or crisp inline SVGs rather than raw Unicode arrows/symbols (`×`, `↑`, `↓`).
 - Layout & overflow guards:

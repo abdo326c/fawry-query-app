@@ -82,6 +82,8 @@ class DashboardMixin {
     initDashboard() {
         this.initDashboardFilters();
 
+        this.initMonthStrip();
+
         this.initDashboardFxControls();
 
         this.initDashboardActions();
@@ -433,11 +435,12 @@ class DashboardMixin {
         document.getElementById('btn-refresh-dashboard')?.addEventListener('click', () => this.loadDashboard({ force: true }));
     }
 
-    drillDownFromDashboard({ type, groupBy, key } = {}) {
-        const dateFrom = document.getElementById('dashboard-date-from')?.value || '';
-        const dateTo = document.getElementById('dashboard-date-to')?.value || '';
+    /** Opens the screen behind a figure. `from`, `to` and `banks` replace the dashboard's own choice. */
+    drillDownFromDashboard({ type, groupBy, key, from, to, banks } = {}) {
+        const dateFrom = from || document.getElementById('dashboard-date-from')?.value || '';
+        const dateTo = to || document.getElementById('dashboard-date-to')?.value || '';
         const checkboxes = document.querySelectorAll('#dashboard-bank-filters input[type="checkbox"]:checked');
-        const selectedBanks = Array.from(checkboxes).map(cb => cb.value);
+        const selectedBanks = banks || Array.from(checkboxes).map(cb => cb.value);
 
         if (type === 'erp_export') {
             this._erpPinnedApplied = true; // what was clicked wins over the pinned view
@@ -872,13 +875,19 @@ class DashboardMixin {
         const requestId = (this._dashboardRequestId = (this._dashboardRequestId || 0) + 1);
         const isStale = () => requestId !== this._dashboardRequestId;
 
-        setText('dashboard-period-subtitle', `Period: ${view.dateFrom} to ${view.dateTo} • Subset: ${SUBSET_LABELS[view.statusFilter] || 'All Transactions'}`);
+        setText('dashboard-period-subtitle', `Period: ${view.dateFrom} to ${view.dateTo}, ${SUBSET_LABELS[view.statusFilter] || 'All Transactions'}`);
+
+        this.loadMonthStrip(view, { force });
+        // The figures on screen belong to the previous choice until the new ones are drawn.
+        const figures = document.getElementById('dashboard-stats-row');
+        figures?.classList.add('is-updating');
 
         const tbody = document.getElementById('dashboard-pivot-body');
         const tfoot = document.getElementById('dashboard-pivot-foot');
         if (!tbody || !tfoot) return;
         if (view.selectedBanks.length === 0) {
             this.renderDashboardWithoutBanks(tbody, tfoot);
+            figures?.classList.remove('is-updating');
             return;
         }
         tbody.innerHTML = `<tr><td colspan="${view.totalColSpan}" style="text-align: center;">Loading...</td></tr>`;
@@ -889,6 +898,8 @@ class DashboardMixin {
             if (isStale()) return;
             const foreign = await this.fetchForeignDashboardRows(view);
             if (isStale()) return;
+            this._stripRatesKnown = true;
+            this.renderMonthStrip();
 
             const rows = [...fawry.rows, ...foreign.rows];
             const totals = sumBankTotals(rows, view.selectedBanks);
@@ -902,6 +913,7 @@ class DashboardMixin {
             const kpis = deriveKpis(counts, totals.bankTotals.Total || 0);
             const insights = deriveInsights(fawry.summary, totals.split);
             this.renderDashboardKpis(kpis, totals.activeDayCount);
+            figures?.classList.remove('is-updating');
             this.renderDashboardTopCategories(kpis);
             this.renderDashboardInsights(insights);
 
@@ -929,6 +941,7 @@ class DashboardMixin {
             renderIcons(document.getElementById('view-dashboard'));
         } catch (err) {
             if (isStale()) return;
+            figures?.classList.remove('is-updating');
             tbody.innerHTML = `<tr><td colspan="${view.totalColSpan}" style="color: var(--danger);">Error: ${escapeHTML(err.message)}</td></tr>`;
         }
     }
@@ -955,7 +968,7 @@ class DashboardMixin {
         showMoney('dashboard-split-ib64-val', 0);
         showMoney('dashboard-split-misrusd5-val', 0, 'USD');
         setText('dashboard-split-misrusd5-egp', '(≈ EGP 0.00)');
-        setText('dashboard-bank-split-label', 'NUADCB136: 0% • NUADIB64: 0% • NuMisrUsd5: 0%');
+        ['cb136', 'ib64', 'misrusd5'].forEach(key => setText(`dashboard-split-${key}-pct`, '0%'));
         const topCat = document.getElementById('dashboard-top-categories');
         if (topCat) topCat.innerHTML = '<span style="color: var(--text-muted);">No bank selected</span>';
     }
@@ -1098,7 +1111,9 @@ class DashboardMixin {
     /** Bank badges, the split bar and its labels. All amounts are compared in EGP. */
     renderDashboardBankSplit({ dateTo }, { bankTotals, split }, fxMissingCount) {
         ['NUADCB136', 'NUADIB64', DEFAULT_FOREIGN_BANK].forEach(b => setText(`dash-bank-badge-${b}`, formatAmount(bankTotals[b] || 0)));
-        setText('dashboard-bank-split-label', `NUADCB136: ${split.cb136Pct.toFixed(1)}% • NUADIB64: ${split.ib64Pct.toFixed(1)}% • ${DEFAULT_FOREIGN_BANK}: ${split.misrPct.toFixed(1)}%`);
+        setText('dashboard-split-cb136-pct', `${split.cb136Pct.toFixed(1)}%`);
+        setText('dashboard-split-ib64-pct', `${split.ib64Pct.toFixed(1)}%`);
+        setText('dashboard-split-misrusd5-pct', `${split.misrPct.toFixed(1)}%`);
 
         const bar136 = document.getElementById('dashboard-bar-cb136');
         const bar64 = document.getElementById('dashboard-bar-ib64');

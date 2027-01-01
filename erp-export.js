@@ -878,11 +878,11 @@ class ErpExportMixin {
 
             const accountCellHtml = isValid
                 ? `<div>
-                        <span style="font-family: monospace; font-weight: 600;">${escapeHTML(paddedAccount || '-')}</span>${paddedAccount ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(paddedAccount)}" data-copy-label="Account" title="Copy Account">${inlineIcon('copy', 12)}</button>` : ''}
+                        <span style="font-family: var(--font-mono); font-weight: 600;">${escapeHTML(paddedAccount || '-')}</span>${paddedAccount ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(paddedAccount)}" data-copy-label="Account" title="Copy Account">${inlineIcon('copy', 12)}</button>` : ''}
                         ${isExempt ? `<div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 2px;">Exempt (Dip &amp; Workshop)</div>` : ''}
                    </div>`
                 : `<div>
-                        <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-family: monospace; font-weight: 700;">${escapeHTML(paddedAccount || 'Missing ID')}</span>
+                        <span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-family: var(--font-mono); font-weight: 700;">${escapeHTML(paddedAccount || 'Missing ID')}</span>
                         <div style="font-size: 0.79rem; color: var(--danger); margin-top: 2px;">${escapeHTML(row.id_status)}</div>
                    </div>`;
 
@@ -895,7 +895,7 @@ class ErpExportMixin {
             if (row.erp_batch_number) {
                 erpStatusHtml = `
                     <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
-                        <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning); font-size: 0.79rem;" title="${row.erp_voucher ? 'Voucher: ' + escapeHTML(row.erp_voucher) : 'Posted to ERP'}">
+                        <span class="badge" style="background: var(--warning-bg); color: var(--warning); font-size: 0.79rem;" title="${row.erp_voucher ? 'Voucher: ' + escapeHTML(row.erp_voucher) : 'Posted to ERP'}">
                             Batch: ${escapeHTML(row.erp_batch_number)}${row.erp_voucher ? ` (${escapeHTML(row.erp_voucher)})` : ''}
                         </span>
                         ${canManageErp ? (isPeriodClosed
@@ -906,7 +906,7 @@ class ErpExportMixin {
                     </div>`;
             } else if (!isValid) {
                 erpStatusHtml = canManageErp ? `
-                    <button type="button" class="btn btn-outline btn-sm erp-fix-row-btn" data-idx="${index}" style="padding: 0.2rem 0.55rem; font-size: 0.79rem; height: 26px; color: var(--warning); border-color: rgba(245, 158, 11, 0.4);">
+                    <button type="button" class="btn btn-outline btn-sm erp-fix-row-btn" data-idx="${index}" style="padding: 0.2rem 0.55rem; font-size: 0.79rem; height: 26px; color: var(--warning); border-color: var(--warning-border);">
                         <i data-lucide="wrench" style="width: 12px; height: 12px;"></i> Fix ID
                     </button>` : `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: var(--danger); font-size: 0.79rem;">Needs Fix</span>`;
             } else {
@@ -931,7 +931,7 @@ class ErpExportMixin {
                 <td style="white-space: nowrap;">${dateCellHtml}</td>
                 <td>${accountCellHtml}</td>
                 <td>
-                    <a href="#" class="erp-ref-inspect-link" data-idx="${index}" style="font-family: monospace; font-weight: 600; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">${escapeHTML(row.reference_number || '')}</a>${row.reference_number ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(row.reference_number)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}<span style="color: var(--text-secondary);">${escapeHTML(descriptionTail)}</span>
+                    <a href="#" class="erp-ref-inspect-link" data-idx="${index}" style="font-family: var(--font-mono); font-weight: 600; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">${escapeHTML(row.reference_number || '')}</a>${row.reference_number ? `<button type="button" class="inline-copy-btn" data-copy-text="${escapeHTML(row.reference_number)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : ''}<span style="color: var(--text-secondary);">${escapeHTML(descriptionTail)}</span>
                 </td>
                 <td style="text-align: right; font-weight: 600; white-space: nowrap;">${creditDisplay}</td>
                 <td style="white-space: nowrap;">
@@ -1028,8 +1028,8 @@ class ErpExportMixin {
                 const rowCur = String(t.currency || 'EGP').toUpperCase();
                 return `
                 <tr>
-                    <td style="font-family: monospace; font-weight: 600;">${escapeHTML(t.reference_number || '')}</td>
-                    <td style="color: var(--danger); font-weight: bold; font-family: monospace;">${escapeHTML(t.student_id || 'Missing')}</td>
+                    <td style="font-family: var(--font-mono); font-weight: 600;">${escapeHTML(t.reference_number || '')}</td>
+                    <td style="color: var(--danger); font-weight: bold; font-family: var(--font-mono);">${escapeHTML(t.student_id || 'Missing')}</td>
                     <td style="text-align: right; font-weight: 600;">${rowCur !== 'EGP' ? escapeHTML(rowCur) + ' ' : ''}${escapeHTML(formatMoney(this.erpAmount(t)))}</td>
                     <td><span class="badge" style="background: rgba(239,68,68,0.15); color: var(--danger); font-size: 0.79rem;">${escapeHTML(t.id_status)}</span></td>
                     <td style="text-align: right;">
@@ -1133,11 +1133,11 @@ class ErpExportMixin {
                     const isWeekendBatch = !sameDay && (pDay === 'Thu' || pDay === 'Fri' || pDay === 'Sat');
                     return `
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.22rem 0; border-bottom: 1px dashed rgba(148, 163, 184, 0.12);">
-                            <span style="font-family: monospace; color: var(--text-secondary);">
+                            <span style="font-family: var(--font-mono); color: var(--text-secondary);">
                                 ${sameDay ? 'NuMisrUsd5:' : 'Paid:'} <strong>${escapeHTML(pDate)}</strong> ${pDay ? `<span style="color: ${isWeekendBatch ? 'var(--warning)' : 'var(--text-muted)'};">(${escapeHTML(pDay)})</span>` : ''}
                             </span>
                             <span style="color: var(--text-muted);">&rarr;</span>
-                            <span style="font-family: monospace; color: ${sameDay ? 'var(--success)' : 'var(--info)'}; font-weight: 600;">
+                            <span style="font-family: var(--font-mono); color: ${sameDay ? 'var(--success)' : 'var(--info)'}; font-weight: 600;">
                                 ${sameDay ? `Same Date: ${escapeHTML(sDate)}` : `Settles: ${escapeHTML(sDate)}`} ${sDay ? `(${escapeHTML(sDay)})` : ''}
                             </span>
                             <span style="font-size: 0.79rem; color: var(--text-muted); white-space: nowrap;">${count.toLocaleString()} line${count === 1 ? '' : 's'}</span>

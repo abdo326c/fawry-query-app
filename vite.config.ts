@@ -73,7 +73,7 @@ export default defineConfig({
           if (/src[\\/]components[\\/]bm[\\/]/.test(id)) {
             return 'react-bm';
           }
-          if (/[\\/]dashboard(-pivot)?\.js$/.test(id)) {
+          if (/[\\/](dashboard(-pivot)?|month-strip)\.js$/.test(id)) {
             return 'feature-dashboard';
           }
           if (id.endsWith('/erp-export.js') || id.endsWith('\\erp-export.js')) {

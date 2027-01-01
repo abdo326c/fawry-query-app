@@ -62,6 +62,7 @@ class ImportGapsUiMixin {
         this._missingImports = data;
         this.showMissingImportsCount();
         this.renderMissingImports();
+        this.renderMonthStrip?.();
     }
 
     showMissingImportsCount() {

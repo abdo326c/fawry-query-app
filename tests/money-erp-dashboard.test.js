@@ -187,6 +187,26 @@ describe('money / ERP / dashboard fixes (server)', () => {
     expect(previousPeriodRange('2026-04-01', '2026-04-30')).toEqual({ start_date: '2026-03-02', end_date: '2026-03-31' });
   });
 
+  test('dashboard days: money, settled money and payments without an ID per day, including the last day', async () => {
+    await insertTx([
+      { reference_number: 'S1', payment_date: '2026-04-10', item_price: 100, check_column: 'a', bank: 'NUADCB136', id_status: 'Valid', is_settled: true },
+      { reference_number: 'S2', payment_date: '2026-04-10', item_price: 40, check_column: 'b', bank: 'NUADCB136', id_status: 'Missing ID', mapping: 'Tuition' },
+      { reference_number: 'S3', payment_date: '2026-04-30', item_price: 5, check_column: 'c', bank: 'NUADIB64', id_status: 'Missing ID', mapping: 'PG Diploma' },
+      { reference_number: 'S4', payment_date: '2026-05-01', item_price: 9, check_column: 'd', bank: 'NUADIB64', id_status: 'Valid' }
+    ]);
+    await db.execute("INSERT INTO foreign_transactions (reference_number, value_date, amount, id_status, erp_batch_number) VALUES ('FX-S1', '2026-04-12', 200, 'Valid', 'B1'), ('FX-S2', '2026-04-12', 50, 'Missing ID', NULL)");
+    const call = (start_date, end_date) => callApi(rpcHandler, { fn: 'get_dashboard_days', args: { start_date, end_date } }, adminToken);
+    const { body } = await call('2026-04-01', '2026-04-30');
+    await db.execute("DELETE FROM foreign_transactions WHERE reference_number LIKE 'FX-S%'");
+    expect(body.data.fawry).toEqual([
+      { day: '2026-04-10', bank: 'NUADCB136', total: 140, settled_total: 100, invalid_count: 1 },
+      { day: '2026-04-30', bank: 'NUADIB64', total: 5, settled_total: 0, invalid_count: 0 }
+    ]);
+    expect(body.data.foreign).toEqual([{ day: '2026-04-12', total_usd: 250, erp_total_usd: 200, invalid_count: 1 }]);
+    expect((await call('2026-04-01', '2026-06-30')).status).toBe(400);
+    expect((await call('2026-04-31', '2026-05-01')).status).toBe(400);
+  });
+
   test('double payments compare consecutive dates and survive a NaN window', async () => {
     const rows = [
       { payment_date: '2026-01-01', reference_number: 'A' },

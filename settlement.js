@@ -785,18 +785,18 @@ class SettlementProcessor {
             if (absVar >= SETTLEMENT_MATCH_TOLERANCE) {
                 const sign = variance > 0 ? '+' : '';
                 const varColor = r.status === 'Amount Mismatch' ? 'var(--warning)' : 'var(--danger)';
-                varianceHtml = `<strong style="color: ${varColor}; font-family: monospace;">${sign}${formatStlMoney(variance)}</strong>`;
+                varianceHtml = `<strong style="color: ${varColor}; font-family: var(--font-mono);">${sign}${formatStlMoney(variance)}</strong>`;
             }
 
             // Reference cell (clickable if present in DB) + one-click copy
             const copyBtn = r.reference ? `<button type="button" class="inline-copy-btn" data-copy-text="${esc(r.reference)}" data-copy-label="Reference" title="Copy Reference Number">${inlineIcon('copy', 12)}</button>` : '';
             const refHtml = (r.in_db
-                ? `<a href="#" class="stl-inspect-ref" data-ref="${esc(r.reference)}" style="color: var(--primary); font-family: monospace; font-weight: 600; text-decoration: none;" title="Click to inspect transaction in database">${esc(r.reference)}</a>`
-                : `<span style="font-family: monospace; font-weight: 600;">${esc(r.reference)}</span>`) + copyBtn;
+                ? `<a href="#" class="stl-inspect-ref" data-ref="${esc(r.reference)}" style="color: var(--primary); font-family: var(--font-mono); font-weight: 600; text-decoration: none;" title="Click to inspect transaction in database">${esc(r.reference)}</a>`
+                : `<span style="font-family: var(--font-mono); font-weight: 600;">${esc(r.reference)}</span>`) + copyBtn;
 
             // Settlement No + source file subtitle
             const stlNoHtml = r.settlement_no
-                ? `<div style="font-family: monospace; font-size: 0.83rem;">${esc(r.settlement_no)}</div>` +
+                ? `<div style="font-family: var(--font-mono); font-size: 0.83rem;">${esc(r.settlement_no)}</div>` +
                   (r.source_file ? `<div style="font-size: 0.79rem; color: var(--text-muted); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(r.source_file)}">${esc(r.source_file)}</div>` : '')
                 : '<span style="color: var(--text-muted);">-</span>';
 
@@ -820,8 +820,8 @@ class SettlementProcessor {
                     <td>${refHtml}</td>
                     <td><span class="status-badge ${badgeClass}" style="${badgeStyle}">${esc(r.status)}</span></td>
                     <td>${r.bank ? `<span class="badge badge-gray" style="font-size: 0.79rem;">${esc(r.bank)}</span>` : '<span style="color: var(--text-muted);">-</span>'}</td>
-                    <td style="font-family: monospace;">${formatStlMoney(r.sys_amount)}</td>
-                    <td style="font-family: monospace;">${formatStlMoney(r.stl_amount)}</td>
+                    <td style="font-family: var(--font-mono);">${formatStlMoney(r.sys_amount)}</td>
+                    <td style="font-family: var(--font-mono);">${formatStlMoney(r.stl_amount)}</td>
                     <td>${varianceHtml}</td>
                     <td>${stlNoHtml}</td>
                     <td>${dateHtml}</td>
@@ -1159,9 +1159,9 @@ class SettlementProcessor {
                         <span style="color: var(--success); font-weight: 600;">${Number(r.matched_count || 0).toLocaleString()} matched</span>
                         ${issues > 0 ? `<span class="badge invalid-id" style="margin-left: 0.4rem; font-size: 0.79rem;">${issues.toLocaleString()} issue(s)</span>` : '<span class="badge valid-id" style="margin-left: 0.4rem; font-size: 0.79rem;">0 issues</span>'}
                     </td>
-                    <td style="font-family: monospace; font-weight: 600;">EGP ${formatStlMoney(r.total_settlement_amount)}</td>
-                    <td style="font-family: monospace;">EGP ${formatStlMoney(r.total_system_amount)}</td>
-                    <td style="font-family: monospace; font-weight: 600; color: ${varColor};">${varSign}${formatStlMoney(variance)}</td>
+                    <td style="font-family: var(--font-mono); font-weight: 600;">EGP ${formatStlMoney(r.total_settlement_amount)}</td>
+                    <td style="font-family: var(--font-mono);">EGP ${formatStlMoney(r.total_system_amount)}</td>
+                    <td style="font-family: var(--font-mono); font-weight: 600; color: ${varColor};">${varSign}${formatStlMoney(variance)}</td>
                     <td style="font-size: 0.8rem; color: var(--text-muted);">${esc(r.created_by || 'System')}</td>
                     <td style="text-align: right; white-space: nowrap;">
                         <button type="button" class="btn btn-outline btn-sm" data-load-stl-run="${esc(r.id)}" style="padding: 0.2rem 0.55rem; font-size: 0.79rem;">

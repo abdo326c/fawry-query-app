@@ -764,11 +764,11 @@ test('Studio production layout, ui-chrome, all 11 views, 20 modals, toasts, them
     expect(html).not.toContain('preview.css');
     expect(html).not.toContain('preview-ui.js');
     expect(html).not.toContain('Studio Preview');
-    expect(html).toContain('styles.css?v=3.0.9');
+    expect(html).toContain('styles.css?v=3.1.0');
     expect(html).toContain('ui-chrome.js?v=1.0.0');
 
     // 2. Service Worker cache consistency: every cached asset resolves to a real file
-    expect(swSrc).toContain('styles.css?v=3.0.9');
+    expect(swSrc).toContain('styles.css?v=3.1.0');
     expect(swSrc).toContain('ui-chrome.js?v=1.0.0');
     for (const mod of ['app-utils.js', 'dashboard.js', 'auto-matcher.js', 'erp-export.js', 'admin-audit.js', 'rules.js']) {
         expect(swSrc).toContain(`./${mod}`);
@@ -779,7 +779,7 @@ test('Studio production layout, ui-chrome, all 11 views, 20 modals, toasts, them
         expect(fs.existsSync(path.join(appDir, rel)), `Missing SW asset: ${rel}`).toBe(true);
     }
 
-    // 3. Light theme warm-stone & black-text palette tokens in styles.css + CSS brace balance
+    // 3. Light theme palette tokens: warm paper, no pure white in styles.css + CSS brace balance
     expect(cssSrc).toContain('--bg-canvas: #ebe8e1;');
     expect(cssSrc).toContain('--bg-card: #f5f2eb;');
     expect(cssSrc).toContain('--text-main: #09090b;');

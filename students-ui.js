@@ -1687,7 +1687,7 @@ class StudentsUiMixin {
             <tr class="student-row" style="cursor: pointer;" data-sid="${escapeHTML(s.student_id)}">
                 <td style="white-space: nowrap;">
                     <div style="display: inline-flex; align-items: center; gap: 0.45rem;">
-                        <strong style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.92rem; color: var(--text-main);">${escapeHTML(s.student_id)}</strong>${levelBadge}
+                        <strong style="font-family: var(--font-mono); font-size: 0.92rem; color: var(--text-main);">${escapeHTML(s.student_id)}</strong>${levelBadge}
                         <button type="button" class="btn-icon copyable-student-id" data-copy-sid="${escapeHTML(s.student_id)}" title="Copy Student ID" style="padding: 2px; width: 22px; height: 22px; opacity: 0.7; border-radius: 4px;">
                             <i data-lucide="copy" style="width: 12px; height: 12px;"></i>
                         </button>
@@ -1839,7 +1839,7 @@ class StudentsUiMixin {
                         </div>
                         <div class="dossier-grid">
                             <div class="dossier-row"><span class="lbl">Student Name:</span><span class="val">${name}${arabicName ? ` — ${arabicName}` : ''}</span></div>
-                            <div class="dossier-row"><span class="lbl">Student ID:</span><span class="val" style="font-family:monospace;">${sid} ${escapeHTML(levelTag)}</span></div>
+                            <div class="dossier-row"><span class="lbl">Student ID:</span><span class="val" style="font-family: var(--font-mono);">${sid} ${escapeHTML(levelTag)}</span></div>
                             <div class="dossier-row"><span class="lbl">Faculty / Prog:</span><span class="val">${college} / ${program}</span></div>
                             <div class="dossier-row"><span class="lbl">Contact:</span><span class="val">${email} | ${phone}</span></div>
                         </div>
@@ -1953,7 +1953,7 @@ class StudentsUiMixin {
                         </div>
                     </td>
                     <td style="text-align: center; font-weight: 600;">${summary[k].count}</td>
-                    <td style="text-align: right; font-weight: 600; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">
+                    <td style="text-align: right; font-weight: 600; font-family: var(--font-mono); white-space: nowrap;">
                         ${formatMoney(summary[k].amount)}
                         <div style="font-size: 0.79rem; color: var(--text-muted); font-weight: 400;">${pct}%</div>
                     </td>
@@ -1965,7 +1965,7 @@ class StudentsUiMixin {
                 <tr style="background-color: var(--bg-secondary);">
                     <td><strong>Grand Total</strong></td>
                     <td style="text-align: center;"><strong>${txs.length}</strong></td>
-                    <td style="text-align: right; font-size: 1rem; font-weight: 800; color: var(--success); font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">${formatMoney(total)} EGP</td>
+                    <td style="text-align: right; font-size: 1rem; font-weight: 800; color: var(--success); font-family: var(--font-mono); white-space: nowrap;">${formatMoney(total)} EGP</td>
                 </tr>
             `;
     }
@@ -1977,10 +1977,10 @@ class StudentsUiMixin {
             const refNum = t.reference_number || '-';
             return `
                 <tr>
-                    <td style="white-space: nowrap; font-family: monospace; font-size: 0.83rem;">${escapeHTML(toDateOnly(t.payment_date) || '-')}</td>
+                    <td style="white-space: nowrap; font-family: var(--font-mono); font-size: 0.83rem;">${escapeHTML(toDateOnly(t.payment_date) || '-')}</td>
                     <td style="white-space: nowrap;">
                         <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
-                            <a href="#" class="student-ledger-ref-link" data-idx="${idx}" style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 700; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">
+                            <a href="#" class="student-ledger-ref-link" data-idx="${idx}" style="font-family: var(--font-mono); font-weight: 700; color: var(--primary); text-decoration: none;" title="Click to inspect transaction details">
                                 ${escapeHTML(refNum)}
                             </a>
                             ${t.reference_number ? `
@@ -1994,7 +1994,7 @@ class StudentsUiMixin {
                     <td><span class="badge" style="background: rgba(56, 189, 248, 0.12); color: var(--primary); font-size: 0.79rem;">${escapeHTML(t.mapping || 'Unmapped')}</span></td>
                     <td style="font-size: 0.82rem; color: var(--text-secondary);">${escapeHTML(t.second_mapping || '-')}</td>
                     <td style="font-size: 0.82rem;">${escapeHTML(bankName)}</td>
-                    <td style="text-align: right; font-weight: 700; font-family: 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap;">${isSameDaySettlementBank(t) ? `USD ${formatMoney(t.raw_usd ?? t.amount ?? 0)} <span style="font-size: 0.79rem; color: ${t.fx_missing ? 'var(--danger)' : 'var(--text-muted)'};">${t.fx_missing ? '(no FX rate synced — not in EGP total)' : `(≈ EGP ${formatMoney(t.item_price || 0)})`}</span>` : formatMoney(t.item_price || 0)}</td>
+                    <td style="text-align: right; font-weight: 700; font-family: var(--font-mono); white-space: nowrap;">${isSameDaySettlementBank(t) ? `USD ${formatMoney(t.raw_usd ?? t.amount ?? 0)} <span style="font-size: 0.79rem; color: ${t.fx_missing ? 'var(--danger)' : 'var(--text-muted)'};">${t.fx_missing ? '(no FX rate synced — not in EGP total)' : `(≈ EGP ${formatMoney(t.item_price || 0)})`}</span>` : formatMoney(t.item_price || 0)}</td>
                 </tr>
             `;
         }).join('');
@@ -2088,7 +2088,7 @@ class StudentsUiMixin {
                                         </span>
                                     </button>
                                     ${paddedErpSid && paddedErpSid !== String(sid).trim() ? `
-                                        <button type="button" class="student-copy-chip" data-profile-copy="${escapeHTML(paddedErpSid)}" data-profile-copy-label="9-Digit ERP Account" title="Copy 9-digit zero-padded ERP Account number" style="padding: 0.35rem 0.65rem; font-family: monospace;">
+                                        <button type="button" class="student-copy-chip" data-profile-copy="${escapeHTML(paddedErpSid)}" data-profile-copy-label="9-Digit ERP Account" title="Copy 9-digit zero-padded ERP Account number" style="padding: 0.35rem 0.65rem; font-family: var(--font-mono);">
                                             <span style="color: var(--text-muted); font-family: var(--font-family); font-size: 0.79rem;">ERP 9-Digit:</span>
                                             <strong>${escapeHTML(paddedErpSid)}</strong>
                                             <i data-lucide="copy" style="width: 12px; height: 12px; opacity: 0.75;"></i>
@@ -2104,13 +2104,13 @@ class StudentsUiMixin {
                         <!-- Right Financial KPI Strip -->
                         <div class="student-kpi-strip">
                             <div class="student-kpi-box" style="border-color: rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.06);">
-                                <div style="font-size: 0.79rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 700;">Total Paid</div>
-                                <div style="font-size: 1.4rem; font-weight: 800; color: var(--success); font-family: 'JetBrains Mono', ui-monospace, monospace; margin-top: 0.15rem;">${formatMoney(totalPaid)} <span style="font-size: 0.82rem; font-weight: 600;">EGP</span></div>
+                                <div style="font-size: 0.79rem; color: var(--text-muted); font-weight: 700;">Total Paid</div>
+                                <div style="font-size: 1.4rem; font-weight: 800; color: var(--success); font-family: var(--font-mono); margin-top: 0.15rem;">${formatMoney(totalPaid)} <span style="font-size: 0.82rem; font-weight: 600;">EGP</span></div>
                                 <div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 0.15rem;">${txs.length} transaction(s)</div>
                             </div>
                             <div class="student-kpi-box">
-                                <div style="font-size: 0.79rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 700;">Latest Payment</div>
-                                <div style="font-size: 0.98rem; font-weight: 700; color: var(--text-main); margin-top: 0.22rem; font-family: monospace;">${escapeHTML(latestDate)}</div>
+                                <div style="font-size: 0.79rem; color: var(--text-muted); font-weight: 700;">Latest Payment</div>
+                                <div style="font-size: 0.98rem; font-weight: 700; color: var(--text-main); margin-top: 0.22rem; font-family: var(--font-mono);">${escapeHTML(latestDate)}</div>
                                 <div style="font-size: 0.79rem; color: var(--text-muted); margin-top: 0.18rem;">${txs.length > 0 ? `EGP ${formatMoney(txs[0].item_price || 0)}` : 'No activity'}</div>
                             </div>
                         </div>

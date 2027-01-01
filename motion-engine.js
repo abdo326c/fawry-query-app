@@ -34,7 +34,6 @@ export const SPRING_PRESETS = Object.freeze({
     toast: { type: 'spring', visualDuration: 0.3, bounce: 0.12 }
 });
 
-const SPOTLIGHT_SELECTOR = '.hero-treasury-card, .stat-card, .checklist-pill, .ledger-telemetry-strip, .auth-shell, .search-box, .notif-panel, .admin-kpi-card';
 const RING_RADIUS = 14;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const CHECK_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check copy-morph-check" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
@@ -259,12 +258,12 @@ function clearInlineAnimProps(elements) {
 }
 
 /**
- * Staggers visible KPI / hero / checklist cards smoothly on view switch.
+ * Staggers the admin cards on view switch. The dashboard has its own entrance: the month strip.
  */
 export function animateViewEntrance(viewEl) {
     if (!viewEl || typeof viewEl.querySelectorAll !== 'function' || prefersReducedMotion()) return;
     const targets = Array.from(
-        viewEl.querySelectorAll('.checklist-pill:not(.hidden), .hero-treasury-card, .stat-card, .admin-kpi-card')
+        viewEl.querySelectorAll('.admin-kpi-card')
     )
         .filter((el) => !el.classList.contains('hidden'))
         .slice(0, 10);
@@ -372,84 +371,6 @@ export function runThemeViewTransition(applyThemeFn, triggerEl = null) {
     } catch (_e) {
         applyThemeFn();
     }
-}
-
-/**
- * Delegated cursor-tracking radial spotlight sheen for hero, KPI, auth, search & notification surfaces.
- */
-export function initSpotlightSurfaces() {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    if (window.__spdbSpotlightBound) return;
-    if (prefersReducedMotion()) return;
-    if (typeof window.matchMedia === 'function') {
-        try {
-            if (window.matchMedia('(hover: none)').matches) return;
-        } catch (_e) { /* ignore */ }
-    }
-
-    window.__spdbSpotlightBound = true;
-    let activeCard = null;
-    let rafId = null;
-    let pendingEvent = null;
-
-    const clearCard = (card) => {
-        if (!card) return;
-        card.style.setProperty('--spot-opacity', '0');
-    };
-
-    const flush = () => {
-        rafId = null;
-        const ev = pendingEvent;
-        pendingEvent = null;
-        if (!ev) return;
-
-        const target = ev.target && typeof ev.target.closest === 'function'
-            ? ev.target.closest(SPOTLIGHT_SELECTOR)
-            : null;
-
-        if (!target) {
-            if (activeCard) {
-                clearCard(activeCard);
-                activeCard = null;
-            }
-            return;
-        }
-
-        if (activeCard && activeCard !== target) {
-            clearCard(activeCard);
-        }
-        activeCard = target;
-
-        const rect = target.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        const x = Math.round(ev.clientX - rect.left);
-        const y = Math.round(ev.clientY - rect.top);
-        target.style.setProperty('--spot-x', `${x}px`);
-        target.style.setProperty('--spot-y', `${y}px`);
-        target.style.setProperty('--spot-opacity', '1');
-    };
-
-    document.addEventListener('pointermove', (e) => {
-        if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
-        if (prefersReducedMotion()) {
-            if (activeCard) {
-                clearCard(activeCard);
-                activeCard = null;
-            }
-            return;
-        }
-        pendingEvent = e;
-        if (!rafId) {
-            rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(flush) : (flush(), null);
-        }
-    }, { passive: true });
-
-    document.addEventListener('pointerleave', () => {
-        if (activeCard) {
-            clearCard(activeCard);
-            activeCard = null;
-        }
-    });
 }
 
 /**
@@ -818,10 +739,9 @@ export function createSortableColumnList(
 }
 
 /**
- * Bootstraps global spotlight sheen & sidebar active nav spring glide once.
+ * Bootstraps sidebar active nav spring glide once.
  */
 export function initMotionEngine() {
-    initSpotlightSurfaces();
     initSidebarNavGlide();
     if (typeof window !== 'undefined') {
         window.__spdbMotion = {

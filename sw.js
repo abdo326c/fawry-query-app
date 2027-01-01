@@ -1,8 +1,8 @@
-const CACHE_NAME = 'fawry-app-cache-v90';
+const CACHE_NAME = 'fawry-app-cache-v91';
 const urlsToCache = [
   './',
   './index.html',
-  './styles.css?v=3.0.9',
+  './styles.css?v=3.1.0',
   './vendor/lucide.min.js',
   './vendor/tom-select.complete.min.js',
   './vendor/tom-select.css',
@@ -17,6 +17,7 @@ const urlsToCache = [
   './dashboard-pivot.js',
   './notifications-ui.js',
   './import-gaps-ui.js',
+  './month-strip.js',
   './auto-matcher.js',
   './automatcher.worker.js',
   './erp-export.js',

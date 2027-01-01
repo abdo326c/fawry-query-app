@@ -494,7 +494,7 @@ class AdminAuditMixin {
                     pctBadge.style.background = 'rgba(239, 68, 68, 0.16)';
                     pctBadge.style.color = 'var(--danger)';
                 } else if (pct >= 65) {
-                    pctBadge.style.background = 'rgba(245, 158, 11, 0.16)';
+                    pctBadge.style.background = 'var(--warning-bg)';
                     pctBadge.style.color = 'var(--warning)';
                 } else {
                     pctBadge.style.background = 'rgba(16, 185, 129, 0.16)';
@@ -868,17 +868,17 @@ class AdminAuditMixin {
             const closed = r.is_closed !== false;
             const badge = closed
                 ? '<span class="badge" style="background: rgba(239, 68, 68, 0.14); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.3);">Locked</span>'
-                : '<span class="badge" style="background: rgba(245, 158, 11, 0.14); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.3);">Reopened</span>';
+                : '<span class="badge" style="background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-border);">Reopened</span>';
             const actor = closed ? (r.closed_by || 'Admin') : (r.reopened_by || r.closed_by || 'Admin');
             const ts = closed ? r.closed_at : (r.reopened_at || r.updated_at || r.closed_at);
             const tsStr = formatDateTime(ts, '—');
             const btnHtml = closed
-                ? `<button type="button" class="btn btn-outline btn-sm btn-toggle-period-lock" data-action="unlock" data-month="${escapeHTML(month)}" style="padding: 0.25rem 0.6rem; font-size: 0.79rem; color: var(--warning); border-color: rgba(245, 158, 11, 0.4);">Audited Unlock</button>`
+                ? `<button type="button" class="btn btn-outline btn-sm btn-toggle-period-lock" data-action="unlock" data-month="${escapeHTML(month)}" style="padding: 0.25rem 0.6rem; font-size: 0.79rem; color: var(--warning); border-color: var(--warning-border);">Audited Unlock</button>`
                 : `<button type="button" class="btn btn-outline btn-sm btn-toggle-period-lock" data-action="lock" data-month="${escapeHTML(month)}" style="padding: 0.25rem 0.6rem; font-size: 0.79rem;">Re-Lock</button>`;
 
             return `
                 <tr>
-                    <td><strong>${escapeHTML(formatPeriodMonthLabel(month))}</strong> <span class="text-muted" style="font-family: monospace; font-size: 0.79rem;">(${escapeHTML(month)})</span></td>
+                    <td><strong>${escapeHTML(formatPeriodMonthLabel(month))}</strong> <span class="text-muted" style="font-family: var(--font-mono); font-size: 0.79rem;">(${escapeHTML(month)})</span></td>
                     <td>${badge}</td>
                     <td style="font-size: 0.79rem;"><div>${escapeHTML(actor)}</div><div class="text-muted">${escapeHTML(tsStr)}</div></td>
                     <td style="font-size: 0.8rem;">${escapeHTML(r.notes || '—')}</td>
@@ -1328,9 +1328,9 @@ class AdminAuditMixin {
 
             let actionCell = '<span style="color: var(--text-muted); font-size: 0.79rem;">-</span>';
             if (isReverted) {
-                actionCell = `<span class="badge" style="background: rgba(245, 158, 11, 0.14); color: var(--warning); font-size: 0.79rem;">Reverted</span>`;
+                actionCell = `<span class="badge" style="background: var(--warning-bg); color: var(--warning); font-size: 0.79rem;">Reverted</span>`;
             } else if (canRevert) {
-                actionCell = `<button type="button" class="btn btn-outline btn-sm" data-revert-audit-id="${escapeHTML(log.id)}" style="padding: 0.18rem 0.55rem; font-size: 0.79rem; color: var(--warning); border-color: rgba(245, 158, 11, 0.35);" title="Undo this change and restore previous state">
+                actionCell = `<button type="button" class="btn btn-outline btn-sm" data-revert-audit-id="${escapeHTML(log.id)}" style="padding: 0.18rem 0.55rem; font-size: 0.79rem; color: var(--warning); border-color: var(--warning-border);" title="Undo this change and restore previous state">
                     <i data-lucide="undo-2" style="width: 12px; height: 12px;"></i> Undo
                 </button>`;
             }
@@ -1340,8 +1340,8 @@ class AdminAuditMixin {
                     <td style="white-space: nowrap; font-size: 0.8rem; color: var(--text-muted);">${escapeHTML(ts)}</td>
                     <td style="font-size: 0.84rem;"><strong>${escapeHTML(log.user_email || 'System')}</strong></td>
                     <td><span class="badge" style="background: rgba(56, 189, 248, 0.12); color: var(--primary); font-size: 0.79rem;">${escapeHTML(log.action || '-')}</span></td>
-                    <td style="font-family: monospace; font-size: 0.8rem; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHTML(log.affected_references || '')}">${escapeHTML(log.affected_references || '-')}</td>
-                    <td style="font-family: monospace; font-size: 0.79rem; color: var(--text-secondary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHTML(detailsStr)}">${escapeHTML(detailsStr)}</td>
+                    <td style="font-family: var(--font-mono); font-size: 0.8rem; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHTML(log.affected_references || '')}">${escapeHTML(log.affected_references || '-')}</td>
+                    <td style="font-family: var(--font-mono); font-size: 0.79rem; color: var(--text-secondary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHTML(detailsStr)}">${escapeHTML(detailsStr)}</td>
                     <td style="text-align: right; white-space: nowrap;">${actionCell}</td>
                 </tr>
             `;
@@ -1569,7 +1569,7 @@ class AdminAuditMixin {
             const totalPaid = getClusterTotal(c, txCount);
             const daysApart = getDaysApart(c);
             const refsHtml = refs.map(ref =>
-                `<a href="#" class="dp-ref-link badge" data-ref="${escapeHTML(ref)}" style="background: rgba(56, 189, 248, 0.12); color: var(--primary); font-family: monospace; text-decoration: none; margin: 2px;">${escapeHTML(ref)}</a>`
+                `<a href="#" class="dp-ref-link badge" data-ref="${escapeHTML(ref)}" style="background: rgba(56, 189, 248, 0.12); color: var(--primary); font-family: var(--font-mono); text-decoration: none; margin: 2px;">${escapeHTML(ref)}</a>`
             ).join(' ');
             const dateSpan = c.first_date === c.last_date
                 ? `${escapeHTML(c.first_date)} <span class="badge" style="background: rgba(239,68,68,0.15); color: var(--danger); font-size: 0.79rem;">Same Day</span>`
@@ -1578,16 +1578,16 @@ class AdminAuditMixin {
             return `
                 <tr>
                     <td>
-                        <a href="#" class="dp-student-link" data-sid="${escapeHTML(c.student_id)}" style="font-family: monospace; font-weight: 700; color: var(--primary); text-decoration: none;">${escapeHTML(c.student_id)}</a>${this.renderStudentLevelBadge(this.getStudentLevelBySid(c.student_id))}
+                        <a href="#" class="dp-student-link" data-sid="${escapeHTML(c.student_id)}" style="font-family: var(--font-mono); font-weight: 700; color: var(--primary); text-decoration: none;">${escapeHTML(c.student_id)}</a>${this.renderStudentLevelBadge(this.getStudentLevelBySid(c.student_id))}
                         <div style="font-size: 0.79rem; color: var(--text-muted);">${escapeHTML(c.student_name || 'N/A')}</div>
                     </td>
                     <td>
                         <div style="font-weight: 500;">${escapeHTML(c.item_name || '-')}</div>
                         <span class="badge" style="font-size: 0.79rem; background: rgba(16,185,129,0.12); color: var(--success);">${escapeHTML(c.mapping || 'Tuition')}</span>
                     </td>
-                    <td style="text-align: right; font-family: monospace;">EGP ${formatMoney(c.item_price)}</td>
+                    <td style="text-align: right; font-family: var(--font-mono);">EGP ${formatMoney(c.item_price)}</td>
                     <td style="text-align: center;"><span class="badge" style="background: rgba(245,158,11,0.16); color: var(--warning); font-weight: 700;">${txCount}x</span></td>
-                    <td style="text-align: right; font-family: monospace; font-weight: 700; color: var(--warning);">EGP ${formatMoney(totalPaid)}</td>
+                    <td style="text-align: right; font-family: var(--font-mono); font-weight: 700; color: var(--warning);">EGP ${formatMoney(totalPaid)}</td>
                     <td style="white-space: nowrap; font-size: 0.82rem;">${dateSpan}</td>
                     <td style="max-width: 260px;">${refsHtml}</td>
                 </tr>
@@ -1998,10 +1998,10 @@ class AdminAuditMixin {
         }
         if (heroBanner) {
             heroBanner.style.background = hasIssues
-                ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.14), var(--primary-soft))'
-                : 'linear-gradient(135deg, rgba(16, 185, 129, 0.12), var(--primary-soft))';
+                ? 'var(--warning-bg)'
+                : 'var(--success-bg)';
             heroBanner.style.borderColor = hasIssues
-                ? 'rgba(245, 158, 11, 0.38)'
+                ? 'var(--warning-border)'
                 : 'rgba(16, 185, 129, 0.3)';
         }
 
