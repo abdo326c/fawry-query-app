@@ -610,6 +610,7 @@ class AdminAuditMixin {
                     const fTo = document.getElementById('filter-date-to');
                     if (fFrom && from) fFrom.value = from;
                     if (fTo && to) fTo.value = to;
+                    this._txPinnedApplied = true;
                     this.txQuickFilter = 'unmapped';
                     document.querySelectorAll('[data-tx-quick-filter]').forEach(b => {
                         const active = b.getAttribute('data-tx-quick-filter') === 'unmapped';
@@ -625,6 +626,7 @@ class AdminAuditMixin {
                     const eTo = document.getElementById('erp-filter-date-to');
                     if (eFrom && from) eFrom.value = from;
                     if (eTo && to) eTo.value = to;
+                    this._erpPinnedApplied = true;
                     this.erpStatusFilter = 'unposted';
                     document.querySelectorAll('[data-erp-filter]').forEach(b => {
                         b.classList.toggle('active', b.getAttribute('data-erp-filter') === 'unposted');
@@ -970,7 +972,8 @@ class AdminAuditMixin {
                     statusEl.innerHTML = `<span style="color: var(--success); font-weight: 600;">✓ Archived ${archivedCount.toLocaleString()} transaction(s)</span> before <code>${escapeHTML(cutoff)}</code> (<strong>EGP ${formatMoney(archivedAmt)}</strong>) into <code>transactions_archive</code>.`;
                 }
                 this._lastArchivePreview = null;
-                this.invalidateTabs('dashboard', 'transactions', 'users');
+                this.markTransactionsChanged();
+                this.invalidateTabs('users');
                 await this.loadUsersAndRoles({ skipSync: true });
             } catch (err) {
                 Toast.show('Cold-storage archive failed: ' + err.message, 'error');

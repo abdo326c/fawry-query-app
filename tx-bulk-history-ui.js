@@ -399,7 +399,7 @@ const txBulkHistoryUiMethods = {
                         if (error) throw error;
                         deleted += Array.isArray(data) ? data.length : 0;
                     }
-                    this.invalidateDistinctCache();
+                    this.markTransactionsChanged();
                     const skipped = ids.length - deleted;
                     Toast.show(skipped > 0
                         ? `Deleted ${deleted} duplicate transaction(s); ${skipped} kept because they are settled, recorded in ERP or already gone.`
@@ -409,7 +409,7 @@ const txBulkHistoryUiMethods = {
                     if (this.loadTransactions) this.loadTransactions();
                 } catch (err) {
                     Toast.show(`Error deleting: ${err.message}${deleted > 0 ? ` (${deleted} duplicate(s) were already deleted before the error)` : ''}`, 'error');
-                    if (deleted > 0) this.invalidateDistinctCache();
+                    if (deleted > 0) this.markTransactionsChanged();
                 } finally {
                     btn.innerHTML = originalText;
                     btn.disabled = false;
@@ -462,13 +462,13 @@ const txBulkHistoryUiMethods = {
                         .eq('id', batchId);
                     if (batchError) throw batchError;
 
-                    this.invalidateDistinctCache();
+                    this.markTransactionsChanged();
                     const deletedCount = deletedRows ? deletedRows.length : 0;
                     Toast.show(keptCount > 0
                         ? `Reverted ${fileName}: deleted ${deletedCount}, kept ${keptCount} settled/ERP-recorded transaction(s).`
                         : `Successfully reverted ${fileName} (${deletedCount} transactions deleted)`, keptCount > 0 ? 'warning' : 'success');
                     this.loadHistory();
-                    this.loadDashboard();
+                    this.loadDashboard({ force: true });
                     this.loadTransactions();
                 } catch (err) {
                     Toast.show('Error reverting batch: ' + err.message, 'error');

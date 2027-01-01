@@ -1045,6 +1045,7 @@ class SettlementProcessor {
             for (let i = 0; i < tasks.length; i += concurrency) {
                 await Promise.all(tasks.slice(i, i + concurrency).map(fn => fn()));
             }
+            window.app?.markTransactionsChanged?.();
 
             // Record audit trail if App instance is available
             if (window.app && typeof window.app.logAudit === 'function') {
@@ -1070,6 +1071,7 @@ class SettlementProcessor {
             this.renderResults();
 
         } catch (err) {
+            window.app?.markTransactionsChanged?.(); // some chunks may already be saved
             Toast.show('Error updating database: ' + err.message + ' – some references may already be marked. Re-run the reconciliation to see the current state.', 'error');
         } finally {
             this.updateSummaryAndActions();

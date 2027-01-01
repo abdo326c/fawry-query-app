@@ -1133,7 +1133,8 @@ class ForeignUiMixin {
         }
     }
 
-    async openForeignFixModal(row) {
+    async openForeignFixModal(row, { keepVisited = false } = {}) {
+        if (!keepVisited) this._foreignFixVisited = new Set(); // a new "Save & Next" run starts here
         await this.ensureStudentsLoadedForForeign();
         const modal = document.getElementById('modal-foreign-fix');
         if (!modal) return;
@@ -1198,13 +1199,34 @@ class ForeignUiMixin {
             return;
         }
 
-        // Sync with Manual Fixes (manual_fixes table first, respecting DB period-lock triggers)
-        const fixRecord = newId ? {
+        // The saved fix is the only place a BM deposit's mapping and custom description are kept, so
+        // read it first and change nothing but the student ID.
+        const txRef = String(matchingRows[0]?.transaction_ref || '').trim();
+        const fixFor = (list, key) => (key ? (list || []).find(f =>
+            String(f?.reference_number || '').trim().toLowerCase() === key.toLowerCase()) : null);
+        let storedFixes = this.allFixesData || [];
+        try {
+            const { data, error: readErr } = await supabase.from('manual_fixes')
+                .select('reference_number, correct_id, item_name, mapping, second_mapping')
+                .in('reference_number', [...new Set([String(ref).trim(), txRef].filter(Boolean))]);
+            if (readErr) {
+                Toast.show(`Ref ${ref} not saved: could not read its saved fix (${readErr.message})`, 'error');
+                return;
+            }
+            if (Array.isArray(data)) storedFixes = data;
+        } catch (_err) {
+            // offline / local mode: use the fixes already loaded
+        }
+        const storedFix = fixFor(storedFixes, String(ref).trim()) || fixFor(storedFixes, txRef);
+
+        // Sync with Manual Fixes (manual_fixes table first, respecting DB period-lock triggers).
+        // Clearing the ID must also clear it in the saved fix, or the next load puts it back.
+        const fixRecord = (newId || storedFix?.correct_id) ? {
             reference_number: ref,
-            correct_id: newId,
-            item_name: null,
-            mapping: DEFAULT_FOREIGN_MAPPING,
-            second_mapping: null
+            correct_id: newId || null,
+            item_name: storedFix?.item_name || null,
+            mapping: storedFix?.mapping || DEFAULT_FOREIGN_MAPPING,
+            second_mapping: storedFix?.second_mapping || null
         } : null;
 
         if (fixRecord) {
@@ -1259,7 +1281,7 @@ class ForeignUiMixin {
 
         this.persistForeignTransactionsLocal();
 
-        this.erpBaseKey = null;
+        this.invalidateTabs('dashboard', 'erp-export');
         this.applyForeignFilters();
         if (document.getElementById('view-erp-export')?.classList.contains('active')) {
             await this.loadErpExport({ refresh: true });
@@ -1268,18 +1290,28 @@ class ForeignUiMixin {
 
         if (advanceToNext) {
             const historyIndex = this.getHistoryNameIndex();
-            const nextIssue = (this.foreignTransactions || []).find(r => {
-                if (!r || r.reference_number === ref) return false;
+            // Walk forward from this deposit and wrap around once; deposits already handled in this
+            // run are not offered again even if they still count as an issue.
+            if (!this._foreignFixVisited) this._foreignFixVisited = new Set();
+            this._foreignFixVisited.add(ref);
+            const all = this.foreignTransactions || [];
+            const at = all.findIndex(r => r?.reference_number === ref);
+            const isOpenIssue = (r) => {
                 if (this.isDateInClosedPeriod(r.value_date || r.transaction_date)) return false;
                 const isInvalid = !isNonInvalidTransaction(r) && getEffectiveIdStatus(r) !== 'Valid';
                 const hasConflict = this.getForeignRowConflictInfo(r, historyIndex).hasConflict;
                 return isInvalid || hasConflict;
-            });
+            };
+            const nextIssue = [...all.slice(at + 1), ...all.slice(0, Math.max(at, 0))]
+                .find(r => r && !this._foreignFixVisited.has(r.reference_number) && isOpenIssue(r));
             if (nextIssue) {
-                await this.openForeignFixModal(nextIssue);
+                await this.openForeignFixModal(nextIssue, { keepVisited: true });
                 return;
             }
-            Toast.show('All open BM deposit issues are cleared!', 'info');
+            const stillOpen = all.filter(r => r && isOpenIssue(r)).length;
+            Toast.show(stillOpen > 0
+                ? `You have been through every open BM deposit. ${stillOpen} still need attention.`
+                : 'All open BM deposit issues are cleared!', 'info');
         }
         document.getElementById('modal-foreign-fix')?.classList.add('hidden');
     }
@@ -1543,25 +1575,51 @@ class ForeignUiMixin {
                         progressToast.update(`Matching ${totalCount.toLocaleString()} foreign deposit(s)...`);
                         await new Promise(resolve => setTimeout(resolve, 0));
 
-                        const beforeValid = this.foreignTransactions.filter(r => r.id_status === 'Valid').length;
-                        const matchedRows = matchForeignDepositsToStudents(this.foreignTransactions, students || [], this.allFixesData || []);
-                        const historyGuard = applyHistoryConsistencyGuard(matchedRows, this.foreignTransactions);
-                        this.foreignTransactions = historyGuard.rows
-                            .map((r, i) => this.normalizeForeignTransactionRow(r, i));
+                        const original = this.foreignTransactions;
+                        const beforeValid = original.filter(r => r.id_status === 'Valid').length;
+                        // Deposits in closed months cannot be changed, and one of them would make the
+                        // whole save be refused: leave them out of the run.
+                        const isClosed = r => this.isDateInClosedPeriod(r.value_date || r.transaction_date);
+                        const openRows = original.filter(r => !isClosed(r));
+                        const matchedRows = matchForeignDepositsToStudents(openRows, students || [], this.allFixesData || []);
+                        const historyGuard = applyHistoryConsistencyGuard(matchedRows, original);
+                        let heldBackCount = 0;
+                        const nextByRow = new Map(openRows.map((row, i) => {
+                            const guarded = historyGuard.rows[i];
+                            const held = matchedRows[i].id_status === 'Valid' && guarded.id_status !== 'Valid';
+                            // The guard is for new guesses: it never takes away an ID saved earlier.
+                            if (held && row.id_status === 'Valid') return [row, matchedRows[i]];
+                            if (held) heldBackCount++;
+                            return [row, guarded];
+                        }));
+                        this.foreignTransactions = original
+                            .map((r, i) => this.normalizeForeignTransactionRow(nextByRow.get(r) || r, i));
                         const afterValid = this.foreignTransactions.filter(r => r.id_status === 'Valid').length;
                         this.persistForeignTransactionsLocal();
 
                         progressToast.update('Syncing matched deposits to database...');
-                        await this.syncForeignTransactionsToSupabase({ silent: true });
+                        const toSave = this.foreignTransactions.filter(r => !isClosed(r));
+                        const saved = toSave.length > 0
+                            ? await this.syncForeignTransactionsToSupabase({ silent: true, rows: toSave })
+                            : null;
+                        if (saved?.error) {
+                            // Do not leave matches on screen that are not in the database.
+                            this.foreignTransactions = original;
+                            this.persistForeignTransactionsLocal();
+                            await this.loadForeignTransactions();
+                            throw new Error(`the matches were not saved. ${saved.error.message || saved.error}`);
+                        }
+                        this.invalidateTabs('dashboard', 'erp-export');
                         this.applyForeignFilters();
 
                         progressToast.dismiss();
-                        const heldNote = historyGuard.summary.heldBackCount > 0
-                            ? ` (${historyGuard.summary.heldBackCount} auto-match(es) held back due to history conflict)`
-                            : '';
+                        const closedCount = original.length - openRows.length;
+                        const heldNote = (heldBackCount > 0
+                            ? ` (${heldBackCount} auto-match(es) held back due to history conflict)`
+                            : '') + (closedCount > 0 ? ` (${closedCount} in closed months left unchanged)` : '');
                         Toast.show(
                             `Auto-Match complete: ${afterValid - beforeValid} additional deposit(s) matched (${afterValid}/${this.foreignTransactions.length} Valid)${heldNote}`,
-                            historyGuard.summary.heldBackCount > 0 ? 'warning' : 'success'
+                            heldBackCount > 0 ? 'warning' : 'success'
                         );
                     } catch (err) {
                         progressToast.dismiss();
@@ -1575,9 +1633,9 @@ class ForeignUiMixin {
     }
 
     async exportForeignTransactionsExcel(templateOverride = null) {
-        const rows = this.filteredForeignTransactions?.length ? this.filteredForeignTransactions : this.foreignTransactions;
+        const rows = this.filteredForeignTransactions || this.foreignTransactions;
         if (!rows || rows.length === 0) {
-            Toast.show('No BM transactions to export', 'warning');
+            Toast.show(this.foreignTransactions?.length ? 'No BM transactions match the current filters' : 'No BM transactions to export', 'warning');
             return;
         }
         const tpl = templateOverride || this.getActiveExportTemplate?.('foreign_transactions') || {
@@ -1637,9 +1695,9 @@ class ForeignUiMixin {
     }
 
     async copyForeignTransactionsForEmail() {
-        const rows = this.filteredForeignTransactions?.length ? this.filteredForeignTransactions : this.foreignTransactions;
+        const rows = this.filteredForeignTransactions || this.foreignTransactions;
         if (!rows || rows.length === 0) {
-            Toast.show('No BM transactions to copy', 'warning');
+            Toast.show(this.foreignTransactions?.length ? 'No BM transactions match the current filters' : 'No BM transactions to copy', 'warning');
             return;
         }
         const tsv = [

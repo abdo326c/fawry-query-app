@@ -176,15 +176,17 @@ export function applyBusinessRules(base, { link, fix, lookupMapping }) {
 
         const found = new Set();
         let m;
-        const dipRe = /(?:^|[^A-Za-z0-9])(DIP[\s\-]*\d{14})(?:$|[^A-Za-z0-9])/gi;
+        // Lookarounds, not consumed separators: two IDs one character apart must both be seen, so the
+        // value counts as ambiguous instead of silently taking the first one.
+        const dipRe = /(?<![A-Za-z0-9])(DIP[\s\-]*\d{14})(?![A-Za-z0-9])/gi;
         while ((m = dipRe.exec(text)) !== null) {
             const cand = m[1].replace(/[\s\-]+/g, '').toUpperCase();
             if (validateID(cand) === 'Valid') found.add(cand);
         }
-        const nuRe = /(?:^|\D)(0*2\d{8})(?:\D|$)/g;
+        // Exactly 9 digits: a leading 0 makes it a phone number (Cairo landline 02xxxxxxxx), not an ID.
+        const nuRe = /(?<!\d)(2\d{8})(?!\d)/g;
         while ((m = nuRe.exec(text)) !== null) {
-            const cand = m[1].replace(/^0+(2\d{8})$/, '$1');
-            if (validateID(cand) === 'Valid') found.add(cand);
+            if (validateID(m[1]) === 'Valid') found.add(m[1]);
         }
         return found.size === 1 ? [...found][0] : null;
     };
@@ -192,7 +194,12 @@ export function applyBusinessRules(base, { link, fix, lookupMapping }) {
     const baseIsValid = validateID(compactId(studentId)) === 'Valid';
 
     if (link && link.custom_input_value) {
-        const cleanLinkId = extractCleanLinkStudentId(link.custom_input_value);
+        // A valid original ID is replaced only when the link value as a whole is an ID, never by an
+        // ID picked out of free text.
+        const wholeLinkId = compactId(String(link.custom_input_value).trim());
+        const cleanLinkId = baseIsValid
+            ? (validateID(wholeLinkId) === 'Valid' ? wholeLinkId : null)
+            : extractCleanLinkStudentId(link.custom_input_value);
         if (cleanLinkId) {
             studentId = cleanLinkId;
             sources.studentId = 'link';

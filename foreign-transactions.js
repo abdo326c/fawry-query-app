@@ -1230,7 +1230,10 @@ export function matchForeignDepositsToStudents(deposits, studentMasterList = [],
                 bank: bankVal,
                 matched_student_name: st.full_name || st.arabic_name || dep.matched_student_name || '',
                 id_status: validateID(resolvedSid),
-                match_source: fix ? 'manual' : (dep.match_source === 'manual' ? 'manual' : 'statement_id')
+                // A stored name guess stays a name guess: finding its ID in the directory proves nothing new.
+                match_source: fix?.correct_id
+                    ? 'manual'
+                    : (['manual', 'name_match'].includes(dep.match_source) ? dep.match_source : 'statement_id')
             };
         }
 
@@ -1242,7 +1245,7 @@ export function matchForeignDepositsToStudents(deposits, studentMasterList = [],
                 second_mapping: secondMappingVal,
                 bank: bankVal,
                 id_status: 'Valid',
-                match_source: fix ? 'manual' : (dep.match_source || 'statement_id')
+                match_source: fix?.correct_id ? 'manual' : (dep.match_source || 'statement_id')
             };
         }
 

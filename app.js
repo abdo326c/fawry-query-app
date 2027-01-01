@@ -38,6 +38,7 @@ import {
     setPinnedPresetId,
     buildFollowUpMessage,
     attachMultiPasteHandler,
+    numericSearchClauses,
     clearIndexedDbCache,
     setButtonProgress,
     clearButtonProgress,
@@ -226,6 +227,7 @@ class App {
     }
 
     async initAuth() {
+        let isPasswordReset = false;
         // Check if user opened a one-time email password reset link (#reset=<token>)
         try {
             const rawHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
@@ -242,7 +244,8 @@ class App {
                     this._pendingResetToken = resetToken;
                     document.getElementById('auth-overlay')?.classList.remove('hidden');
                     this.showAuthViewMode('reset');
-                    return;
+                    // Keep going: the reset form's own handlers are bound further down.
+                    isPasswordReset = true;
                 }
             }
         } catch (_resetErr) { /* ignore URL parse issues */ }
@@ -251,7 +254,7 @@ class App {
         let ssoSession = null;
         try {
             const rawHash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
-            if (rawHash.includes('sso=')) {
+            if (!isPasswordReset && rawHash.includes('sso=')) {
                 const clean = rawHash.replace(/^#/, '');
                 const qIdx = clean.indexOf('?');
                 let ticket = null;
@@ -306,9 +309,13 @@ class App {
             }
         } catch (_ssoErr) { /* fall through to normal getSession */ }
 
-        // Handle Session State
-        const session = ssoSession || (await supabase.auth.getSession())?.data?.session;
-        if (session) {
+        // Handle Session State (a reset link shows the reset form, whoever is signed in here)
+        const session = isPasswordReset
+            ? null
+            : (ssoSession || (await supabase.auth.getSession())?.data?.session);
+        if (isPasswordReset) {
+            // Nothing to restore.
+        } else if (session) {
             this.setupUser(session.user);
         } else {
             // No session (expired, or the browser was closed without signing out): don't leave
@@ -346,6 +353,7 @@ class App {
                 this._txCountCache = null;
                 this._authUsersSynced = false;
                 if (this._ar360Cache) this._ar360Cache.clear();
+                this.resetPerUserState();
                 this.clearCachedPersonalData();
             }
         });
@@ -796,6 +804,8 @@ class App {
             return;
         }
 
+        // Another user took over this page without a sign-out event in between.
+        if (this.currentUser && this.currentUser.id !== user.id) this.resetPerUserState();
         this.currentUser = user;
         document.getElementById('auth-overlay').classList.add('hidden');
         document.getElementById('user-profile-section').style.display = 'flex';
@@ -807,7 +817,15 @@ class App {
         renderIcons(document.querySelector('.sidebar'));
         void this.bootstrapAppData();
         if (!this.restoreActiveTabFromUrl()) {
-            this.loadTransactions();
+            const activeView = document.querySelector('.view.active');
+            const txLink = this.findNavLinkForTab('transactions');
+            if (activeView && activeView.id !== 'view-transactions' && txLink) {
+                // The screen left open belongs to the previous user and may not be allowed for this one.
+                this.invalidateTabs('transactions');
+                txLink.click();
+            } else {
+                this.loadTransactions();
+            }
         }
         // ERP Export data is loaded when that tab is opened (see initNavigation)
         this.initRealtime();
@@ -858,9 +876,6 @@ class App {
                             }
                         }
                     }
-                    if (typeof data.archive_count === 'number') {
-                        this._archiveCount = data.archive_count;
-                    }
                     if (data.export_templates && typeof data.export_templates === 'object') {
                         this.exportTemplates = Array.isArray(data.export_templates.templates) ? data.export_templates.templates : [];
                         this.exportTemplateDefaults = (data.export_templates.defaults && typeof data.export_templates.defaults === 'object')
@@ -880,6 +895,43 @@ class App {
             this.updateSidebarBadges();
             this.loadExportTemplates();
         }
+    }
+
+    /** Drops everything held in memory for the signed-in user, so the next one starts clean. */
+    resetPerUserState() {
+        this._dashSummaryCache?.clear?.();
+        this._dashboardRequestId = (this._dashboardRequestId || 0) + 1; // ignore answers still on the way
+        this._arSummaryCache = null;
+        this._lastArChecklist = null;
+        this._arPostCache?.clear?.();
+        this._badgeCache = null;
+        this._txPrefetchCache = null;
+        clearTimeout(this._txPrefetchTimer);
+        this._txCountCache = null;
+        this._tabLoadedAt = {};
+        this._dirtyTabs = new Set();
+        this.selectedTransactionsMap?.clear?.();
+        this.updateTxBulkSelectionUI?.();
+        this.lastDashboardReport = null;
+        this.lastDashboardExportRows = [];
+        this.erpBaseData = null;
+        this.erpBaseKey = null;
+        this._txPinnedApplied = false;
+        this._erpPinnedApplied = false;
+        this.activeTxPresetId = null;
+        this.activeErpPresetId = null;
+        // Admin-only tables: their rows must not stay in the page for the next user.
+        ['user-roles-table-body', 'audit-logs-table-body', 'closed-periods-table-body'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '';
+        });
+    }
+
+    /** Call after any write to transactions: every screen that shows them reloads when next opened. */
+    markTransactionsChanged() {
+        this.markLocalTxMutation();
+        this.invalidateDistinctCache();
+        this.invalidateTabs('dashboard', 'transactions', 'erp-export');
     }
 
     /** Removes cached student data (national IDs, phones) kept in this browser between visits. */
@@ -1402,6 +1454,7 @@ class App {
             if (params.has('group')) setVal('dashboard-group-by', params.get('group'));
             if (params.has('status')) setVal('dashboard-status-filter', params.get('status'));
         } else if (tabId === 'erp-export') {
+            if (['from', 'to', 'bank', 'status'].some(k => params.has(k))) this._erpPinnedApplied = true;
             if (params.has('from')) setVal('erp-filter-date-from', params.get('from'));
             if (params.has('to')) setVal('erp-filter-date-to', params.get('to'));
             if (params.has('bank')) setVal('erp-filter-bank', params.get('bank'));
@@ -2521,14 +2574,7 @@ class App {
                 const safeSearch = sanitizeForFilter(search);
                 if (safeSearch) {
                     if (/^\d{8,14}$/.test(safeSearch)) {
-                        const candidates = new Set([safeSearch]);
-                        if (safeSearch.startsWith('0')) candidates.add(safeSearch.replace(/^0+/, '') || '0');
-                        if (safeSearch.length === 8) candidates.add(safeSearch.padStart(9, '0'));
-                        const inList = [...candidates].join(',');
-                        const clauses = [`reference_number.in.(${inList})`, `student_id.in.(${inList})`];
-                        if (safeSearch.length === 14) clauses.push(`customer_national_id.eq.${safeSearch}`);
-                        else if (safeSearch.length === 11 && safeSearch.startsWith('01')) clauses.push(`customer_mobile.eq.${safeSearch}`);
-                        query = query.or(clauses.join(','));
+                        query = query.or(numericSearchClauses(safeSearch).join(','));
                     } else {
                         query = query.or(
                             `student_id.ilike.%${safeSearch}%,reference_number.ilike.%${safeSearch}%,customer_mobile.ilike.%${safeSearch}%,customer_email.ilike.%${safeSearch}%,customer_national_id.ilike.%${safeSearch}%,item_name.ilike.%${safeSearch}%,mapping.ilike.%${safeSearch}%,second_mapping.ilike.%${safeSearch}%`
@@ -3546,13 +3592,7 @@ class App {
 
                     const isExactNum = /^\d{8,14}$/.test(cleanQ);
                     let txOrFilter = `reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,item_name.ilike.%${cleanQ}%`;
-                    if (isExactNum) {
-                        const candidates = new Set([cleanQ]);
-                        if (cleanQ.startsWith('0')) candidates.add(cleanQ.replace(/^0+/, '') || '0');
-                        if (cleanQ.length === 8) candidates.add(cleanQ.padStart(9, '0'));
-                        const inList = [...candidates].join(',');
-                        txOrFilter = `reference_number.in.(${inList}),student_id.in.(${inList})`;
-                    }
+                    if (isExactNum) txOrFilter = numericSearchClauses(cleanQ).join(',');
 
                     const localStudents = (Array.isArray(this.allStudentsData) && this.allStudentsData.length > 0)
                         ? (() => {
@@ -3575,15 +3615,14 @@ class App {
                             .or(txOrFilter)
                             .order('payment_date', { ascending: false })
                             .limit(5),
-                        this._archiveCount === 0
-                            ? Promise.resolve({ data: [] })
-                            : supabase.from('transactions_archive')
-                                .select('id, reference_number, student_id, item_name, item_price, payment_date')
-                                .or(txOrFilter)
-                                .order('payment_date', { ascending: false })
-                                .limit(5)
-                                .then(res => res)
-                                .catch(() => ({ data: [] })),
+                        // Always asked: a count taken at sign-in goes stale once anyone archives.
+                        supabase.from('transactions_archive')
+                            .select('id, reference_number, student_id, item_name, item_price, payment_date')
+                            .or(txOrFilter)
+                            .order('payment_date', { ascending: false })
+                            .limit(5)
+                            .then(res => res)
+                            .catch(() => ({ data: [] })),
                         supabase.from('foreign_transactions')
                             .select('reference_number, student_id, description, amount, currency, value_date')
                             .or(`reference_number.ilike.%${cleanQ}%,student_id.ilike.%${cleanQ}%,description.ilike.%${cleanQ}%,matched_student_name.ilike.%${cleanQ}%`)

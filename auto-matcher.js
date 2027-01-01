@@ -778,7 +778,7 @@ class AutoMatcherMixin {
                 Toast.show(`Skipped: ${skippedNotes.join(', ')}.`, 'warning');
             }
 
-            this.invalidateDistinctCache();
+            this.markTransactionsChanged();
             Toast.show(`Applied ${appliedRefs.length} match(es) to ${updatedCount} transaction(s).`, appliedRefs.length ? 'success' : 'info');
             
             // Clear targeted state

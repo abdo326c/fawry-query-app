@@ -359,6 +359,7 @@ class DashboardMixin {
         const selectedBanks = Array.from(checkboxes).map(cb => cb.value);
 
         if (type === 'erp_export') {
+            this._erpPinnedApplied = true; // what was clicked wins over the pinned view
             const erpFrom = document.getElementById('erp-filter-date-from');
             const erpTo = document.getElementById('erp-filter-date-to');
             if (erpFrom && dateFrom) erpFrom.value = dateFrom;
@@ -399,6 +400,7 @@ class DashboardMixin {
         const txTo = document.getElementById('filter-date-to');
         const txSearch = document.getElementById('search-input');
 
+        this._txPinnedApplied = true; // what was clicked wins over the pinned view
         if (txSearch) txSearch.value = '';
         this.headerFilters.transactions = {};
         if (selectedBanks.length === 1) {
@@ -440,6 +442,7 @@ class DashboardMixin {
         });
 
         this.currentPage = 1;
+        this.invalidateTabs('transactions'); // the rows loaded before belong to the previous filters
         document.querySelector('.nav-link[data-tab="transactions"]')?.click();
     }
 
@@ -760,6 +763,10 @@ class DashboardMixin {
         
         if (!dateFrom || !dateTo) return;
 
+        // Only the newest request may draw: a slow older one must not overwrite it.
+        const requestId = (this._dashboardRequestId = (this._dashboardRequestId || 0) + 1);
+        const isStale = () => requestId !== this._dashboardRequestId;
+
         const subtitleEl = document.getElementById('dashboard-period-subtitle');
         if (subtitleEl) {
             const subsetLabels = {
@@ -848,8 +855,11 @@ class DashboardMixin {
                 if (cachedDash && (Date.now() - cachedDash.ts) < 30000) {
                     summaryRes = cachedDash.data;
                 } else {
+                    const mutationAt = this._lastLocalTxMutationAt;
                     ({ data: summaryRes, error: summaryErr } = await supabase.rpc('get_dashboard_summary', rpcArgs));
-                    if (!summaryErr && summaryRes && summaryRes.kpis && Array.isArray(summaryRes.pivot)) {
+                    if (isStale()) return;
+                    // Figures read before a change made meanwhile are not kept for later.
+                    if (mutationAt === this._lastLocalTxMutationAt && !summaryErr && summaryRes && summaryRes.kpis && Array.isArray(summaryRes.pivot)) {
                         if (!this._dashSummaryCache) this._dashSummaryCache = new Map();
                         if (this._dashSummaryCache.size > 16) {
                             const oldestKey = this._dashSummaryCache.keys().next().value;
@@ -933,6 +943,7 @@ class DashboardMixin {
             } else {
                 rpcSucceeded = true;
             }
+            if (isStale()) return;
 
             // Include Foreign Transactions (NuMisrUsd5) from both Supabase and local session
             let foreignSourceRows = [];
@@ -967,6 +978,7 @@ class DashboardMixin {
             } else {
                 this.updateDashboardFxUI();
             }
+            if (isStale()) return;
 
             let fxMissingCount = 0;
             const matchingForeignRows = filteredForeignRaw.map(r => {
@@ -1454,6 +1466,7 @@ class DashboardMixin {
                             { count: exCnt },
                             catRes
                         ] = await Promise.all([validQuery, totalQuery, settledQuery, erpQuery, unmappedQuery, exemptQuery, catPromise]);
+                        if (isStale()) return;
 
                         if (vErr) throw vErr;
                         if (tErr) throw tErr;
@@ -1692,6 +1705,7 @@ class DashboardMixin {
             renderIcons(document.getElementById('view-dashboard'));
 
         } catch (err) {
+            if (isStale()) return;
             tbody.innerHTML = `<tr><td colspan="${totalColSpan}" style="color: var(--danger);">Error: ${escapeHTML(err.message)}</td></tr>`;
         }
     }
@@ -1783,8 +1797,10 @@ class DashboardMixin {
         if (cachedAr && (Date.now() - cachedAr.ts) < 180000) {
             data = cachedAr.data;
         } else {
+            const askedFor = this.currentUser?.email;
             try {
                 ({ data } = await supabase.ar.getPaymentsSummary());
+                if (askedFor !== this.currentUser?.email) return null; // the user changed meanwhile
                 if (data?.available && data.modules) {
                     this._arSummaryCache = { ts: Date.now(), data };
                 }
@@ -1884,6 +1900,7 @@ class DashboardMixin {
             return;
         }
         if (action === 'unmapped_items') {
+            this._txPinnedApplied = true;
             this.txQuickFilter = 'unmapped';
             document.querySelectorAll('[data-tx-quick-filter]').forEach(btn => {
                 const active = btn.getAttribute('data-tx-quick-filter') === 'unmapped';
@@ -1900,6 +1917,7 @@ class DashboardMixin {
             return;
         }
         if (action === 'erp_ready') {
+            this._erpPinnedApplied = true;
             this.erpStatusFilter = 'ready';
             document.querySelectorAll('[data-erp-filter]').forEach(b => {
                 b.classList.toggle('active', b.getAttribute('data-erp-filter') === 'ready');

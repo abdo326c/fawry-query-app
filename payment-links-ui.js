@@ -21,9 +21,14 @@ class PaymentLinksUiMixin {
             };
             Toast.show("Preparing export...", "info");
             if (tpl.format !== 'csv') await ensureXlsx();
-            const source = (this.filteredPaymentLinks && this.filteredPaymentLinks.length > 0)
-                ? this.filteredPaymentLinks
+            // An empty filtered list means nothing matches, not "export everything".
+            const source = (this.filteredPaymentLinks?.length > 0 || this.allPaymentLinks?.length > 0)
+                ? (this.filteredPaymentLinks || this.allPaymentLinks)
                 : await fetchAll('payment_links', '*', null, 'id');
+            if (!source || source.length === 0) {
+                Toast.show('No payment links match the current filters', 'warning');
+                return;
+            }
 
             const now = new Date();
             const rowRecords = (source || []).map(l => {
@@ -518,7 +523,9 @@ class PaymentLinksUiMixin {
                     const inv = String(link.invoice_number || '').toLowerCase();
                     const url = String(link.invoice_link || '').toLowerCase();
                     const amtStr = link.amount != null ? String(link.amount) : '';
-                    const terms = parsed.tokens.length >= 2 ? parsed.tokens : [search];
+                    // "1,500" is one amount, not a list of "1" and "500".
+                    const isAmount = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(search.trim());
+                    const terms = parsed.tokens.length >= 2 && !isAmount ? parsed.tokens : [search];
                     const match = terms.some(t => {
                         const tNum = t.replace(/,/g, '');
                         return name.includes(t) || inv.includes(t) || url.includes(t) || (tNum && amtStr.includes(tNum));

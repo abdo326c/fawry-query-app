@@ -396,12 +396,8 @@ export default async function handler(req, res) {
         const whereArgs = cur.args;
         const prevRange = previousPeriodRange(startDate, endDate);
 
-        const dashCacheKey = `dash:${JSON.stringify({ startDate, endDate, groupCol, banks, statusFilter })}`;
-        const cachedDash = getCached(dashCacheKey);
-        if (cachedDash) {
-          return sendJson(res, 200, { data: cachedDash });
-        }
-
+        // Not cached here: each server instance has its own memory, so a change saved through one
+        // could not clear the totals kept by another. The browser keeps its own short cache.
         const stmts = [
           {
             // Merged KPI + UG/PG level aggregate in ONE covering pass over idx_transactions_dashboard_cover_v2
@@ -504,7 +500,6 @@ export default async function handler(req, res) {
             total_egp: Number(prevRow.total_egp || 0)
           } : null
         };
-        setCached(dashCacheKey, dashPayload, 45000);
         return sendJson(res, 200, { data: dashPayload });
       }
 

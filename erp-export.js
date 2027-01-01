@@ -356,6 +356,10 @@ class ErpExportMixin {
         const bankEl = document.getElementById('erp-filter-bank');
         if (bankEl) bankEl.value = st.bank || '';
 
+        // A view saved with "All Batches" must clear the batch picked before.
+        const batchBefore = document.getElementById('erp-filter-batch');
+        if (batchBefore) batchBefore.value = '';
+
         const searchEl = document.getElementById('erp-search');
         if (searchEl) searchEl.value = st.search || '';
         this.erpSearchQuery = String(st.search || '').trim().toLowerCase();

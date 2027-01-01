@@ -958,7 +958,7 @@ class MappingsFixesUiMixin {
                 const toApply = applyToLocked ? all : all.filter(c => !c.diff.locked);
                 const updated = toApply.length > 0 ? await updateRuleFields(toApply) : 0;
                 const foreignUpdated = await this.applyManualFixesToForeignTransactions(this.allFixesData || [mergedFix]);
-                if (updated > 0 || foreignUpdated > 0) this.invalidateDistinctCache();
+                if (updated > 0 || foreignUpdated > 0) this.markTransactionsChanged();
 
                 const lockedSkipped = all.length - toApply.length;
                 let summaryMsg = `${updated + foreignUpdated} transaction(s) updated.`;
@@ -1569,7 +1569,7 @@ class MappingsFixesUiMixin {
             btn.disabled = true;
             try {
                 const updatedCount = await updateRuleFields(selected.map(p => ({ id: p.tx.id, fields: p.diff.fields, diff: p.diff })));
-                this.invalidateDistinctCache();
+                this.markTransactionsChanged();
 
                 await this.logAudit('Rules Re-applied', `Batch of ${updatedCount} transactions`, {
                     count: updatedCount,

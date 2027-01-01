@@ -495,6 +495,21 @@ export function parseMultiSearchQuery(raw) {
 }
 
 /**
+ * OR-filter clauses for an all-digit search of 8-14 digits: part of a reference, student ID,
+ * national ID or mobile. A mobile is matched however it was typed (01x..., 1x... or 201x...).
+ */
+export function numericSearchClauses(digits) {
+    const q = String(digits || '');
+    const mobile = q.match(/^(?:0020|20|0)?(1\d{9})$/);
+    return [
+        `reference_number.ilike.%${q}%`,
+        `student_id.ilike.%${q}%`,
+        `customer_mobile.ilike.%${mobile ? mobile[1] : q}%`,
+        `customer_national_id.ilike.%${q}%`
+    ];
+}
+
+/**
  * Normalizes multi-line Excel/TSV pastes into comma-separated lists inside a search input.
  */
 export function attachMultiPasteHandler(inputEl, onApply) {

@@ -20,6 +20,17 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 
 ### Transactions
 - **Removed the A/R column** from the Transactions table. The posting status is still in the payment's details.
+- **A valid student ID is no longer replaced by text in a payment link.** Only a link value that is itself an ID replaces it; two IDs in one value, or a landline number, never do.
+- **Number search** finds partial references again, and mobiles typed with or without the first 0 or the country code.
+
+### Bug fixes
+- **Password reset links** from email work again.
+- **BM Auto-Match** skips closed months instead of saving nothing, and says so when a save fails. It no longer relabels name guesses as statement IDs.
+- **Fixing a BM student ID** keeps the deposit's mapping and description; clearing an ID stays cleared. "Save & Next" visits each open deposit once.
+- **Dashboard**: a slow older request can't overwrite newer totals, clicking a card reloads the list, and totals are fresh after reverts, cleanups, fixes and settlement.
+- **Signing in as someone else** on the same page no longer shows the previous user's A/R totals, selection or admin screens.
+- **Pinned views** no longer override what was clicked, and an ERP view saved with all batches clears the batch filter.
+- **Exporting an empty filtered list** exports nothing instead of everything; payment link search reads "1,500" as one amount; global search always includes archived payments.
 
 ### Operations
 - **Browser errors reach the admins' notifications** (once a day per error), with names, IDs, references, emails and amounts removed. No user is recorded; kept 90 days.
