@@ -24,6 +24,7 @@ import os from 'os';
 import path from 'path';
 import { createClient } from '@libsql/client';
 import { withDbRetry } from '../api/_lib/db.js';
+import { INVALID_ID_SQL } from '../api/_lib/id-status-sql.js';
 import {
     getFolderHierarchy,
     getGoogleCredentials,
@@ -60,7 +61,7 @@ export async function runDatabaseHygiene({ applyFixes = false, uploadToDrive = t
         { sql: 'SELECT COUNT(*) AS cnt FROM transactions', args: [] },
         { sql: 'SELECT COUNT(*) AS cnt FROM transactions WHERE is_settled = 1', args: [] },
         { sql: "SELECT COUNT(*) AS cnt FROM transactions WHERE mapping IS NULL OR mapping = '' OR mapping = 'Unmapped'", args: [] },
-        { sql: "SELECT COUNT(*) AS cnt FROM transactions WHERE id_status IS NOT NULL AND id_status != 'Valid'", args: [] },
+        { sql: `SELECT COUNT(*) AS cnt FROM transactions WHERE ${INVALID_ID_SQL}`, args: [] },
         {
             sql: `SELECT COALESCE(SUM(c - 1), 0) AS cnt FROM (
                     SELECT COUNT(*) AS c FROM transactions

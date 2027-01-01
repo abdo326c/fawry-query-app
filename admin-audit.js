@@ -1380,14 +1380,27 @@ class AdminAuditMixin {
                 rpcName = 'rollback_database_hygiene_audit';
             }
 
+            const tableName = log.details?.revert_data?.table_name;
+            // Every mapping rule the undo touches, and the names they rename to before and after it.
+            const ruleRows = tableName === 'item_mappings' ? (log.details.revert_data.previous_rows || []) : [];
+            const ruleNames = tableName === 'item_mappings'
+                ? [...new Set([...ruleRows.map(r => r?.item_name), ...(log.details.revert_data.inserted_keys || [])].filter(Boolean))]
+                : [];
+            const renamedTo = ruleRows.map(r => r?.adjusted_item_name).filter(Boolean);
+            if (ruleNames.length > 0) renamedTo.push(...await this.getCurrentAdjustedNames(ruleNames));
+
             const { data, error } = await supabase.rpc(rpcName, { p_audit_id: Number(auditId) });
             if (error) throw error;
+            if (data?.success === false) throw new Error(data.message || 'This entry cannot be undone.');
 
-            const tableName = log.details?.revert_data?.table_name;
             if (tableName === 'item_mappings') {
                 this.mappingSuggestCache = null;
+                this.allMappingsData = null; // re-derive from the restored rules, not the old copy
+                const rows = await this.fetchTransactionsForItemNames(ruleNames, renamedTo);
+                await this.reapplyRulesTo(rows);
                 this.loadMappings();
             } else if (tableName === 'manual_fixes') {
+                this.allFixesData = null; // re-derive from the restored fixes, not the old copy
                 // Re-derive every reference the undo touched (bulk entries list many).
                 const rd = log.details?.revert_data || {};
                 const refs = [...new Set([

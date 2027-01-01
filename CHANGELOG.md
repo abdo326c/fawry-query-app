@@ -23,6 +23,14 @@ No migration step: the new tables (`bm_imports`, `bm_import_statements`, `bm_imp
 - **A valid student ID is no longer replaced by text in a payment link.** Only a link value that is itself an ID replaces it; two IDs in one value, or a landline number, never do.
 - **Number search** finds partial references again, and mobiles typed with or without the first 0 or the country code.
 
+### Undo, mapping rules and figures
+- **Undo works for single manual fixes and mapping rules**, including entries saved before this release, and their payments follow the restored rule. An entry that cannot be undone now says so.
+- **The automatic mapping clean-up no longer changes categories.** Rules that disagree are left alone and named in a message. A clean-up can now be undone.
+- **Renames and clean-ups save the new row before deleting the old one**, so a lost connection cannot lose a rule or fix.
+- **A bulk update the server refuses is reported**, not retried in pieces.
+- **Back, and links pasted into an open tab, reload the figures** for the dates they show.
+- **The health check no longer counts Exempt payments as invalid IDs**, and now counts payments with no ID status.
+
 ### Code cleanup
 - **Removed the unused second copy of every screen** (`react.html` and most of `src/`). The app itself never loaded it. React still draws the Banque Misr import windows.
 - **Removed old files**: the Supabase schema and migrations (`legacy/`), the Supabase notebook and two one-time scripts. They remain in the git history.

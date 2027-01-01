@@ -697,8 +697,10 @@ export async function updateRuleFields(updates, { idChunkSize = 300, concurrency
                 rpcSaved += res.reduce((a, b) => a + b, 0);
             }
             return rpcSaved;
-        } catch (_rpcErr) {
-            // RPC not yet deployed in DB; fall back seamlessly to parallel grouped UPDATE tasks below
+        } catch (rpcErr) {
+            // Only a server without this RPC falls back to the grouped updates below. Any other
+            // refusal (closed month, no permission, lost connection) is reported, not retried in pieces.
+            if (!/Unknown RPC function/i.test(String(rpcErr?.message || ''))) throw rpcErr;
         }
     }
 

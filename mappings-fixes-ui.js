@@ -26,6 +26,21 @@ import {
     withDropdownTaskProgress
 } from './app-utils.js';
 
+/**
+ * What an audit entry needs to undo saving or deleting one rule or fix: put `oldRows` back,
+ * and remove `savedKey` when that row did not exist before.
+ */
+function undoData(tableName, keyColumn, oldRows, savedKey = null) {
+    const rows = [...new Map(oldRows.filter(Boolean).map(r => [r[keyColumn], r])).values()];
+    const isNew = savedKey !== null && !rows.some(r => r[keyColumn] === savedKey);
+    return {
+        table_name: tableName,
+        operation: rows.length > 0 ? 'update' : 'insert',
+        previous_rows: rows,
+        inserted_keys: isNew ? [savedKey] : []
+    };
+}
+
 class MappingsFixesUiMixin {
     /**
      * Scans all item_mappings in the database and fixes:
@@ -34,6 +49,7 @@ class MappingsFixesUiMixin {
      * 3. Chained duplicates where a rule's item_name is another rule's adjusted_item_name
      *    (folds the edits back into the original rule and removes the redundant chained rule)
      * 4. Self-renames where adjusted_item_name is identical to item_name
+     * Rules that disagree (different categories or names) are never merged: a person decides.
      */
     async deduplicateItemMappings({ silent = true } = {}) {
         try {
@@ -44,25 +60,30 @@ class MappingsFixesUiMixin {
                 return { mergedCount: 0, chainedCount: 0, txUpdated: 0 };
             }
 
-            const { keysToDelete, rowsToUpsertMap, affectedItemNames, affectedRenamedNames, mergedCount, chainedCount } = this.planMappingMerge(rawMappings);
+            const { keysToDelete, rowsToUpsertMap, affectedItemNames, affectedRenamedNames, mergedCount, chainedCount, conflicts } = this.planMappingMerge(rawMappings);
+            if (conflicts.length > 0) {
+                const sample = conflicts.slice(0, 3).map(names => names.map(n => `"${n}"`).join(' and ')).join('; ');
+                Toast.show(`${conflicts.length} group(s) of mapping rules disagree and were left unchanged. Please review: ${sample}${conflicts.length > 3 ? '; …' : ''}`, 'warning');
+            }
 
             const deleteList = Array.from(keysToDelete);
             const upsertList = Array.from(rowsToUpsertMap.values());
 
             if (deleteList.length === 0 && upsertList.length === 0) {
-                if (!silent) Toast.show('No duplicate or chained item mappings found – all rules are clean!', 'success');
+                if (!silent && conflicts.length === 0) Toast.show('No duplicate or chained item mappings found – all rules are clean!', 'success');
                 return { mergedCount: 0, chainedCount: 0, txUpdated: 0 };
+            }
+
+            // Save first, delete after: a failure in between must never lose a rule.
+            for (let i = 0; i < upsertList.length; i += 500) {
+                const chunk = upsertList.slice(i, i + 500);
+                const { error } = await supabase.from('item_mappings').upsert(chunk, { onConflict: 'item_name', ignoreDuplicates: false });
+                if (error) throw error;
             }
 
             for (let i = 0; i < deleteList.length; i += 200) {
                 const chunk = deleteList.slice(i, i + 200);
                 const { error } = await supabase.from('item_mappings').delete().in('item_name', chunk);
-                if (error) throw error;
-            }
-
-            for (let i = 0; i < upsertList.length; i += 500) {
-                const chunk = upsertList.slice(i, i + 500);
-                const { error } = await supabase.from('item_mappings').upsert(chunk, { onConflict: 'item_name', ignoreDuplicates: false });
                 if (error) throw error;
             }
 
@@ -73,7 +94,15 @@ class MappingsFixesUiMixin {
             await this.logAudit('Item Mappings Deduplicated', `${mergedCount + chainedCount} rule(s) cleaned`, {
                 duplicates_merged: mergedCount,
                 chained_folded: chainedCount,
-                transactions_updated: reapplyRes.updated
+                transactions_updated: reapplyRes.updated,
+                revert_data: {
+                    table_name: 'item_mappings',
+                    operation: 'update',
+                    previous_rows: rawMappings
+                        .filter(r => keysToDelete.has(r.item_name) || rowsToUpsertMap.has(r.item_name))
+                        .map(({ item_name, adjusted_item_name, mapping, second_mapping }) => ({ item_name, adjusted_item_name, mapping, second_mapping })),
+                    inserted_keys: [...rowsToUpsertMap.keys()].filter(name => !rawMappings.some(r => r.item_name === name))
+                }
             });
 
             if (!silent) {
@@ -104,6 +133,8 @@ class MappingsFixesUiMixin {
         const affectedRenamedNames = new Set();
         let mergedCount = 0;
         let chainedCount = 0;
+        const conflicts = []; // groups of item names whose rules disagree: never merged
+        const disagree = (rows, field) => new Set(rows.map(r => cleanOrNull(r[field])).filter(Boolean)).size > 1;
 
         // Pass 1: Group by normalized item_name (catches whitespace/case duplicates)
         const groups = new Map();
@@ -115,7 +146,14 @@ class MappingsFixesUiMixin {
         }
 
         const canonicalByNormKey = new Map();
+        const renamedByConflicts = new Set(); // names that rules left alone rename to
         for (const [k, group] of groups.entries()) {
+            const renames = group.filter(r => normKey(r.adjusted_item_name) !== k);
+            if (disagree(group, 'mapping') || disagree(group, 'second_mapping') || disagree(renames, 'adjusted_item_name')) {
+                conflicts.push(group.map(r => r.item_name));
+                renames.forEach(r => renamedByConflicts.add(normKey(r.adjusted_item_name)));
+                continue;
+            }
             // Prefer the row whose item_name is already trimmed and has the most populated fields
             group.sort((a, b) => {
                 const aTrimmed = a.item_name === normalizeItemName(a.item_name) ? 1 : 0;
@@ -173,43 +211,41 @@ class MappingsFixesUiMixin {
 
         // Pass 2: Detect chained duplicates where Rule B's item_name is Rule A's adjusted_item_name
         // (happens when an edit was entered for the adjusted item name instead of the original item name)
-        const adjustedOwnerMap = new Map(); // normKey(adjusted_item_name) -> canonicalRow (Rule A)
+        const ownersByAdjusted = new Map(); // normKey(adjusted_item_name) -> rules that rename to it
         for (const [k, row] of canonicalByNormKey.entries()) {
-            if (row.adjusted_item_name) {
-                const adjKey = normKey(row.adjusted_item_name);
-                if (adjKey && adjKey !== k) {
-                    adjustedOwnerMap.set(adjKey, row);
-                }
+            const adjKey = normKey(row.adjusted_item_name);
+            if (adjKey && adjKey !== k) {
+                if (!ownersByAdjusted.has(adjKey)) ownersByAdjusted.set(adjKey, []);
+                ownersByAdjusted.get(adjKey).push(row);
             }
         }
 
         for (const [k, rowB] of canonicalByNormKey.entries()) {
-            const ownerA = adjustedOwnerMap.get(k);
-            if (!ownerA || ownerA === rowB) continue;
+            const owners = ownersByAdjusted.get(k);
+            if (!owners) continue;
 
-            // Fold rowB's edits into the original rule ownerA
-            let nextAdjusted = rowB.adjusted_item_name || ownerA.adjusted_item_name;
-            if (nextAdjusted && normKey(nextAdjusted) === normKey(ownerA.item_name)) {
-                nextAdjusted = null;
+            // Folding rowB into its owners is safe only when nothing but blanks would change.
+            const all = [...owners, rowB];
+            if (rowB.adjusted_item_name || renamedByConflicts.has(k) || disagree(all, 'mapping') || disagree(all, 'second_mapping')) {
+                conflicts.push(all.map(r => r.item_name));
+                continue;
             }
-            const nextMapping = rowB.mapping || ownerA.mapping || null;
-            const nextSecond = rowB.second_mapping || ownerA.second_mapping || null;
+            const mapping = all.find(r => r.mapping)?.mapping || null;
+            const second = all.find(r => r.second_mapping)?.second_mapping || null;
+            for (const owner of owners) {
+                if (owner.mapping === mapping && owner.second_mapping === second) continue;
+                owner.mapping = mapping;
+                owner.second_mapping = second;
+                rowsToUpsertMap.set(owner.item_name, owner);
+            }
 
-            ownerA.adjusted_item_name = nextAdjusted;
-            ownerA.mapping = nextMapping;
-            ownerA.second_mapping = nextSecond;
-
-            rowsToUpsertMap.set(ownerA.item_name, ownerA);
             rowsToUpsertMap.delete(rowB.item_name);
             keysToDelete.add(rowB.item_name);
-
-            affectedItemNames.add(ownerA.item_name);
-            affectedItemNames.add(rowB.item_name);
+            all.forEach(r => affectedItemNames.add(r.item_name));
             affectedRenamedNames.add(rowB.item_name);
-            if (nextAdjusted) affectedRenamedNames.add(nextAdjusted);
             chainedCount++;
         }
-        return { keysToDelete, rowsToUpsertMap, affectedItemNames, affectedRenamedNames, mergedCount, chainedCount };
+        return { keysToDelete, rowsToUpsertMap, affectedItemNames, affectedRenamedNames, mergedCount, chainedCount, conflicts };
     }
 
     resetMappingModal(title = 'Add Mapping') {
@@ -678,11 +714,6 @@ class MappingsFixesUiMixin {
                 }
             }
 
-            if (isRenamingRef) {
-                const { error: delErr } = await supabase.from('manual_fixes').delete().eq('reference_number', oldEditingRef);
-                if (delErr) throw delErr;
-            }
-
             // When adding a partial fix to an existing reference (not full Edit Mode), preserve existing non-empty fields
             const mergedFix = (existing && !isEditMode) ? {
                 reference_number: ref,
@@ -700,6 +731,11 @@ class MappingsFixesUiMixin {
 
             const { error } = await supabase.from('manual_fixes').upsert([mergedFix], { onConflict: 'reference_number', ignoreDuplicates: false });
             if (error) throw error;
+            // Saved first, so a failure here never loses the fix
+            if (isRenamingRef) {
+                const { error: delErr } = await supabase.from('manual_fixes').delete().eq('reference_number', oldEditingRef);
+                if (delErr) throw delErr;
+            }
 
             await this.finishManualFixSave({ openNext, findNextUnresolvedRef, ref, isEditMode, oldEditingRef, isRenamingRef, existing, mergedFix });
         } catch (err) {
@@ -733,11 +769,7 @@ class MappingsFixesUiMixin {
                 ref,
                 {
                     ...(isRenamingRef ? { ...mergedFix, previous_reference_number: oldEditingRef } : mergedFix),
-                    revert_data: {
-                        table_name: 'manual_fixes',
-                        operation: prevFix ? 'upsert' : 'delete',
-                        previous_rows: prevFix ? [prevFix] : [{ reference_number: ref }]
-                    }
+                    revert_data: undoData('manual_fixes', 'reference_number', [prevFix, existing], ref)
                 }
             ),
             fetchByIn('transactions', fixRuleCols, 'reference_number', affectedRefs)
@@ -899,11 +931,6 @@ class MappingsFixesUiMixin {
                 const previouslyRenamedTo = await this.getCurrentAdjustedNames(lookupKeys);
                 const prevRule = (this.allMappingsData || []).find(m => m.item_name === (oldEditingKey || original));
 
-                if (isRenamingKey) {
-                    const { error: delErr } = await supabase.from('item_mappings').delete().eq('item_name', oldEditingKey);
-                    if (delErr) throw delErr;
-                }
-
                 const { error } = await supabase.from('item_mappings').upsert([{
                     item_name: original,
                     adjusted_item_name: adjusted || null,
@@ -911,6 +938,11 @@ class MappingsFixesUiMixin {
                     second_mapping: secondCategory || null
                 }], { onConflict: 'item_name', ignoreDuplicates: false });
                 if (error) throw error;
+                // Saved first, so a failure here never loses the rule
+                if (isRenamingKey) {
+                    const { error: delErr } = await supabase.from('item_mappings').delete().eq('item_name', oldEditingKey);
+                    if (delErr) throw delErr;
+                }
 
                 await this.logAudit(
                     oldEditingKey ? 'Mapping Updated' : 'Single Mapping Added',
@@ -921,11 +953,7 @@ class MappingsFixesUiMixin {
                         adjusted,
                         category,
                         secondCategory,
-                        revert_data: {
-                            table_name: 'item_mappings',
-                            operation: prevRule ? 'upsert' : 'delete',
-                            previous_rows: prevRule ? [prevRule] : [{ item_name: original }]
-                        }
+                        revert_data: undoData('item_mappings', 'item_name', [prevRule], original)
                     }
                 );
 
@@ -1880,11 +1908,7 @@ class MappingsFixesUiMixin {
 
                     await this.logAudit('Mapping Deleted', itemName, {
                         item_name: itemName,
-                        revert_data: prevRule ? {
-                            table_name: 'item_mappings',
-                            operation: 'upsert',
-                            previous_rows: [prevRule]
-                        } : undefined
+                        revert_data: prevRule ? undoData('item_mappings', 'item_name', [prevRule]) : undefined
                     });
 
                     const rows = await this.fetchTransactionsForItemNames([itemName], previouslyRenamedTo);
@@ -2010,19 +2034,20 @@ class MappingsFixesUiMixin {
                 return { mergedCount: 0, deletedCount: 0, cleanRows };
             }
 
-            if (keysToDelete.length > 0) {
-                for (let i = 0; i < keysToDelete.length; i += 200) {
-                    const chunk = keysToDelete.slice(i, i + 200);
-                    const { error: delErr } = await supabase.from('manual_fixes').delete().in('reference_number', chunk);
-                    if (delErr) throw delErr;
-                }
-            }
-
+            // Save first, delete after: a failure in between must never lose a fix.
             if (rowsToUpsert.length > 0) {
                 for (let i = 0; i < rowsToUpsert.length; i += 200) {
                     const chunk = rowsToUpsert.slice(i, i + 200);
                     const { error: upErr } = await supabase.from('manual_fixes').upsert(chunk, { onConflict: 'reference_number', ignoreDuplicates: false });
                     if (upErr) throw upErr;
+                }
+            }
+
+            if (keysToDelete.length > 0) {
+                for (let i = 0; i < keysToDelete.length; i += 200) {
+                    const chunk = keysToDelete.slice(i, i + 200);
+                    const { error: delErr } = await supabase.from('manual_fixes').delete().in('reference_number', chunk);
+                    if (delErr) throw delErr;
                 }
             }
 
@@ -2371,11 +2396,7 @@ class MappingsFixesUiMixin {
                     const [, rows] = await Promise.all([
                         this.logAudit('Manual Fix Deleted', ref, {
                             reference_number: ref,
-                            revert_data: prevFix ? {
-                                table_name: 'manual_fixes',
-                                operation: 'upsert',
-                                previous_rows: [prevFix]
-                            } : undefined
+                            revert_data: prevFix ? undoData('manual_fixes', 'reference_number', [prevFix]) : undefined
                         }),
                         fetchAll('transactions', fixRuleCols, q => q.eq('reference_number', ref), 'id')
                     ]);

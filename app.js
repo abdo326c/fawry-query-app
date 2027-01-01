@@ -1229,9 +1229,17 @@ class App {
             const { tab: hashTab, params } = this.parseHashRoute();
             if (!hashTab) return;
             if (this.openSpecialRoute(hashTab)) return;
+            const shownFilters = () => this.buildCurrentRouteHash(hashTab) + (document.getElementById('foreign-search-input')?.value || '');
+            const before = shownFilters();
             if (params) this.applyRouteParams(hashTab, params);
+            // New filters need new rows: never leave the old figures under the new dates.
+            const filtersChanged = shownFilters() !== before;
+            if (filtersChanged) {
+                this.invalidateTabs(hashTab);
+                if (hashTab === 'transactions') this.currentPage = 1;
+            }
             const targetLink = this.findNavLinkForTab(hashTab);
-            if (targetLink && targetLink.style.display !== 'none' && !targetLink.classList.contains('active')) {
+            if (targetLink && targetLink.style.display !== 'none' && (filtersChanged || !targetLink.classList.contains('active'))) {
                 this._suppressHistoryPush = true;
                 try { targetLink.click(); } finally { this._suppressHistoryPush = false; }
             }

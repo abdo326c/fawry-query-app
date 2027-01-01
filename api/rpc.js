@@ -17,6 +17,7 @@ import {
   resolveStudentLevelsBatch,
   roleLevel
 } from './_lib/rbac.js';
+import { EXEMPT_MAPPING_SQL, INVALID_ID_SQL } from './_lib/id-status-sql.js';
 import { ensureNotificationsSchema, notificationStatement } from './_lib/notifications.js';
 import { applyProgramCleanup, previewProgramCleanup, undoProgramCleanup } from './_lib/student-programs.js';
 import {
@@ -37,24 +38,7 @@ function isIsoDate(value) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
 
-// Same rule as rules.js isIdValidationExempt(): the label contains the WORD dip / diploma /
-// workshop / workshops (JS /\b(dip|diploma|workshops?)\b/). SQLite has no regex, so the word
-// boundary is expressed with GLOB character classes: the token must be preceded and followed by
-// the string edge or a non-word character ([^a-z0-9_], which -- like JS \b -- also treats
-// non-ASCII characters as non-word). Kept in sync with app-utils.js SUPABASE_EXEMPT_OR_FILTER
-// by tests/money-erp-dashboard.test.js.
-const EXEMPT_LABEL_TOKENS = ['dip', 'diploma', 'workshop', 'workshops'];
-function exemptWordMatchSql(col) {
-  const v = `LOWER(COALESCE(${col}, ''))`;
-  const nw = '[^a-z0-9_]';
-  return EXEMPT_LABEL_TOKENS.map(t =>
-    `${v} = '${t}' OR ${v} GLOB '${t}${nw}*' OR ${v} GLOB '*${nw}${t}' OR ${v} GLOB '*${nw}${t}${nw}*'`
-  ).join('\n  OR ');
-}
-export const EXEMPT_MAPPING_SQL = `(
-  ${exemptWordMatchSql('mapping')}
-  OR ${exemptWordMatchSql('second_mapping')}
-)`;
+export { EXEMPT_MAPPING_SQL };
 
 /**
  * Statements that undo an "ERP References Recorded" audit entry. Only the ids / references the
@@ -692,6 +676,42 @@ async function rpcGetOperationalChecklist(res, db, user) {
   });
 }
 
+const RULE_TABLE_COLUMNS = {
+  item_mappings: ['item_name', 'adjusted_item_name', 'mapping', 'second_mapping'],
+  manual_fixes: ['reference_number', 'correct_id', 'item_name', 'mapping', 'second_mapping']
+};
+
+/**
+ * Statements that undo a change to mapping rules or manual fixes: remove inserted_keys and put
+ * previous_rows back. Entries written before January 2027 used 'upsert' for an edited or deleted
+ * row, and 'delete' with a row holding only its key for a newly added one. An unknown operation
+ * gives no statements.
+ */
+function buildRuleRevertStatements(tbl, revertData) {
+  const columns = RULE_TABLE_COLUMNS[tbl];
+  const key = columns[0];
+  const op = String(revertData.operation || '');
+  const stmts = [];
+  if (!['insert', 'update', 'delete', 'upsert'].includes(op)) return { stmts, restored: 0 };
+
+  const hasKey = v => v !== undefined && v !== null && v !== '';
+  const rows = op === 'insert' ? [] : (revertData.previous_rows || []).filter(r => hasKey(r?.[key]));
+  const isOnlyKey = r => op === 'delete' && columns.slice(1).every(c => r[c] === undefined);
+  const added = [...(revertData.inserted_keys || []).filter(hasKey), ...rows.filter(isOnlyKey).map(r => r[key])];
+  const previous = rows.filter(r => !isOnlyKey(r));
+
+  for (const value of [...added, ...previous.map(r => r[key])]) {
+    stmts.push({ sql: `DELETE FROM ${tbl} WHERE ${key} = ?`, args: [value] });
+  }
+  for (const r of previous) {
+    stmts.push({
+      sql: `INSERT INTO ${tbl} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      args: columns.map(c => r[c] ?? null)
+    });
+  }
+  return { stmts, restored: added.length + previous.length };
+}
+
 async function rpcRevertAuditLogEntry({ res, db, user, args }) {
   requireRole(user, 'admin', 'revert audit log entry');
   const auditId = Number(args.p_audit_id);
@@ -770,40 +790,15 @@ async function rpcRevertAuditLogEntry({ res, db, user, args }) {
   const stmts = [];
   const batchClearIndices = [];
 
-  if (tbl === 'item_mappings') {
-    if (op === 'delete' || op === 'update') {
-      for (const r of (revertData.previous_rows || [])) {
-        stmts.push({ sql: 'DELETE FROM item_mappings WHERE item_name = ?', args: [r.item_name] });
-        stmts.push({
-          sql: 'INSERT INTO item_mappings (item_name, adjusted_item_name, mapping, second_mapping) VALUES (?, ?, ?, ?)',
-          args: [r.item_name ?? null, r.adjusted_item_name ?? null, r.mapping ?? null, r.second_mapping ?? null]
-        });
-        restored++;
-      }
-    } else if (op === 'insert') {
-      for (const key of (revertData.inserted_keys || [])) {
-        stmts.push({ sql: 'DELETE FROM item_mappings WHERE item_name = ?', args: [key] });
-        restored++;
-      }
+  if (RULE_TABLE_COLUMNS[tbl]) {
+    const built = buildRuleRevertStatements(tbl, revertData);
+    if (built.restored === 0) {
+      return sendJson(res, 200, {
+        data: { success: false, message: `Audit #${auditId} holds nothing that can be undone. Nothing was changed.` }
+      });
     }
-  } else if (tbl === 'manual_fixes') {
-    if (op === 'delete' || op === 'update') {
-      for (const r of (revertData.previous_rows || [])) {
-        stmts.push({ sql: 'DELETE FROM manual_fixes WHERE reference_number = ?', args: [r.reference_number] });
-        stmts.push({
-          sql: 'INSERT INTO manual_fixes (reference_number, correct_id, item_name, mapping, second_mapping) VALUES (?, ?, ?, ?, ?)',
-          args: [r.reference_number ?? null, r.correct_id ?? null, r.item_name ?? null, r.mapping ?? null, r.second_mapping ?? null]
-        });
-        restored++;
-      }
-    }
-    // 'insert' entries, and bulk 'update' entries that also created new fixes, list those keys
-    if (op === 'insert' || op === 'update') {
-      for (const key of (revertData.inserted_keys || [])) {
-        stmts.push({ sql: 'DELETE FROM manual_fixes WHERE reference_number = ?', args: [key] });
-        restored++;
-      }
-    }
+    stmts.push(...built.stmts);
+    restored = built.restored;
   } else if (tbl === 'transactions_erp' || tbl === 'foreign_transactions_erp') {
     // Revert ONLY the rows this audit entry stamped (never every row carrying the batch
     // number: another recording may share it), and only while they still carry this batch.
@@ -866,7 +861,7 @@ async function rpcRunDatabaseHygieneAudit({ res, db, user, args }) {
     { sql: 'SELECT COUNT(*) AS cnt FROM transactions', args: [] },
     { sql: 'SELECT COUNT(*) AS cnt FROM transactions WHERE is_settled = 1', args: [] },
     { sql: "SELECT COUNT(*) AS cnt FROM transactions WHERE mapping IS NULL OR mapping = '' OR mapping = 'Unmapped'", args: [] },
-    { sql: "SELECT COUNT(*) AS cnt FROM transactions WHERE id_status IS NOT NULL AND id_status != 'Valid'", args: [] },
+    { sql: `SELECT COUNT(*) AS cnt FROM transactions WHERE ${INVALID_ID_SQL}`, args: [] },
     {
       sql: `SELECT COALESCE(SUM(c - 1), 0) AS cnt FROM (
                     SELECT COUNT(*) AS c FROM transactions

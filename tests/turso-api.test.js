@@ -472,6 +472,69 @@ describe('Turso / Vercel API Backend (Auth, RBAC Query, RPCs)', () => {
     expect(dupes.body.data[0].settled_flags).toEqual([false, true]);
   });
 
+  test('undo of single mapping rules and fixes, in the new and the older saved form', async () => {
+    const tables = { item_mappings: ['item_name', 'mapping'], manual_fixes: ['reference_number', 'correct_id'] };
+    const undo = async (table, revert) => {
+      const log = await callApi(queryHandler, {
+        table: 'audit_logs', operation: 'insert', returning: '*',
+        values: { action: 'Undo test', affected_references: 'x', details: { revert_data: { table_name: table, ...revert } } }
+      }, accountantToken);
+      const id = log.body.data[0].id;
+      const res = await callApi(rpcHandler, { fn: 'revert_audit_log_entry', args: { p_audit_id: id } }, adminToken);
+      const saved = (await db.execute({ sql: 'SELECT details FROM audit_logs WHERE id = ?', args: [id] })).rows[0].details;
+      return { ...res, marked: JSON.parse(saved).is_reverted === true };
+    };
+    for (const [table, [key, val]] of Object.entries(tables)) {
+      const put = async (...rows) => {
+        await db.execute(`DELETE FROM ${table} WHERE ${key} LIKE 'UNDO-%'`);
+        for (const r of rows) await db.execute({ sql: `INSERT INTO ${table} (${key}, ${val}) VALUES (?, ?)`, args: r });
+      };
+      const now = async () => (await db.execute(`SELECT ${key} AS k, ${val} AS v FROM ${table} WHERE ${key} LIKE 'UNDO-%' ORDER BY 1`)).rows.map(r => [r.k, r.v]);
+      const old = { [key]: 'UNDO-1', [val]: 'old' };
+
+      await put(['UNDO-2', 'new']);
+      expect((await undo(table, { operation: 'update', previous_rows: [old], inserted_keys: ['UNDO-2'] })).body.data.restored_count).toBe(2);
+      expect(await now()).toEqual([['UNDO-1', 'old']]);
+
+      await put(['UNDO-2', 'new']);
+      await undo(table, { operation: 'insert', previous_rows: [], inserted_keys: ['UNDO-2'] });
+      expect(await now()).toEqual([]);
+
+      // Entries saved before the fix: 'upsert' = edited or deleted, 'delete' with only the key = newly added
+      await put(['UNDO-1', 'new']);
+      expect((await undo(table, { operation: 'upsert', previous_rows: [old] })).body.data.restored_count).toBe(1);
+      expect(await now()).toEqual([['UNDO-1', 'old']]);
+      await undo(table, { operation: 'delete', previous_rows: [{ [key]: 'UNDO-1' }] });
+      expect(await now()).toEqual([]);
+
+      // Nothing usable: refused, and not marked as undone
+      for (const bad of [{ operation: 'replace', previous_rows: [old] }, { operation: 'update', previous_rows: [] }]) {
+        const res = await undo(table, bad);
+        expect(res.body.data.success).toBe(false);
+        expect(res.marked).toBe(false);
+      }
+    }
+  });
+
+  test('the health check counts missing IDs and leaves out Exempt payments', async () => {
+    const count = async () => (await callApi(rpcHandler, { fn: 'run_database_hygiene_audit', args: { p_clean: false } }, adminToken)).body.data.invalid_ids;
+    const before = await count();
+    const add = (ref, status, mapping) => db.execute({
+      sql: "INSERT INTO transactions (reference_number, payment_date, item_name, item_price, check_column, id_status, mapping) VALUES (?, '2026-04-01', 'x', 1, ?, ?, ?)",
+      args: [ref, ref, status, mapping]
+    });
+    await add('HYG-1', 'Valid', 'Tuition');
+    await add('HYG-2', 'Exempt', 'Tuition');
+    await add('HYG-3', 'Missing ID', 'Diploma');
+    expect(await count()).toBe(before);
+    await add('HYG-4', null, 'Tuition');
+    await add('HYG-5', 'Missing ID', 'Tuition');
+    expect(await count()).toBe(before + 2);
+    await db.execute("DELETE FROM transactions WHERE reference_number LIKE 'HYG-%'");
+    const script = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'scripts', 'database_hygiene.js'), 'utf8');
+    expect(script).toContain('INVALID_ID_SQL');
+  });
+
   test('hygiene audit & rollback, plus revert_audit_log_entry for mappings, fixes, and ERP', async () => {
     // Seed duplicate manual_fixes directly to verify hygiene audit clean + rollback
     await db.execute({
