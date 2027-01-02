@@ -475,7 +475,7 @@ export function upsertFilterPreset(presets, { name, state }) {
     const nextEntry = {
         id,
         name: cleanName,
-        state: JSON.parse(JSON.stringify(state)),
+        state: structuredClone(state),
         updatedAt: new Date().toISOString()
     };
     const filtered = list.filter(p => String(p.name || '').trim().toLowerCase() !== lower);

@@ -457,7 +457,7 @@ class ForeignUiMixin {
                 const q = normalizePersonName(searchInput.value);
                 if (!q || q.length < 2) {
                     resultsBox.style.display = 'none';
-                    resultsBox.innerHTML = '';
+                    resultsBox.replaceChildren();
                     return;
                 }
                 const students = this.allStudents || [];

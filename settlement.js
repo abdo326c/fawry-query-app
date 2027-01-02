@@ -901,7 +901,13 @@ class SettlementProcessor {
                         this.renderResults();
                     };
                     jumpBtn?.addEventListener('click', doJump);
-                    jumpInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doJump(); } });
+                    jumpInput?.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') {
+                            if (e.isComposing || e.keyCode === 229) return;
+                            e.preventDefault();
+                            doJump();
+                        }
+                    });
                 }
             } else {
                 pager.style.display = 'none';

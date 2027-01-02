@@ -79,7 +79,7 @@ const arIntegrationUiMethods = {
             const live = document.getElementById(slotId);
             if (!live || live.dataset.ar360Sid !== cleanSid) return;
             if (!snap) {
-                live.innerHTML = '';
+                live.replaceChildren();
                 return;
             }
             if (!snap.available) {

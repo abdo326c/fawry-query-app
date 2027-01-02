@@ -794,7 +794,7 @@ class AdminAuditMixin {
         try {
             const { data, error } = await supabase.rpc('get_period_close_readiness', { p_period_month: cleanMonth });
             if (error || !data || typeof data !== 'object' || Array.isArray(data) || !data.fawry) {
-                box.innerHTML = '';
+                box.replaceChildren();
                 return null;
             }
             const f = data.fawry;
@@ -838,7 +838,7 @@ class AdminAuditMixin {
             `;
             return data;
         } catch (_e) {
-            box.innerHTML = '';
+            box.replaceChildren();
             return null;
         }
     }
@@ -907,7 +907,7 @@ class AdminAuditMixin {
         cutoffInput.addEventListener('change', () => {
             this._lastArchivePreview = null;
             btnExecute.disabled = true;
-            if (statusEl) statusEl.innerHTML = '';
+            if (statusEl) statusEl.replaceChildren();
         });
 
         btnDryRun.addEventListener('click', async () => {

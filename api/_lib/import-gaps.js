@@ -91,7 +91,7 @@ function isInsideClosedMonths(from, to, closedMonths) {
 /** Usable statements per account, oldest first. Each ends at the latest on the day it was imported. */
 function statementsByAccount(statements) {
   const byAccount = new Map();
-  for (const s of [...statements].sort((a, b) => Number(a.id) - Number(b.id))) {
+  for (const s of statements.toSorted((a, b) => Number(a.id) - Number(b.id))) {
     const account = String(s.account_number ?? '').trim();
     if (!account || !isDay(s.date_from) || !isDay(s.date_to)) continue;
     const end = isDay(s.imported_day) && s.imported_day < s.date_to ? s.imported_day : s.date_to;

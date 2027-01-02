@@ -264,8 +264,8 @@ class MonthStripMixin {
         const loaded = this._stripData?.month === month ? this._stripData.data : undefined;
         if (!loaded) {
             this._strip = null;
-            box.innerHTML = '';
-            byId('month-strip-work').innerHTML = '';
+            box.replaceChildren();
+            byId('month-strip-work').replaceChildren();
             byId('month-strip-reset').classList.add('hidden');
             byId('month-strip-readout').textContent = loaded === null ? 'The days could not be loaded. Press Refresh to try again.' : 'Loading days…';
             return;

@@ -21,7 +21,7 @@ export default [
     files: ['*.js'],
     ignores: ['eslint.config.js'],
     languageOptions: {
-      ecmaVersion: 2022,
+      ecmaVersion: 2023,
       sourceType: 'module',
       globals: {
         ...globals.browser,
@@ -46,7 +46,7 @@ export default [
   {
     files: ['sw.js', 'automatcher.worker.js'],
     languageOptions: {
-      ecmaVersion: 2022,
+      ecmaVersion: 2023,
       sourceType: 'module',
       globals: {
         ...globals.serviceworker,
@@ -57,7 +57,7 @@ export default [
   {
     files: ['scripts/**/*.js', 'scripts/**/*.mjs'],
     languageOptions: {
-      ecmaVersion: 2022,
+      ecmaVersion: 2023,
       sourceType: 'module',
       globals: {
         ...globals.node

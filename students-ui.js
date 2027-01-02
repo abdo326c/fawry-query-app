@@ -754,6 +754,7 @@ class StudentsUiMixin {
             });
             searchInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
+                    if (e.isComposing || e.keyCode === 229) return;
                     e.preventDefault();
                     clearTimeout(searchDebounce);
                     this.studentsCurrentPage = 1;
@@ -1658,7 +1659,7 @@ class StudentsUiMixin {
                         </div>
                     </td>
                 </tr>`;
-            if (paginationEl) paginationEl.innerHTML = '';
+            if (paginationEl) paginationEl.replaceChildren();
             renderIcons(tbody);
             return;
         }
@@ -1889,7 +1890,7 @@ class StudentsUiMixin {
             renderIcons(profileContainer || undefined);
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
-            document.getElementById('student-summary-body').innerHTML = '';
+            document.getElementById('student-summary-body').replaceChildren();
             document.getElementById('student-ledger-body').innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 1.5rem; color: var(--text-muted);">Loading payment history...</td></tr>';
 
             const { paddedErpSid, sidVariants, st, txs } = await this.loadStudentProfileData(sid);

@@ -701,7 +701,7 @@ export function normalizeArabicPresentation(str) {
  * and narratives reconstruct in logical reading order rather than reversed.
  */
 export function orderBidiPdfLineItems(items) {
-    const sorted = [...(items || [])].sort((a, b) => a.x - b.x);
+    const sorted = (items || []).toSorted((a, b) => a.x - b.x);
     const ordered = [];
     let i = 0;
 
@@ -780,7 +780,7 @@ export function detectBanqueMisrColumns(hLines) {
 export function assignCenteredDescriptionLines(anchors, lines) {
     if (!anchors.length) return;
     const gaps = Array.from({ length: anchors.length + 1 }, () => []);
-    for (const line of [...lines].sort((a, b) => b.y - a.y)) {
+    for (const line of lines.toSorted((a, b) => b.y - a.y)) {
         const anchorsAbove = anchors.filter(a => a.y > line.y).length;
         gaps[anchorsAbove].push(line.text);
     }
@@ -805,7 +805,7 @@ function groupPdfPageLines(pageItems) {
         .filter(it => it.str.length > 0);
 
     // Group items that share approximately the same Y coordinate (within 3pt) into horizontal lines
-    const sortedByY = [...cleanItems].sort((a, b) => b.y - a.y || a.x - b.x);
+    const sortedByY = cleanItems.toSorted((a, b) => b.y - a.y || a.x - b.x);
     const hLines = [];
     for (const item of sortedByY) {
         const last = hLines[hLines.length - 1];

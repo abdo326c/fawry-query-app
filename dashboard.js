@@ -891,7 +891,7 @@ class DashboardMixin {
             return;
         }
         tbody.innerHTML = `<tr><td colspan="${view.totalColSpan}" style="text-align: center;">Loading...</td></tr>`;
-        tfoot.innerHTML = '';
+        tfoot.replaceChildren();
 
         try {
             const fawry = await this.fetchFawryDashboardRows(view, { force, isStale });

@@ -764,11 +764,11 @@ test('Studio production layout, ui-chrome, all 11 views, 20 modals, toasts, them
     expect(html).not.toContain('preview.css');
     expect(html).not.toContain('preview-ui.js');
     expect(html).not.toContain('Studio Preview');
-    expect(html).toContain('styles.css?v=3.1.0');
+    expect(html).toContain('styles.css?v=3.1.1');
     expect(html).toContain('ui-chrome.js?v=1.0.0');
 
     // 2. Service Worker cache consistency: every cached asset resolves to a real file
-    expect(swSrc).toContain('styles.css?v=3.1.0');
+    expect(swSrc).toContain('styles.css?v=3.1.1');
     expect(swSrc).toContain('ui-chrome.js?v=1.0.0');
     for (const mod of ['app-utils.js', 'dashboard.js', 'auto-matcher.js', 'erp-export.js', 'admin-audit.js', 'rules.js']) {
         expect(swSrc).toContain(`./${mod}`);
@@ -795,7 +795,12 @@ test('Studio production layout, ui-chrome, all 11 views, 20 modals, toasts, them
     expect(authText).not.toMatch(/Nile University/i);
     expect(authOverlay.querySelector('.auth-left-pane .app-brand')).toBeNull();
 
+    const authEmail = document.getElementById('auth-email');
     const authPw = document.getElementById('auth-password');
+    const forgotEmail = document.getElementById('forgot-email');
+    expect(authEmail.getAttribute('autocomplete')).toBe('username');
+    expect(authPw.getAttribute('autocomplete')).toBe('current-password');
+    expect(forgotEmail.getAttribute('autocomplete')).toBe('username');
     const btnEye = document.getElementById('btn-toggle-auth-password');
     expect(authPw.type).toBe('password');
     btnEye.click();
@@ -2061,4 +2066,28 @@ describe('BM import and history windows', () => {
         expect(el('foreign-fix-student-name').value).toBe('Student One');
         expect(app.foreignTransactions.find(r => r.reference_number === 'O1').student_id).toBe('');
     });
+});
+
+test('page jump ignores Enter during IME composition and jumps on normal Enter', async () => {
+    await import('../app.js');
+    const host = document.createElement('div');
+    host.innerHTML = window.fawryPageJump.renderHtml('ime-test', 10);
+    document.body.appendChild(host);
+    const onJump = vi.fn();
+    window.fawryPageJump.bind('ime-test', 10, onJump, host);
+    const input = host.querySelector('#ime-test-jump-page');
+
+    input.value = '3';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+    expect(onJump).not.toHaveBeenCalled();
+
+    const key229 = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    Object.defineProperty(key229, 'keyCode', { value: 229 });
+    input.dispatchEvent(key229);
+    expect(onJump).not.toHaveBeenCalled();
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(onJump).toHaveBeenCalledWith(3);
+    host.remove();
 });

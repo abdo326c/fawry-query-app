@@ -316,7 +316,7 @@ class ErpExportMixin {
         if (!state) return '';
         const key = s => JSON.stringify([
             s.dateFrom || '', s.dateTo || '', s.bank || '', s.batch || '', s.search || '', s.statusFilter || 'all',
-            [...(s.itemNames || [])].sort(), [...(s.mappings || [])].sort()
+            (s.itemNames || []).toSorted(), (s.mappings || []).toSorted()
         ]);
         return key(this.captureErpFilterState()) === key(state) ? pinnedId : '';
     }
@@ -713,7 +713,7 @@ class ErpExportMixin {
 
         this.updateErpRecordButtonLabel();
 
-        tbody.innerHTML = '';
+        tbody.replaceChildren();
         if (rows.length === 0) {
             tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No transactions match the selected ERP filters.</td></tr>';
             document.getElementById('erp-pagination')?.remove();

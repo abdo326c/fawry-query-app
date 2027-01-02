@@ -100,7 +100,7 @@ export function buildErpRevertStatements(tbl, revertData = {}) {
 export function clusterDoublePaymentRows(rows, daysWindow) {
   const dayMs = 86400000;
   const toDay = d => Math.floor(new Date(String(d).slice(0, 10) + 'T00:00:00Z').getTime() / dayMs);
-  const sorted = [...rows].sort((a, b) => String(a.payment_date).localeCompare(String(b.payment_date)));
+  const sorted = rows.toSorted((a, b) => String(a.payment_date).localeCompare(String(b.payment_date)));
   const clusters = [];
   let current = [];
   let prevDay = null;
@@ -1067,6 +1067,7 @@ async function rpcDetectDoublePayments({ res, db, user, args }) {
       const distinctRefs = new Set(cluster.map(r => r.reference_number));
       if (distinctRefs.size <= 1) continue;
       const totalAmount = cluster.reduce((sum, r) => sum + Number(r.item_price || 0), 0);
+      const reversedCluster = cluster.toReversed();
       results.push({
         student_id: g.student_id,
         student_name: g.student_name,
@@ -1079,9 +1080,9 @@ async function rpcDetectDoublePayments({ res, db, user, args }) {
         first_date: String(cluster[0].payment_date),
         last_date: String(cluster[cluster.length - 1].payment_date),
         // Newest first, as before
-        reference_numbers: [...cluster].reverse().map(r => String(r.reference_number)),
-        banks: [...cluster].reverse().map(r => String(r.bank || '')),
-        settled_flags: [...cluster].reverse().map(r => Boolean(r.is_settled))
+        reference_numbers: reversedCluster.map(r => String(r.reference_number)),
+        banks: reversedCluster.map(r => String(r.bank || '')),
+        settled_flags: reversedCluster.map(r => Boolean(r.is_settled))
       });
     }
   }

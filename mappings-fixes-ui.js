@@ -312,7 +312,7 @@ class MappingsFixesUiMixin {
             const el = document.getElementById(id);
             if (el) {
                 el.style.display = 'none';
-                el.innerHTML = '';
+                el.replaceChildren();
             }
         });
         document.getElementById('modal-fix-title').innerText = title;
@@ -506,7 +506,7 @@ class MappingsFixesUiMixin {
 
         if (!val) {
             fbEl.style.display = 'none';
-            fbEl.innerHTML = '';
+            fbEl.replaceChildren();
             return;
         }
 

@@ -50,7 +50,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    target: 'es2022',
+    target: 'es2023',
     rollupOptions: {
       input: {
         main: path.resolve(import.meta.dirname, 'index.html')

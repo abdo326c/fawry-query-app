@@ -154,7 +154,7 @@ const wallMs = Math.round(performance.now() - wallStart);
 console.log('\n--- 10-User Turso Load Test Summary ---');
 console.log(`Concurrent users: ${CONCURRENT_USERS} | Total requests: ${totalRequests} | Errors: ${totalErrors} | Wall time: ${wallMs}ms`);
 for (const [label, list] of timings.entries()) {
-  const sorted = [...list].sort((a, b) => a - b);
+  const sorted = list.toSorted((a, b) => a - b);
   const min = sorted[0];
   const p50 = percentile(sorted, 50);
   const p95 = percentile(sorted, 95);

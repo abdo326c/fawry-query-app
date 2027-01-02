@@ -1,8 +1,8 @@
-const CACHE_NAME = 'fawry-app-cache-v92';
+const CACHE_NAME = 'fawry-app-cache-v93';
 const urlsToCache = [
   './',
   './index.html',
-  './styles.css?v=3.1.0',
+  './styles.css?v=3.1.1',
   './vendor/lucide.min.js',
   './vendor/tom-select.complete.min.js',
   './vendor/tom-select.css',

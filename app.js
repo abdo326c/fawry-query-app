@@ -940,7 +940,7 @@ class App {
         // Admin-only tables: their rows must not stay in the page for the next user.
         ['user-roles-table-body', 'audit-logs-table-body', 'closed-periods-table-body'].forEach(id => {
             const el = document.getElementById(id);
-            if (el) el.innerHTML = '';
+            if (el) el.replaceChildren();
         });
     }
 
@@ -1605,7 +1605,7 @@ class App {
         try {
             await ensureImportLibs();
             document.getElementById('import-progress').classList.remove('hidden');
-            document.getElementById('import-log').innerHTML = '';
+            document.getElementById('import-log').replaceChildren();
             
             const processor = new FawryProcessor(this.currentUser?.email || 'System');
             const success = await processor.processFiles(files);
@@ -2095,7 +2095,7 @@ class App {
             quickFilter: this.txQuickFilter || 'all',
             sortCol: this.txSortCol || 'payment_date',
             sortAsc: Boolean(this.txSortAsc),
-            headerFilters: JSON.parse(JSON.stringify(this.headerFilters?.transactions || {}))
+            headerFilters: structuredClone(this.headerFilters?.transactions || {})
         };
     }
 
@@ -2173,7 +2173,7 @@ class App {
         showSortState('.th-sort-trigger', this.txSortCol, this.txSortAsc);
 
         this.headerFilters.transactions = st.headerFilters && typeof st.headerFilters === 'object'
-            ? JSON.parse(JSON.stringify(st.headerFilters))
+            ? structuredClone(st.headerFilters)
             : {};
         document.querySelectorAll('[data-table="transactions"][data-column]').forEach(wrapper => {
             const col = wrapper.getAttribute('data-column');
@@ -2450,6 +2450,7 @@ class App {
                 btn.addEventListener('click', execute);
                 input.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') {
+                        if (e.isComposing || e.keyCode === 229) return;
                         e.preventDefault();
                         execute();
                     }
@@ -3345,7 +3346,7 @@ class App {
         const entries = Object.entries(filters).filter(([_col, vals]) => Array.isArray(vals) && vals.length > 0);
 
         if (entries.length === 0) {
-            container.innerHTML = '';
+            container.replaceChildren();
             container.style.display = 'none';
             return;
         }
